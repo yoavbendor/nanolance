@@ -88,7 +88,9 @@ def main(argv):
             for fixture, want in golden[section].items():
                 have = got.get(key, {}).get(fixture, {})
                 if have != want:
-                    bad.append(f"{key}/{fixture}: {sorted(set(want) ^ set(have)) or 'digest differs'}")
+                    missing = sorted(set(want) ^ set(have))
+                    diff = sorted(k for k in want if k in have and have[k] != want[k])
+                    bad.append(f"{key}/{fixture}: missing={missing} diff={diff}")
     for section in ("dpar", "lldp"):
         if got[section] != golden[section]:
             bad.append(f"{section}: {got[section]} != {golden[section]}")
