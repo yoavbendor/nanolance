@@ -61,25 +61,25 @@ def main(argv):
             for st in ["l2", "l3", "l4"]:
                 if os.path.exists(os.path.join(d, prev[st])):
                     run([pcap2lance, "--stage", st, d])
-            got["stages"].setdefault(name, {}).update(tables_of(d) if not wname else {})
+            got["stages"].setdefault(name, {}).update(tables_of(d, repo_root=repo) if not wname else {})
             if wname:
-                got.setdefault("stages_" + wname, {})[name] = tables_of(d)
+                got.setdefault("stages_" + wname, {})[name] = tables_of(d, repo_root=repo)
             if name in golden["oneshot"]:
                 od = f"os_{name}{wname}"
                 shutil.rmtree(od, ignore_errors=True)
                 os.makedirs(od)
                 run([pcap2lance, *wargs, "--decode-l2l3", cap, os.path.join(od, "out.lance")])
                 if wname:
-                    got.setdefault("oneshot_" + wname, {})[name] = tables_of(od)
+                    got.setdefault("oneshot_" + wname, {})[name] = tables_of(od, repo_root=repo)
                 else:
-                    got["oneshot"][name] = tables_of(od)
+                    got["oneshot"][name] = tables_of(od, repo_root=repo)
     subset = repo / "examples/pcapng2lance/tests/golden/dpar_rules_subset.txt"
     shutil.rmtree("dpar_nm", ignore_errors=True)
     run([dpar, subset, Path(testdata) / "dpar_sample.pcap", "dpar_nm"])
-    got["dpar"] = {x: digest_ds(os.path.join("dpar_nm", x + ".lance")) for x in ["someip_tlv", "raw_tlv"]}
+    got["dpar"] = {x: digest_ds(os.path.join("dpar_nm", x + ".lance"), repo_root=repo) for x in ["someip_tlv", "raw_tlv"]}
     shutil.rmtree("lldp_nm", ignore_errors=True)
     run([lldp, Path(testdata) / "lldp_rules.txt", Path(testdata) / "dpar_sample.pcap", "lldp_nm"])
-    got["lldp"] = {"lldp": digest_ds(os.path.join("lldp_nm", "lldp.lance"))}
+    got["lldp"] = {"lldp": digest_ds(os.path.join("lldp_nm", "lldp.lance"), repo_root=repo)}
 
     bad = []
     for section in ("stages", "oneshot"):
