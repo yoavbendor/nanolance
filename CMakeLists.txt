@@ -254,7 +254,7 @@ set(NANO_LANCE_BLOB_V2_GOLDEN_DIR "${CMAKE_CURRENT_BINARY_DIR}/golden/blob_v2")
 # them (C++23), so nanolance's public headers stay C++20.
 FetchContent_Declare(nanom
     GIT_REPOSITORY ${NANOLANCE_GIT_URL_NANOM}
-    GIT_TAG 16f8ec1d1113bb6b99160949d1a9b87dcf88c374
+    GIT_TAG 181cfad75bccffbc9d10a84c6cb33649e809d55b
     GIT_SHALLOW FALSE)
 FetchContent_GetProperties(nanom)
 if(NOT nanom_POPULATED)
@@ -645,14 +645,7 @@ endif()
 # the library, and EXAMPLES defaults ON for standalone builds, so a hard error here would break the quick start in
 # README.md. Same graceful-skip posture fuselance already takes when libfuse3 is missing.
 if(NANOLANCE_BUILD_EXAMPLES)
-    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/examples/pcapng2lance/extern/nanom/CMakeLists.txt")
-        add_subdirectory(examples/pcapng2lance)
-    else()
-        message(STATUS
-            "nanolance: skipping the pcapng2lance example -- its nanom submodule is not checked out. The library, "
-            "tools and tests build fine without it. To build the example, run: "
-            "git submodule update --init --recursive")
-    endif()
+    add_subdirectory(examples/pcapng2lance)
 endif()
 
 # fuselance — mount a Lance blob.v2 table as a read-only FUSE filesystem. Independent of the

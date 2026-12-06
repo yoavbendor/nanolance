@@ -1,21 +1,23 @@
 # pcapng → Lance
 
 A converter from pcap / pcapng captures to Lance datasets, with the payloads kept **external**: one row per packet, and
-each packet's bytes stay in the capture, referenced by a `lance.blob.v2` `payload_ref` (`uri`, `position`, `size`). It is
-built on [nanom](https://github.com/yoavbendor/nanom), a header-only C++23 parser-combinator library, and on nanolance's
-writer. The DPAR and LLDP rule tools (`dpar2lance`, `lldp2lance`) are built on the same parser.
+each packet's bytes stay in the capture, referenced by a `lance.blob.v2` `payload_ref` (`uri`, `position`, `size`). L2–L4
+protocol decoding runs on [nanowire](https://github.com/yoavbendor/nanowire), pcap/pcapng scanning and SoA columns run on
+[nanom](https://github.com/yoavbendor/nanom), and Lance output runs on nanolance's writer. The DPAR and LLDP rule tools
+(`dpar2lance`, `lldp2lance`) are built on the same dependencies.
 
 ## Build
 
-nanom is a git submodule, pinned under `extern/nanom`. Clone with it, or fetch it:
+Both `nanom` (already fetched by top-level `nanolance`) and `nanowire` are pinned and fetched automatically by CMake
+`FetchContent` — no git submodules needed:
 
 ```
-git submodule update --init --recursive
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release     # from the repository root
 cmake --build build --target pcapng2lance dpar2lance lldp2lance
 ```
 
-Without the submodule, the library and tools still build; this example is skipped with a message.
+For local co-development, pass `-DFETCHCONTENT_SOURCE_DIR_NANOM=/path/to/nanom` and/or
+`-DFETCHCONTENT_SOURCE_DIR_NANOWIRE=/path/to/nanowire`.
 
 ## Usage
 

@@ -20,8 +20,8 @@
 //   --decode-l2l3, each packet also runs nm walk_packet_ext (descending the IPv6
 //   ext-header chain) -> per-PDU soa<Row> -> one Lance table per PDU type.
 
-#include "nm_pcap.hpp"  // nanom pcap/pcapng scanner (from the vendored nanom submodule)
-#include "nanom_pdu_tables.hpp"        // per-PDU Lance row types + converters (--decode-l2l3)
+#include <nanom_shark/pcap.hpp>  // nanom pcap/pcapng scanner (with file_offset for external blob.v2 refs)
+#include "nanom_pdu_tables.hpp"        // per-PDU Lance row types + nanowire view converters (--decode-l2l3)
 #include "nanom_soa_lance_writer.hpp"  // generic nanom soa<Row> -> Lance table writer
 
 #include "mem_budget.hpp"
@@ -859,45 +859,7 @@ private:
         rem_pay_.clear();
     }
 
-    // ---- L2/L3/L4 decode (--decode-l2l3) ---------------------------------------------------------
-    // Visitor for nanom's ext-aware walk_packet_ext. Each visited header (base layers + the IPv6
-    // extension-header chain: Hop-by-Hop / SRv6 SRH / Fragment / Dest-Opts / AH) lands, with this packet's
-    // id, in its PDU soa table. Every method is optional to walk_packet_ext; the ones we omit (on_fragment
-    // / on_ah) are still *descended* to reach L4 — we just don't tabulate those fixed headers here.
-    struct DecodeVisitor {
-        Converter& c;
-        std::uint64_t pid;
-        nm::bytes pkt;               // the captured packet, for the IPv4 option bytes
-        std::size_t l3_off = 0;      // offset of the IPv4 header: after Ethernet and the VLAN tags seen so far
-        void on_eth(const nmproto::Ethernet& x) {
-            c.eth_.push(p2l_nanom::make_eth(pid, x));
-            l3_off = nm::wire_size_v<nmproto::Ethernet>;
-        }
-        void on_vlan(const nmproto::VlanTag& x) {
-            c.vlan_.push(p2l_nanom::make_vlan(pid, x));
-            l3_off += nm::wire_size_v<nmproto::VlanTag>;
-        }
-        void on_ipv4(const nmproto::Ipv4& x) {
-            c.ipv4_.push(p2l_nanom::make_ipv4(pid, x));
-            ipv4_options(pkt, l3_off, x.ihl, [&](std::uint8_t type, std::uint8_t len) {
-                c.ipv4opt_.push(p2l_nanom::Ipv4OptionRow{pid, type, len});
-            });
-        }
-        void on_ipv6(const nmproto::Ipv6& x) { c.ipv6_.push(p2l_nanom::make_ipv6(pid, x)); }
-        void on_tcp(const nmproto::Tcp& x) { c.tcp_.push(p2l_nanom::make_tcp(pid, x)); }
-        void on_udp(const nmproto::Udp& x) { c.udp_.push(p2l_nanom::make_udp(pid, x)); }
-        void on_ext_opt(nmproto::Ipv6ExtKind kind, const nmproto::Ipv6ExtOpt& x) {
-            (kind == nmproto::Ipv6ExtKind::hop_by_hop ? c.hopbyhop_ : c.destopt_)
-                .push(p2l_nanom::make_ext_opt(pid, x));
-        }
-        void on_srh(const nmproto::Ipv6Srh& x) { c.routing_.push(p2l_nanom::make_ipv6_routing(pid, x)); }
-        void on_srh_segment(std::uint8_t order, std::uint8_t idx, const std::array<std::uint8_t, 16>& a) {
-            c.srh_segment_.push(p2l_nanom::Ipv6SrhSegmentRow{pid, order, idx, a});
-        }
-        void on_ipv6_option(std::uint8_t container, std::uint8_t type, std::uint8_t len) {
-            c.ipv6_opt_.push(p2l_nanom::Ipv6OptionRow{pid, container, type, len});
-        }
-    };
+    // ---- L2/L3/L4 decode (--decode-l2l3) via nanowire::packet::parse -----------------------------
 
 public:
     // --stage l2|l3|l4 <datadir>: decode one layer of every row of the data folder's previous table, and forward the
@@ -928,7 +890,7 @@ public:
         if (!resolve_payload_cols(schema, disc_col, cols, err)) return fail("read " + table.string() + ": " + err);
 
         // Rows per chunk from the memory budget of the host this stage runs on, and the fetch tile size.
-        const std::size_t per_row = kPrefixCap + sizeof(nmproto::Ipv6) + sizeof(EnrichRow) + 64;
+        const std::size_t per_row = kPrefixCap + sizeof(nanowire::wire::ipv6_hdr) + sizeof(EnrichRow) + 64;
         const std::size_t chunk_rows = membudget::rows_per_chunk(membudget::resolve_budget(args_.mem_bytes), per_row);
         const std::size_t read_tile = args_.read_tile_bytes;
 
@@ -985,7 +947,8 @@ public:
                         bool ok = false;
                         if (l2) {
                             std::uint16_t ethertype = 0;
-                            ok = r.disc == nmproto::kLinkTypeEthernet && decode_l2(r.pid, bytes, consumed, ethertype);
+                            ok = r.disc == static_cast<std::uint64_t>(nanowire::link_type::ethernet) &&
+                                 decode_l2(r.pid, bytes, consumed, ethertype);
                             next = ethertype;
                         } else if (l3) {
                             ok = decode_l3(r.pid, static_cast<std::uint16_t>(r.disc), bytes, consumed, next);
@@ -1033,19 +996,56 @@ public:
         return 0;
     }
 
-    // One nanom walk_packet_ext traversal per packet; the L4 boundary yields a remainder row (the application payload
+    // One nanowire::packet::parse traversal per packet; the L4 boundary yields a remainder row (the application payload
     // after L4 as an external blob.v2 ref, never copied). `file` is the window the packet is in.
     void decode_packet(std::uint64_t pid, std::uint16_t link, nm::bytes file, std::uint64_t poff,
                        std::uint32_t caplen) {
         if (poff + caplen > file.size()) return;
         const nm::bytes pkt = file.subspan(static_cast<std::size_t>(poff), caplen);
-        DecodeVisitor visitor{*this, pid, pkt};
-        const auto wr = nmproto::walk_packet_ext(link, pkt, visitor);
-        if (wr.reached_l4 && wr.l4_payload_offset < caplen) {
+        const auto k = nanowire::packet::parse(pkt, static_cast<nanowire::link_type>(link));
+        if (auto e = k.eth()) eth_.push(p2l_nanom::make_eth(pid, *e));
+        for (std::size_t i = 0; i < k.vlan_count(); ++i) vlan_.push(p2l_nanom::make_vlan(pid, k.vlan(i)));
+
+        if (auto ip4 = k.ipv4()) {
+            ipv4_.push(p2l_nanom::make_ipv4(pid, *ip4));
+            ipv4_options(pkt, k.l3_offset(), ip4->ihl(), [&](std::uint8_t type, std::uint8_t len) {
+                ipv4opt_.push(p2l_nanom::Ipv4OptionRow{pid, type, len});
+            });
+        } else if (auto ip6 = k.ipv6()) {
+            ipv6_.push(p2l_nanom::make_ipv6(pid, *ip6));
+            std::uint8_t srh_order = 0;
+            for (auto ext : ip6->extensions()) {
+                if (ext.type() == nanowire::ip_proto::hopopt || ext.type() == nanowire::ip_proto::ipv6_opts) {
+                    (ext.type() == nanowire::ip_proto::hopopt ? hopbyhop_ : destopt_)
+                        .push(p2l_nanom::make_ext_opt(pid, ext));
+                    for (auto opt : ext.options()) {
+                        ipv6_opt_.push(p2l_nanom::Ipv6OptionRow{pid, ext.type(), opt.type,
+                                                                static_cast<std::uint8_t>(opt.value.size())});
+                    }
+                } else if (auto r = ext.routing()) {
+                    routing_.push(p2l_nanom::make_ipv6_routing(pid, ext, *r));
+                    for (std::size_t si = 0; si < r->segment_count(); ++si) {
+                        srh_segment_.push(
+                            p2l_nanom::Ipv6SrhSegmentRow{pid, srh_order, static_cast<std::uint8_t>(si), r->segment(si)});
+                    }
+                    for (auto opt : nanowire::ipv6_options(r->tlvs())) {
+                        ipv6_opt_.push(p2l_nanom::Ipv6OptionRow{pid, nanowire::ip_proto::ipv6_route, opt.type,
+                                                                static_cast<std::uint8_t>(opt.value.size())});
+                    }
+                    ++srh_order;
+                }
+            }
+        }
+
+        const bool reached_l4 = (k.l4() == nanowire::l4_kind::tcp || k.l4() == nanowire::l4_kind::udp);
+        if (auto t = k.tcp()) tcp_.push(p2l_nanom::make_tcp(pid, *t));
+        else if (auto u = k.udp()) udp_.push(p2l_nanom::make_udp(pid, *u));
+
+        if (reached_l4 && k.payload_offset() < caplen) {
             rem_pid_.push_back(pid);
-            rem_next_.push_back(wr.l4_ports);
-            rem_pay_.push_back(nt::blob_ref{payload_uri_, to_file(poff + wr.l4_payload_offset),
-                                            caplen - wr.l4_payload_offset});
+            rem_next_.push_back((std::uint64_t(k.src_port()) << 16) | k.dst_port());
+            rem_pay_.push_back(nt::blob_ref{payload_uri_, to_file(poff + k.payload_offset()),
+                                            caplen - k.payload_offset()});
         }
     }
 
@@ -1055,21 +1055,20 @@ public:
                    std::uint64_t& next_proto) {
         consumed = 0;
         next_proto = 0;
-        if (ethertype == nmproto::kEtherTypeIpv4) {
-            auto ip = nm::strct<nmproto::Ipv4>()(nm::from(bytes));
+        if (ethertype == nanowire::ethertype::ipv4) {
+            auto ip = nanowire::ipv4_view::parse(bytes);
             if (!ip) return false;
-            ipv4_.push(p2l_nanom::make_ipv4(pid, ip->value));
-            const std::size_t hdr = std::size_t(ip->value.ihl) * 4;
-            consumed = hdr >= nm::wire_size_v<nmproto::Ipv4> ? hdr : nm::wire_size_v<nmproto::Ipv4>;
-            next_proto = ip->value.frag_offset == 0 ? ip->value.protocol : 0;
+            ipv4_.push(p2l_nanom::make_ipv4(pid, *ip));
+            consumed = ip->header_size();
+            next_proto = ip->frag_offset() == 0 ? ip->protocol() : 0;
             return true;
         }
-        if (ethertype == nmproto::kEtherTypeIpv6) {
-            auto ip = nm::strct<nmproto::Ipv6>()(nm::from(bytes));
+        if (ethertype == nanowire::ethertype::ipv6) {
+            auto ip = nanowire::ipv6_view::parse(bytes);
             if (!ip) return false;
-            ipv6_.push(p2l_nanom::make_ipv6(pid, ip->value));
-            consumed = nm::wire_size_v<nmproto::Ipv6>;  // extension headers are not walked at this stage
-            next_proto = ip->value.next_header;
+            ipv6_.push(p2l_nanom::make_ipv6(pid, *ip));
+            consumed = nanowire::ipv6_view::min_size;  // extension headers are not walked at this stage
+            next_proto = ip->next_header();
             return true;
         }
         return false;
@@ -1080,21 +1079,20 @@ public:
                    std::uint64_t& next_proto) {
         consumed = 0;
         next_proto = 0;
-        if (ip_proto == nmproto::kIpProtoTcp) {
-            auto tcp = nm::strct<nmproto::Tcp>()(nm::from(bytes));
+        if (ip_proto == nanowire::ip_proto::tcp) {
+            auto tcp = nanowire::tcp_view::parse(bytes);
             if (!tcp) return false;
-            tcp_.push(p2l_nanom::make_tcp(pid, tcp->value));
-            const std::size_t hdr = std::size_t(tcp->value.data_offset) * 4;
-            consumed = hdr >= nm::wire_size_v<nmproto::Tcp> ? hdr : nm::wire_size_v<nmproto::Tcp>;
-            next_proto = (std::uint64_t(static_cast<std::uint16_t>(tcp->value.src_port)) << 16) | static_cast<std::uint16_t>(tcp->value.dst_port);
+            tcp_.push(p2l_nanom::make_tcp(pid, *tcp));
+            consumed = tcp->header_size();
+            next_proto = (std::uint64_t(tcp->src_port()) << 16) | tcp->dst_port();
             return true;
         }
-        if (ip_proto == nmproto::kIpProtoUdp) {
-            auto udp = nm::strct<nmproto::Udp>()(nm::from(bytes));
+        if (ip_proto == nanowire::ip_proto::udp) {
+            auto udp = nanowire::udp_view::parse(bytes);
             if (!udp) return false;
-            udp_.push(p2l_nanom::make_udp(pid, udp->value));
-            consumed = nm::wire_size_v<nmproto::Udp>;
-            next_proto = (std::uint64_t(static_cast<std::uint16_t>(udp->value.src_port)) << 16) | static_cast<std::uint16_t>(udp->value.dst_port);
+            udp_.push(p2l_nanom::make_udp(pid, *udp));
+            consumed = nm::wire_size_v<nanowire::wire::udp_hdr>;
+            next_proto = (std::uint64_t(udp->src_port()) << 16) | udp->dst_port();
             return true;
         }
         return false;
@@ -1104,19 +1102,17 @@ public:
     bool decode_l2(std::uint64_t pid, nm::bytes bytes, std::size_t& consumed, std::uint16_t& next_ethertype) {
         consumed = 0;
         next_ethertype = 0;
-        auto eth = nm::strct<nmproto::Ethernet>()(nm::from(bytes));
+        auto eth = nanowire::ethernet_view::parse(bytes);
         if (!eth) return false;
-        eth_.push(p2l_nanom::make_eth(pid, eth->value));
-        std::uint16_t ethertype = eth->value.ethertype;
-        nm::input cur = eth->rest;
-        std::size_t off = nm::wire_size_v<nmproto::Ethernet>;
-        while (ethertype == nmproto::kEtherTypeVlan || ethertype == nmproto::kEtherTypeQinQ) {
-            auto tag = nm::strct<nmproto::VlanTag>()(cur);
+        eth_.push(p2l_nanom::make_eth(pid, *eth));
+        std::uint16_t ethertype = eth->ethertype();
+        std::size_t off = nanowire::ethernet_view::size;
+        while (ethertype == nanowire::ethertype::vlan || ethertype == nanowire::ethertype::qinq) {
+            auto tag = nanowire::vlan_view::parse(bytes.subspan(off));
             if (!tag) return false;
-            vlan_.push(p2l_nanom::make_vlan(pid, tag->value));
-            ethertype = tag->value.inner_ethertype;
-            cur = tag->rest;
-            off += nm::wire_size_v<nmproto::VlanTag>;
+            vlan_.push(p2l_nanom::make_vlan(pid, *tag));
+            ethertype = tag->ethertype();
+            off += nanowire::vlan_view::size;
         }
         consumed = off;
         next_ethertype = ethertype;

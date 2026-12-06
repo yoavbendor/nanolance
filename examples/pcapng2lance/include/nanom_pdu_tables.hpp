@@ -11,7 +11,7 @@
 // ("w:6"/"w:4"/"w:16"). soa<T> + soa_lance_writer turn each of these into a Lance table with no
 // per-type writer code (see soa_lance_writer.hpp).
 
-#include "nm_protocols.hpp"  // nmproto::Ethernet/VlanTag/Ipv4/Ipv6/Tcp/Udp + walk_packet
+#include <nanowire/packet.hpp>
 
 #include <array>
 #include <cstdint>
@@ -113,47 +113,70 @@ NANOM_DESCRIBE(p2l_nanom::Ipv4OptionRow, packet_id, opt_type, opt_len);
 
 namespace p2l_nanom {
 
-// Converters: decoded nanom header value (from walk_packet) -> flat Lance row for `packet_id`.
-inline EthRow make_eth(u64 pid, const nmproto::Ethernet& e) {
-    return EthRow{pid, e.dst, e.src, u16(e.ethertype)};
+// Converters: zero-copy nanowire header view -> flat Lance row for `packet_id`.
+inline EthRow make_eth(u64 pid, const nanowire::ethernet_view& e) {
+    return EthRow{pid, e.dst(), e.src(), e.ethertype()};
 }
-inline VlanRow make_vlan(u64 pid, const nmproto::VlanTag& v) {
-    return VlanRow{pid, u8(v.pcp), u8(v.dei), u16(v.vid), u16(v.inner_ethertype)};
+inline VlanRow make_vlan(u64 pid, const nanowire::vlan_view& v) {
+    return VlanRow{pid, v.pcp(), u8(v.dei()), v.vid(), v.ethertype()};
 }
-inline Ipv4Row make_ipv4(u64 pid, const nmproto::Ipv4& p) {
+inline Ipv4Row make_ipv4(u64 pid, const nanowire::ipv4_view& p) {
+    const u8 flags = u8((u8(p.reserved()) << 2) | (u8(p.df()) << 1) | u8(p.mf()));
     return Ipv4Row{pid,
-                   u8(p.version),
-                   u8(p.ihl),
-                   u8(p.dscp),
-                   u8(p.ecn),
-                   u16(p.total_length),
-                   u16(p.identification),
-                   u8(p.flags),
-                   u16(p.frag_offset),
-                   p.ttl,
-                   p.protocol,
-                   u16(p.checksum),
-                   p.src,
-                   p.dst};
+                   p.version(),
+                   p.ihl(),
+                   p.dscp(),
+                   p.ecn(),
+                   p.total_length(),
+                   p.identification(),
+                   flags,
+                   p.frag_offset(),
+                   p.ttl(),
+                   p.protocol(),
+                   p.checksum(),
+                   p.src(),
+                   p.dst()};
 }
-inline Ipv6Row make_ipv6(u64 pid, const nmproto::Ipv6& p) {
-    return Ipv6Row{pid,   u8(p.version),         u8(p.traffic_class), u32(p.flow_label),
-                   u16(p.payload_length), p.next_header,       p.hop_limit,   p.src,       p.dst};
+inline Ipv6Row make_ipv6(u64 pid, const nanowire::ipv6_view& p) {
+    return Ipv6Row{pid,
+                   p.version(),
+                   p.traffic_class(),
+                   p.flow_label(),
+                   p.payload_length(),
+                   p.next_header(),
+                   p.hop_limit(),
+                   p.src(),
+                   p.dst()};
 }
-inline TcpRow make_tcp(u64 pid, const nmproto::Tcp& t) {
-    return TcpRow{pid,           u16(t.src_port),   u16(t.dst_port), u32(t.seq),
-                  u32(t.ack),    u8(t.data_offset), u8(t.reserved),  u16(t.flags),
-                  u16(t.window), u16(t.checksum),   u16(t.urgent)};
+inline TcpRow make_tcp(u64 pid, const nanowire::tcp_view& t) {
+    return TcpRow{pid,
+                  t.src_port(),
+                  t.dst_port(),
+                  t.seq(),
+                  t.ack(),
+                  t.data_offset(),
+                  nanowire::field<nanowire::wire::tcp_hdr, "reserved">(t.header().data()),
+                  t.flags(),
+                  t.window(),
+                  t.checksum(),
+                  t.urgent()};
 }
-inline UdpRow make_udp(u64 pid, const nmproto::Udp& u) {
-    return UdpRow{pid, u16(u.src_port), u16(u.dst_port), u16(u.length), u16(u.checksum)};
+inline UdpRow make_udp(u64 pid, const nanowire::udp_view& u) {
+    return UdpRow{pid, u.src_port(), u.dst_port(), u.length(), u.checksum()};
 }
-inline Ipv6ExtOptRow make_ext_opt(u64 pid, const nmproto::Ipv6ExtOpt& h) {
-    return Ipv6ExtOptRow{pid, h.next_header, h.hdr_ext_len};
+inline Ipv6ExtOptRow make_ext_opt(u64 pid, const nanowire::ipv6_ext_view& e) {
+    return Ipv6ExtOptRow{pid, e.next_header(), u8(e.header()[1])};
 }
-inline Ipv6RoutingRow make_ipv6_routing(u64 pid, const nmproto::Ipv6Srh& s) {
-    return Ipv6RoutingRow{pid,           s.next_header, s.hdr_ext_len, s.routing_type,
-                          s.segments_left, s.last_entry,   s.flags,       u16(s.tag)};
+inline Ipv6RoutingRow make_ipv6_routing(u64 pid, const nanowire::ipv6_ext_view& e,
+                                        const nanowire::ipv6_routing_view& r) {
+    return Ipv6RoutingRow{pid,
+                          r.next_header(),
+                          u8(e.header()[1]),
+                          r.routing_type(),
+                          r.segments_left(),
+                          r.last_entry(),
+                          r.flags(),
+                          r.tag()};
 }
 
 }  // namespace p2l_nanom

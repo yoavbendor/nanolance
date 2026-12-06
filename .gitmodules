@@ -1,3 +1,0 @@
-[submodule "examples/pcapng2lance/extern/nanom"]
-	path = examples/pcapng2lance/extern/nanom
-	url = https://github.com/yoavbendor/nanom.git
