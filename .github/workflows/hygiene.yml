@@ -1,0 +1,36 @@
+# Cheap checks on every PR, in seconds, no build: the code-size ratchet and the docs site build.
+# pages.yml builds the site only on main, so a broken link used to surface after the merge.
+name: hygiene
+
+on:
+  push:
+    # Branches other than main run through pull_request only, so a PR push is not checked twice.
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  metrics:
+    name: size & complexity ratchet
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      # No new function over 60 lines or complexity 15; listed ones may not grow (tools/metrics.py).
+      - run: python3 tools/metrics.py --check
+      - run: python3 tools/metrics.py --top 5
+
+  docs:
+    name: docs site builds (mkdocs --strict)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install --upgrade mkdocs-material
+      - name: build exactly as pages.yml does
+        run: |
+          cp AGENTS.md docs/agents.md
+          cp bench/linux-ci-results.md docs/bench-write-read.md
+          cp bench/read_parity_results.md docs/bench-trusted-parity.md
+          mkdocs build --strict

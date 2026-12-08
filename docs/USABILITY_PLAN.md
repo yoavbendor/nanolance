@@ -63,7 +63,7 @@ By directory, the functions over the limits are in `src/index` (81), `src/encodi
 In nanom, the AI baseline was taken after the first docs changes, so their effect was never
 measured. Here the baseline comes first.
 
-- [ ] **Metrics ratchet.**
+- [x] **Metrics ratchet.** Done: `tools/metrics.py`, `tools/metrics_budget.json` (334), CI `hygiene.yml`.
   - Give nanom's `tools/metrics.py` a root argument (or copy it), and run it on `include/` + `src/`.
   - Record today's 334 over-limit functions in `tools/metrics_budget.json`; that list may only shrink.
   - Add a CI step: no new function over 60 lines or complexity 15.
