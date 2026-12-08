@@ -13,17 +13,17 @@
         <link rel="canonical" href="https://yoavbendor.github.io/nanolance/PROGRESS/">
       
       
-        <link rel="prev" href="../OPTIMIZATION_PLAN/">
+        <link rel="prev" href="../USABILITY_PLAN/">
       
       
-        <link rel="next" href="../s3_reader_notes/">
+        <link rel="next" href="../LAYERS/">
       
       
         
       
       
       <link rel="icon" href="../assets/images/favicon.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.0">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
     
     
       
@@ -521,6 +521,33 @@
     
   
     Roadmap & review
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../USABILITY_PLAN/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Usability plan
   
 
     
@@ -2049,10 +2076,10 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_8" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9" >
         
           
-          <label class="md-nav__link" for="__nav_8" id="__nav_8_label" tabindex="">
+          <label class="md-nav__link" for="__nav_9" id="__nav_9_label" tabindex="">
             
   
   
@@ -2070,8 +2097,8 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_8_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_8">
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_9_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_9">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -2080,6 +2107,34 @@
 
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../LAYERS/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Layers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
             
               
                 
@@ -3687,7 +3742,7 @@ branch; commands to reproduce are in the plan or the commit messages. Test count
 </tr>
 <tr>
 <td>1.1 Real nullability</td>
-<td><strong>done</strong>, read and write, fixed- and variable-width; a null struct is still refused</td>
+<td><strong>done</strong>, read and write, fixed- and variable-width; null structs are written and read too (roadmap D)</td>
 </tr>
 <tr>
 <td>1.2 timestamp / date / time / decimal</td>
@@ -3711,7 +3766,7 @@ branch; commands to reproduce are in the plan or the commit messages. Test count
 </tr>
 <tr>
 <td>Roadmap B — FullZip and fixed-size lists</td>
-<td><strong>B1–B4 done</strong>; B5 (FullZip <em>writer</em>) not started, not needed for correctness</td>
+<td><strong>B1–B5 done</strong>; B5 (the writer's FullZip pages) covers fixed-width values of 256 bytes or more and long variable-width values</td>
 </tr>
 <tr>
 <td>Roadmap F — performance</td>
@@ -3723,7 +3778,7 @@ branch; commands to reproduce are in the plan or the commit messages. Test count
 </tr>
 <tr>
 <td>Roadmap C — lists, read side</td>
-<td><strong>C0–C8 done</strong>; only a list of <code>fixed_size_list</code> is still refused</td>
+<td><strong>C0–C8 done</strong>, and a list of <code>fixed_size_list</code> too</td>
 </tr>
 <tr>
 <td>Lance metadata codec on nanom</td>
@@ -3731,7 +3786,7 @@ branch; commands to reproduce are in the plan or the commit messages. Test count
 </tr>
 <tr>
 <td>Roadmap D — lists, write side</td>
-<td><strong>D1–D2 done</strong>: lists, maps, lists of structs, null structs round-trip; pages compressed to within ~0.2% of pylance (FSST aside)</td>
+<td><strong>D1–D2 done</strong>: lists, maps, lists of structs, null structs round-trip; pages compressed to within ~0.2% of pylance (FSST aside). Since: lists of <code>fixed_size_list</code>, lists and maps under a <code>fixed_size_list</code> of structs (format 2.2), and <code>fixed_size_list</code> of <code>fixed_size_list</code> at the top level are written</td>
 </tr>
 <tr>
 <td>Blobs, every kind (2026-10-09)</td>
@@ -3743,7 +3798,7 @@ branch; commands to reproduce are in the plan or the commit messages. Test count
 </tr>
 </tbody>
 </table>
-<p>Test suite: <strong>54 ctest</strong> (was 42) and <strong>1395 pytest</strong> (was 22), all passing -- and nothing skipped: the one
+<p>Test suite at the 2026-10 snapshot: <strong>54 ctest</strong> (was 42) and <strong>1395 pytest</strong> (was 22), all passing. At <code>1b205dd</code> (2026-11-13): <strong>174 ctest</strong>, all passing -- and nothing skipped: the one
 ctest that used to report a green SKIP for a real interop failure now passes for real.</p>
 <p>Fuzzers: six targets (<code>decode</code>, <code>page_layout</code>, <code>fsst</code>, <code>lz4</code>, <code>deletion_vector</code>, <code>column_decode</code>),
 all clean at their last run; the longest campaign run here was 95,896,936 executions. The newest,
@@ -5769,9 +5824,7 @@ full decode chain" — true only of the chain up to the footer — now says what
    CI's seeds went from 15 to 1,458 inputs a second. <code>test_a_large_fsst_page_reads_in_linear_time</code>
    pins it: 100,000 strings took 21 s before the fix and must now read in under 3.</li>
 </ol>
-<p>Still open from these phases: B5 (writing FullZip — nanolance writes long strings as MiniBlock,
-which stock Lance reads, pinned by <code>str_long</code> in the write matrix), element nulls on write, and
-page size: nanolance writes ~10 rows per page for a 768-dim float32 vector (roadmap F1).</p>
+<p>Still open from these phases (as of 2026-10; B5 and element nulls on write are done since, see the status table): page size: nanolance writes ~10 rows per page for a 768-dim float32 vector (roadmap F1).</p>
 <h2 id="roadmap-phase-c-reading-list-columns">Roadmap phase C: reading list columns<a class="headerlink" href="#roadmap-phase-c-reading-list-columns" title="Permanent link">&para;</a></h2>
 <p><code>list</code> and <code>large_list</code> columns written by pylance now read — the largest type gap this project had.
 Design first (<a href="../NESTED_COLUMNS/">NESTED_COLUMNS.md</a>), then three pieces:</p>
@@ -7331,7 +7384,7 @@ own tests (<code>tests/test_multi_base.py</code>, <code>test_blob.py</code>, thr
       <nav class="md-footer__inner md-grid" aria-label="Footer" >
         
           
-          <a href="../OPTIMIZATION_PLAN/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Roadmap &amp; review">
+          <a href="../USABILITY_PLAN/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Usability plan">
             <div class="md-footer__button md-icon">
               
               <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
@@ -7341,20 +7394,20 @@ own tests (<code>tests/test_multi_base.py</code>, <code>test_blob.py</code>, thr
                 Previous
               </span>
               <div class="md-ellipsis">
-                Roadmap & review
+                Usability plan
               </div>
             </div>
           </a>
         
         
           
-          <a href="../s3_reader_notes/" class="md-footer__link md-footer__link--next" aria-label="Next: S3 reader notes">
+          <a href="../LAYERS/" class="md-footer__link md-footer__link--next" aria-label="Next: Layers">
             <div class="md-footer__title">
               <span class="md-footer__direction">
                 Next
               </span>
               <div class="md-ellipsis">
-                S3 reader notes
+                Layers
               </div>
             </div>
             <div class="md-footer__button md-icon">
@@ -7414,7 +7467,7 @@ own tests (<code>tests/test_multi_base.py</code>, <code>test_blob.py</code>, thr
       <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.instant", "navigation.tracking", "navigation.sections", "navigation.top", "navigation.footer", "content.code.copy", "content.code.annotate", "search.suggest", "toc.follow"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
     
     
-      <script src="../assets/javascripts/bundle.c21346df.min.js"></script>
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
       
     
   </body>

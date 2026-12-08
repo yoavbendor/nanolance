@@ -19,7 +19,7 @@
       
       
       <link rel="icon" href="../assets/images/favicon.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.0">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
     
     
       
@@ -536,6 +536,33 @@
   
   
     <li class="md-nav__item">
+      <a href="../USABILITY_PLAN/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Usability plan
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../PROGRESS/" class="md-nav__link">
         
   
@@ -576,10 +603,10 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_8" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9" >
         
           
-          <label class="md-nav__link" for="__nav_8" id="__nav_8_label" tabindex="">
+          <label class="md-nav__link" for="__nav_9" id="__nav_9_label" tabindex="">
             
   
   
@@ -597,8 +624,8 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_8_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_8">
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_9_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_9">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -607,6 +634,34 @@
 
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../LAYERS/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Layers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
             
               
                 
@@ -992,7 +1047,9 @@ compared, results are checked against pylance on the same files, in both directi
 </tbody>
 </table>
 <p>Datasets and files are written in format 2.2, which is pylance 12's default. A request to write
-another version (<code>data_storage_version="2.0"</code>, <code>LanceFileWriter(version="2.1")</code>) raises. Formats 2.0,
+another version (<code>data_storage_version="2.0"</code>, <code>LanceFileWriter(version="2.1")</code>) raises. Modifying an older dataset works: delete, update, merge_insert,
+add_columns, drop_columns, compaction, overwrite and the BTREE / INVERTED / IVF_PQ builds on a 2.0 or 2.1
+dataset give pylance's results, and pylance appends to the result; the new files are 2.2 (<code>test_operation_on_an_older_dataset</code>). A write that would add the first 2.2 file to a 2.0 or 2.1 dataset emits one <code>nanolance.lance.MixedFormatWarning</code> before it commits, because only pylance 12 and later can read the result; under <code>warnings.simplefilter("error", MixedFormatWarning)</code> the write raises and nothing is committed (<code>test_mixed_format_warning.py</code>). Formats 2.0,
 2.1 (the default of earlier pylance releases) and 2.2 are all read:
 <code>test_pylance_written_shapes_read_back</code> has pylance write every shape of the encoding matrix and the
 list tests in 2.1 and 2.2, and nanolance must read back what pylance does. <code>test_format_v2_0.py</code>
@@ -1483,9 +1540,9 @@ listed test stops passing, so the list only grows.</p>
   (about 60), table branches, object stores or the <code>mem_wal</code>.</li>
 <li>Many need table branches.</li>
 <li>About 25 need filter functions nanolance lacks, or a data storage version other than 2.2.</li>
-<li>A tail of writer gaps in nanolance itself: dictionary columns inside structs or lists, null
-  elements of a fixed-size list under a list or struct, bfloat16. Each is a real gap, listed by
-  the run.</li>
+<li>A tail of writer gaps in nanolance itself, as this run found them: dictionary columns inside structs or lists, null
+  elements of a fixed-size list under a list or struct, bfloat16. Since then both the first two are written (int32
+  indices for dictionaries; null elements in valid rows), so the rest of that list is what this run still counted.</li>
 </ul>
 <h2 id="bugs-the-suite-found-in-nanolance-itself">Bugs the suite found in nanolance itself<a class="headerlink" href="#bugs-the-suite-found-in-nanolance-itself" title="Permanent link">&para;</a></h2>
 <p>The runs found these bugs in nanolance's core. All are fixed and pinned in
@@ -1680,7 +1737,7 @@ only for very large datasets.</p>
       <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.instant", "navigation.tracking", "navigation.sections", "navigation.top", "navigation.footer", "content.code.copy", "content.code.annotate", "search.suggest", "toc.follow"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
     
     
-      <script src="../assets/javascripts/bundle.c21346df.min.js"></script>
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
       
     
   </body>

@@ -19,7 +19,7 @@
       
       
       <link rel="icon" href="../assets/images/favicon.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.0">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
     
     
       
@@ -536,6 +536,33 @@
   
   
     <li class="md-nav__item">
+      <a href="../USABILITY_PLAN/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Usability plan
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../PROGRESS/" class="md-nav__link">
         
   
@@ -576,10 +603,10 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_8" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9" >
         
           
-          <label class="md-nav__link" for="__nav_8" id="__nav_8_label" tabindex="">
+          <label class="md-nav__link" for="__nav_9" id="__nav_9_label" tabindex="">
             
   
   
@@ -597,8 +624,8 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_8_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_8">
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_9_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_9">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -607,6 +634,34 @@
 
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../LAYERS/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Layers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
             
               
                 
@@ -780,6 +835,8 @@ writer can produce becomes a read test for nanolance, compared exactly as the Ru
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>python<span class="w"> </span>tools/rust_suite.py<span class="w"> </span>--filter<span class="w"> </span>bitpack<span class="w">     </span><span class="c1"># only tests whose name contains "bitpack"</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>python<span class="w"> </span>tools/rust_suite.py<span class="w"> </span>--crates<span class="w"> </span>lance-file<span class="w">  </span><span class="c1"># one crate</span>
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="nv">NANOLANCE_RUST_KEEP</span><span class="o">=</span>/tmp/keep<span class="w"> </span>python<span class="w"> </span>tools/rust_suite.py<span class="w"> </span>--filter<span class="w"> </span>...<span class="w">   </span><span class="c1"># keep each mismatching file</span>
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="nv">NANOLANCE_RUST_KEEP</span><span class="o">=</span>/tmp/keep<span class="w"> </span><span class="nv">NANOLANCE_RUST_KEEP_PASS</span><span class="o">=</span><span class="m">1</span><span class="w"> </span>python<span class="w"> </span>tools/rust_suite.py<span class="w"> </span>--filter<span class="w"> </span>...<span class="w">  </span><span class="c1"># keep every round trip</span>
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="w">                                                                        </span><span class="c1"># (the small files tests/golden are written from)</span>
 </code></pre></div>
 <p>The work happens in these steps:</p>
 <ul>
@@ -833,7 +890,8 @@ time and names the test that died. It also runs when the suite itself changes.</
 <p>A run fails when a test listed in <code>tests/rust_suite/expected_pass.txt</code> stops passing. It also fails
 on any mismatch that <code>tests/rust_suite/known_mismatch.txt</code> does not name. That file is empty.</p>
 <h2 id="results">Results<a class="headerlink" href="#results" title="Permanent link">&para;</a></h2>
-<p><code>bench/results/rust_suite.json</code> holds the latest summary. From the run on this machine:</p>
+<p><code>bench/results/rust_suite.json</code> holds the latest summary. From the run on this machine, against the
+Lance 12.0.0 crates:</p>
 <table>
 <thead>
 <tr>
@@ -843,16 +901,16 @@ on any mismatch that <code>tests/rust_suite/known_mismatch.txt</code> does not n
 </thead>
 <tbody>
 <tr>
-<td>tests run (lance-encoding 1,809, lance-file 177)</td>
+<td>tests run (lance-encoding and lance-file 12.0.0)</td>
 <td>1,986; each also passes in Rust</td>
 </tr>
 <tr>
 <td>tests with round trips that nanolance reads back, all equal</td>
-<td><strong>1,028</strong> (<code>expected_pass.txt</code>)</td>
+<td><strong>1,463</strong> (<code>expected_pass.txt</code>)</td>
 </tr>
 <tr>
 <td>tests where nanolance refuses some round trip</td>
-<td>435</td>
+<td>0</td>
 </tr>
 <tr>
 <td>tests with no round trip (unit tests of one component)</td>
@@ -860,11 +918,11 @@ on any mismatch that <code>tests/rust_suite/known_mismatch.txt</code> does not n
 </tr>
 <tr>
 <td>round trips read back equal</td>
-<td><strong>9,347</strong></td>
+<td><strong>10,987</strong></td>
 </tr>
 <tr>
 <td>round trips refused</td>
-<td>1,640, of which 90 are format 2.0 (types refused in every format)</td>
+<td>0</td>
 </tr>
 <tr>
 <td>round trips with different rows</td>
@@ -872,10 +930,6 @@ on any mismatch that <code>tests/rust_suite/known_mismatch.txt</code> does not n
 </tr>
 </tbody>
 </table>
-<p>By layout, nanolance reads 2,739 of lance-encoding's 2,926 round trips in the u16 mini-block
-layout, 2,789 of 3,456 in the u32 layout and 2,763 of 3,451 in the sparse layout. Of the files
-lance-file writes, it reads 10 of 10 in format 2.0, 13 of 14 in 2.1 and 5 of 7 in 2.2. Of the
-1,118 round trips in lance-encoding's <code>Array</code> test encoding, which is format 2.0, it reads 1,028.</p>
 <p>The runs so far found three bugs in nanolance, all fixed and pinned by tests that do not need Rust:</p>
 <ul>
 <li><strong>A wrong result.</strong> <code>test_miniblock_bitpack</code> found it. Rust Lance picks each page's layout on its
@@ -889,23 +943,47 @@ lance-file writes, it reads 10 of 10 in format 2.0, 13 of 14 in 2.1 and 5 of 7 i
 <li><strong>A fixed-width constant too wide to inline was refused.</strong> Its value is a one-buffer scalar.</li>
 </ul>
 <p>Bare file names now also work: <code>LanceFileReader("x.lance")</code> used to look for <code>data/x.lance</code>.</p>
-<p>What nanolance refuses, by round trips (each refused round trip is counted under its first reason):</p>
+<p>The later runs found and fixed these, each pinned by a test that does not need Rust:</p>
 <ul>
-<li><strong>Fixed-size lists of structs or of booleans</strong> (1,160). nanolance's schema mapping takes
-  fixed-size lists of numbers, decimals and temporal types.</li>
-<li><strong>Format 2.3</strong> (5 files). Format 2.0 is read since 2026-10-01: its 90 refusals are types
-  refused in every format (fixed-size lists of booleans, Arrow dictionaries, empty structs).</li>
-<li><strong>Several fields in one column</strong> (138 in the structural formats): packed structs
-  (<code>lance-encoding:packed</code>) and Lance's blob struct.</li>
-<li><strong>Arrow dictionary types</strong> (178). nanolance's schema mapping refuses the type rather than return
-  the values as another type.</li>
-<li><strong>Lance's blob layout</strong> for <code>lance-encoding:blob</code> binary columns (48 in the structural formats).
-  nanolance reads its own blob layout, not the one Lance writes.</li>
-<li><strong>Empty structs</strong> (48).</li>
-<li>A tail of layouts nanolance does not decode yet. Each is named in the report: some FullZip
-  fixed-size lists, a few RLE and dictionary-RLE mini-blocks whose runs span chunks, and page
-  layouts it does not recognize.</li>
+<li><strong>Variable-width packed structs</strong> (<code>lance-encoding:packed</code> with utf8 or binary children, a FullZip
+  <code>VariablePackedStruct</code> page), also inside a sparse list of them (6 round trips). Each row holds the children
+  back to back, a variable child as a length prefix. <code>tests/file/test_variable_packed_struct_read.cpp</code>.</li>
+<li><strong>Dictionary run-length indices</strong> with u8, u16 or u32 run lengths (<code>test_miniblock_bitpack</code>, 1 round trip).
+  The lengths' width comes from the page, as for a plain RLE chunk. <code>tests/file/test_dict_rle_read.cpp</code>.</li>
+<li><strong>Sparse map keys and sparse fixed-size-list layers</strong> (the map's key layer is all-valid and is not counted;
+  a fixed-size list's layer counts its elements). <code>tests/file/test_sparse_page_read.cpp</code>.</li>
+<li><strong>Lists of fixed-size lists of structs</strong> (<code>list&lt;fixed_size_list&lt;struct&gt;&gt;</code>) are read, whole, by range and by
+  take. Writing them is refused by name.</li>
+<li><strong>The sparse page layout</strong> (Lance 12, format 2.3). Every such page was refused; they are read now.</li>
+<li><strong>RLE chunks</strong> with a run length of any width (u8, u16 or u32) and with framed values (zstd or lz4).</li>
+<li><strong>Level counts</strong> far larger than their compressed bytes. RLE and bitpacked levels compress well, and a
+  zero-width level encoding stores no bytes at all.</li>
+<li><strong>Same-named struct children</strong> (Arrow allows the empty name). Each takes the field of its occurrence.</li>
+<li><strong>Format 2.3</strong> files are read.</li>
+<li><strong>Packed structs</strong> (<code>lance-encoding:packed</code>) in formats 2.1 and 2.2, with fixed-width children and, since
+  the variable-width reads above, with <code>utf8</code> and <code>binary</code> children too. A packed struct inside another struct is
+  refused by name.</li>
+<li><strong>Fixed-size lists of fixed-size lists</strong> are read, and written at the top level (mini-block under 256 bytes of
+  leaves, FullZip from 256 bytes). Under a struct or list, writing them is refused by name.</li>
+<li><strong>Lists, large lists and maps under a fixed-size list of structs</strong> are read, whole, by row range and by take.
+  They are written too (format 2.2).</li>
+<li><strong>Format 2.0 fixed-size lists of booleans</strong> are read.</li>
+<li><strong>Dictionaries inside lists and structs</strong> are read with any integer index over string or binary values. Writing
+  them is refused unless the indices are int32.</li>
+<li><strong>Legacy blob columns</strong> (<code>lance-encoding:blob</code>, a LargeBinary) in format 2.1 (48 round trips). Lance 2.1
+  stores them as a BlobLayout over a packed (position, size) descriptor, which nanolance already decoded. The
+  refusal was in the harness's shim, which refused any such column before reading and stamped 2.2 on it; Lance
+  refuses the marker from 2.2 on. The shim writes 2.1 for these files now.</li>
+<li><strong>Blob v2 structs in standalone data files</strong> (16 round trips, <code>tests/file/test_blob_v2_file_read.cpp</code>). A file's
+  blob v2 column is one column: a struct marked <code>lance-encoding:blob</code> whose five descriptor children have no ids. The
+  file reader counted each child as a column. It now links the children to their parent and counts the struct as one
+  column.</li>
 </ul>
+<p>What nanolance refuses: none of the round trips. Writing is still refused by name for the shapes that
+were read but not written: a packed struct (<code>a packed struct is read but not written yet</code>), a fixed-size list of
+fixed-size lists under a struct or list (<code>... is read but not written yet</code>), a fixed-size list of structs under a
+struct or list (<code>a fixed_size_list of structs inside a struct or list is not written yet</code>), and a dictionary with a
+non-int32 index inside a struct or list.</p>
 
 
 
@@ -986,7 +1064,7 @@ lance-file writes, it reads 10 of 10 in format 2.0, 13 of 14 in 2.1 and 5 of 7 i
       <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.instant", "navigation.tracking", "navigation.sections", "navigation.top", "navigation.footer", "content.code.copy", "content.code.annotate", "search.suggest", "toc.follow"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
     
     
-      <script src="../assets/javascripts/bundle.c21346df.min.js"></script>
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
       
     
   </body>

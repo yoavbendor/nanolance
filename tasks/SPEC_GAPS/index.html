@@ -1,0 +1,3703 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="A standalone C++ Arrow <-> Lance v2.2 writer and reader — no Rust lance core. Rows keep large payloads external (uri + offset + size, never copied); the reader is hardened against untrusted files (bounds/overflow-checked decode, allocation budgets, ASan+UBSan+LSan CI, continuous fuzzing).">
+      
+      
+      
+        <link rel="canonical" href="https://yoavbendor.github.io/nanolance/tasks/SPEC_GAPS/">
+      
+      
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>Spec gaps, bottom layer first (2026-10-28) - nanolance</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#spec-gaps-bottom-layer-first-2026-10-28" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="nanolance" class="md-header__button md-logo" aria-label="nanolance" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            nanolance
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Spec gaps, bottom layer first (2026-10-28)
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m17.75 4.09-2.53 1.94.91 3.06-2.63-1.81-2.63 1.81.91-3.06-2.53-1.94L12.44 4l1.06-3 1.06 3zm3.5 6.91-1.64 1.25.59 1.98-1.7-1.17-1.7 1.17.59-1.98L15.75 11l2.06-.05L18.5 9l.69 1.95zm-2.28 4.95c.83-.08 1.72 1.1 1.19 1.85-.32.45-.66.87-1.08 1.27C15.17 23 8.84 23 4.94 19.07c-3.91-3.9-3.91-10.24 0-14.14.4-.4.82-.76 1.27-1.08.75-.53 1.93.36 1.85 1.19-.27 2.86.69 5.83 2.89 8.02a9.96 9.96 0 0 0 8.02 2.89m-1.64 2.02a12.08 12.08 0 0 1-7.8-3.47c-2.17-2.19-3.33-5-3.49-7.82-2.81 3.14-2.7 7.96.31 10.98 3.02 3.01 7.84 3.12 10.98.31"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/yoavbendor/nanolance" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    yoavbendor/nanolance
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="nanolance" class="md-nav__button md-logo" aria-label="nanolance" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    nanolance
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/yoavbendor/nanolance" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    yoavbendor/nanolance
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../SAFETY/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory safety & Rust reviewers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting started
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AI agent integration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Benchmarks
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Benchmarks
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../bench/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../bench-write-read/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Write/read vs Parquet & Rust lance
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../bench-trusted-parity/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Safety-parity (trusted vs default)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../OPTIMIZATION_PLAN/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Roadmap & review
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../USABILITY_PLAN/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Usability plan
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../PROGRESS/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Implementation progress
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9" >
+        
+          
+          <label class="md-nav__link" for="__nav_9" id="__nav_9_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Internals
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_9_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_9">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Internals
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../LAYERS/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Layers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../s3_reader_notes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    S3 reader notes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../disk-lru-block-cache/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Disk LRU block cache
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../lance_table_reader_plan/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Table reader design notes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#not-scheduled" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Not scheduled
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#wave-1-io-arrow-encoding-file" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Wave 1: io, arrow, encoding, file
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#datasets-in-formats-20-and-21-measured-2026-10-29" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Datasets in formats 2.0 and 2.1 (measured 2026-10-29)
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Datasets in formats 2.0 and 2.1 (measured 2026-10-29)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#older-readers-w1m-measured-2026-10-29" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Older readers (W1m, measured 2026-10-29)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#wave-2-onwards" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Wave 2 onwards
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#measured-for-w1e-unenforced-primary-key" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Measured for W1e (unenforced primary key)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#measured-for-w1n-21-versus-22-what-pylance-writes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Measured for W1n (2.1 versus 2.2, what pylance writes)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#w1n-what-writing-21-needs-found-2026-10-29" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        W1n: what writing 2.1 needs (found 2026-10-29)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#measured-for-w1f-page-priority" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Measured for W1f (page priority)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#measured-for-w1q-rle-over-several-chunks-2026-10-29-pylance-1200-21-files" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Measured for W1q (RLE over several chunks, 2026-10-29, pylance 12.0.0, 2.1 files)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#measured-for-w1g-and-w1h-field-encoding-options" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Measured for W1g and W1h (field encoding options)
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Measured for W1g and W1h (field encoding options)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#w1h-measured-again-2026-10-29-same-pylance-1200-50000-rows-one-column-per-dataset" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        W1h measured again (2026-10-29, same pylance 12.0.0, 50,000 rows, one column per dataset)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#w1g-measured-2026-10-29-pylance-1200-50000-rows-one-column-per-dataset" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        W1g measured (2026-10-29, pylance 12.0.0, 50,000 rows, one column per dataset)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#w1r-measured-dictionary-indices-under-lance-encodingcompression" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        W1r measured (dictionary indices under lance-encoding:compression)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#measured-for-w1i-fixed-width-fullzip" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Measured for W1i (fixed-width FullZip)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#result-for-w1i-2026-10-29-pylance-1200-nanolance-written-and-read" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Result for W1i (2026-10-29, pylance 12.0.0, nanolance written and read)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#measured-for-w1j-packed-structs-2026-10-29" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Measured for W1j (packed structs, 2026-10-29)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#w1j-follow-up-measurements-2026-10-29-session-haikuw1j-packed" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        W1j follow-up measurements (2026-10-29, session haiku/w1j-packed)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#measured-for-w1k-2026-10-29" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Measured for W1k (2026-10-29)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#result-for-w1k1-2026-10-29-partial-one-of-the-three-shapes-read" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Result for W1k1 (2026-10-29, partial: one of the three shapes read)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#result-for-w1k2-2026-10-29-pylance-1200-written-and-read-back-both-ways" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Result for W1k2 (2026-10-29, pylance 12.0.0, written and read back both ways)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#measured-for-w1p-integer-and-float-dictionaries-2026-10-29" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Measured for W1p (integer and float dictionaries, 2026-10-29)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#result-for-w1q-2026-10-29" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Result for W1q (2026-10-29)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#result-for-w1p-2026-10-29-stopped-no-writer-change" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Result for W1p (2026-10-29, stopped: no writer change)
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Result for W1p (2026-10-29, stopped: no writer change)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#w1p-how-lance-stores-the-dictionary-values-reviewer-from-the-lance-12-source" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        W1p: how Lance stores the dictionary values (reviewer, from the Lance 12 source)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#result-for-w1p-second-pass-2026-10-29-int64-uint64-timestamp-date64-no-nulls" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Result for W1p, second pass (2026-10-29, int64 / uint64 / timestamp / date64, no nulls)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#measured-for-w1p2w1p3-2026-10-29-pylance-1200-nanolance-at-125ea1b-buildnlance-pagelayout" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Measured for W1p2/W1p3 (2026-10-29, pylance 12.0.0, nanolance at 125ea1b, build/nlance-pagelayout)
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Measured for W1p2/W1p3 (2026-10-29, pylance 12.0.0, nanolance at 125ea1b, build/nlance-pagelayout)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#rule-w1p2-from-the-table-above" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Rule (W1p2, from the table above)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#result-for-w1p4-2026-10-30-reviewer" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Result for W1p4 (2026-10-30, reviewer)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#result-for-w1p3-2026-10-29-reviewer-nullable-64-bit-dictionaries" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Result for W1p3 (2026-10-29, reviewer: nullable 64-bit dictionaries)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#w1p2-review-2026-10-29-the-cutoff-from-the-lance-12-source" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        W1p2 review (2026-10-29): the cutoff, from the Lance 12 source
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#result-for-w1p2w1p3-2026-10-29-stage-1-partial-stage-2-not-started" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Result for W1p2/W1p3 (2026-10-29, stage 1 partial, stage 2 not started)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#measured-for-w1s-2026-10-30-float64-and-float32-layouts-pylance-1200-at-22-buildnlance-pagelayout" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Measured for W1s (2026-10-30, float64 and float32 layouts, pylance 12.0.0 at 2.2, build/nlance-pagelayout)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#w1s-review-2026-10-30" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        W1s review (2026-10-30)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#result-for-w1s-2026-10-30-float64-and-float32-layouts-performance-conflict-open" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Result for W1s (2026-10-30, float64 and float32 layouts; performance conflict open)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#measured-for-w1q2-2026-10-30-pylance-1200-at-data-storage-22-buildnlance-pagelayout" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Measured for W1q2 (2026-10-30, pylance 12.0.0 at data storage 2.2, build/nlance-pagelayout)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#result-for-w1q2-2026-10-30" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Result for W1q2 (2026-10-30)
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="spec-gaps-bottom-layer-first-2026-10-28">Spec gaps, bottom layer first (2026-10-28)<a class="headerlink" href="#spec-gaps-bottom-layer-first-2026-10-28" title="Permanent link">&para;</a></h1>
+<p>The <code>## Spec coverage</code> tables in the layer READMEs list 52 partial and 42 missing rows
+(<code>python3 tools/check_spec.py</code> prints the counts). This file orders them: layer by layer from the
+bottom (io up to api), and inside a layer by how often a user meets the gap, as <code>docs/ROADMAP.md</code>
+weighs priorities. Reading data pylance writes comes first, then writing what pylance writes, then
+options and breadth. Every item adds tests. When it closes a row, the row in the layer README changes
+to <code>done</code> or <code>partial</code>, with what is left.</p>
+<p>Items run as in <code>docs/DELEGATION.md</code>: pylance's behaviour is measured first and written into the
+brief, a Haiku session implements one item in its own worktree, and the reviewer checks the diff,
+re-runs the checks and commits.</p>
+<h2 id="not-scheduled">Not scheduled<a class="headerlink" href="#not-scheduled" title="Permanent link">&para;</a></h2>
+<p>These stay as they are until a user asks, or the Lance pin moves:</p>
+<ul>
+<li><strong>Lance 2.3 (unstable):</strong> <code>encoding.layout.planar</code>, <code>encoding.compression.v2_3</code>, <code>encoding.compression.alp</code>,
+  <code>encoding.compression.axis_delta</code>, <code>file.version.2_3</code>.</li>
+<li><strong>Writing legacy formats:</strong> <code>encoding.v2_0.write</code> and writing format 2.0 files, <code>file.version.0_1</code>. Writing
+  format 2.1 is planned as W1n below. See "Datasets in formats 2.0 and 2.1".</li>
+<li><strong>Other object stores and external manifest stores:</strong> <code>io.store.other_schemes</code>,
+  <code>io.store.external_manifest_store</code>, <code>table.transaction.external_manifest_store</code>, <code>api.lance_c.object_stores</code>.</li>
+<li><strong>Newer feature flags, each a subsystem:</strong> managed blobs (<code>file.blob.managed</code>, <code>table.blob.managed</code>),
+  the fragment tree, clustering, spilled row ids (<code>table.rowid.spilled</code>, <code>scan.row_ids.spilled</code>), MemWAL
+  SSTables, non-reusable field ids, fragment metadata maps. A dataset carrying one of these flags is refused by
+  name today, which is correct.</li>
+<li><strong>Parked (owner, 2026-10-30): <code>Writer</code> create mode onto an existing dataset.</strong> Whether a create-mode commit
+  (<code>commit(is_append=false)</code> / <code>nano_lance_writer_init</code>) on a path that already holds a dataset should fail, as
+  pylance's <code>mode="create"</code> does, or keep its current behaviour. Raised in W1d (PR #83). Waits until a downstream
+  project that depends on the current behaviour concludes; do not change it before then. (2026-11-01: that
+  project's many-writer problem is solved beside it, not by changing create: a new commit mode,
+  <code>NANO_LANCE_COMMIT_CREATE_OR_APPEND</code>, creates when there is no version and appends otherwise, decided on each
+  attempt; see docs/OBJECT_STORE_WRITES.md 3.4. Create mode itself is unchanged.)</li>
+</ul>
+<h2 id="wave-1-io-arrow-encoding-file">Wave 1: io, arrow, encoding, file<a class="headerlink" href="#wave-1-io-arrow-encoding-file" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>id</th>
+<th>rows</th>
+<th>what</th>
+<th>measured</th>
+<th>status</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>W1a</td>
+<td><code>encoding.compression.constant</code>, <code>file.version.fsl_all_null_items</code></td>
+<td>Read the <code>Constant</code> CompressiveEncoding (field 3, <code>message Constant { optional bytes value = 1; }</code>)</td>
+<td>pylance 12 writes a fixed_size_list whose items are all null as <code>FullZip{values=FixedSizeList{2xConstant,validity}}</code>, and nanolance refuses it ("unsupported FullZip value compression")</td>
+<td>done 2026-10-28: FullZip FSL items; 2026-10-31: fsl<fsl> read (Haiku session): mini-block <code>FixedSizeList{b x FixedSizeList{a x Flat, validity}, validity}</code> (chunk buffers [outer validity][leaf validity][values]) and the all-null FullZip <code>FixedSizeList{b x FixedSizeList{a x Constant{null}}}</code> (slot = outer validity ceil(b/8) bytes, leaf validity ceil(a*b/8) bytes), equal to pylance for mixed, no and all nulls, float32 (3, 4), 300,000 rows, in the morsel stress settings too (<code>test_fsl_of_fsl_read.py</code>); take reads the whole column for it. Left: list<fsl>, small struct<fsl>, fsl<fsl> under a list or struct and its write (refused), fsl<string> all-null (strict xfail; low value: pylance 12 panics writing any fsl<string> with a value, so only all-null files exist)</td>
+</tr>
+<tr>
+<td>W1b</td>
+<td><code>arrow.types.string_binary</code></td>
+<td>Accept Utf8View / BinaryView on write and store them as <code>string</code> / <code>binary</code></td>
+<td>pylance 12 writes <code>string_view</code> / <code>binary_view</code> as <code>string</code> / <code>binary</code>, and reads them back as those types</td>
+<td>done 2026-10-28</td>
+</tr>
+<tr>
+<td>W1c</td>
+<td><code>io.store.storage_options</code></td>
+<td>Every <code>AmazonS3ConfigKey</code> alias, and object_store's boolean spellings</td>
+<td>object_store 0.12.4 <code>aws/builder.rs</code>: see the brief</td>
+<td>done 2026-10-28; left: virtual-hosted style and skip_signature (nanos3reader has no switch)</td>
+</tr>
+<tr>
+<td>W1d</td>
+<td>(test coverage)</td>
+<td>Direct C++ tests for the modules in <code>tools/tests_allow.txt</code> that can have one</td>
+<td>--</td>
+<td>done 2026-10-28: 4 direct tests; found and fixed the projected-column status; the create-mode commit question is parked (see "Not scheduled")</td>
+</tr>
+<tr>
+<td>W1l</td>
+<td><code>file.version.2_0</code>, <code>file.version.2_1</code></td>
+<td>Test every modification of a 2.0 / 2.1 dataset against pylance, and document what works</td>
+<td>measured 2026-10-29, see below</td>
+<td>done 2026-10-29: 22 cases (2.0 and 2.1 x 11 operations) match pylance, no library change; left: nothing for these rows (writing 2.0 / 2.1 stays unscheduled, W1n)</td>
+</tr>
+<tr>
+<td>W1e</td>
+<td><code>arrow.fields.primary_key</code>, <code>table.schema.primary_key</code></td>
+<td>Unenforced primary key: Arrow metadata to fields 12-15, and back</td>
+<td>done 2026-10-29: fields 12, 13, 15 written and read; the Arrow key metadata read as pylance does; pylance's write checks; merge_insert's default key by position. Left: whether pylance writes the key into a data file's schema (not measured); a key nested in a struct as the merge_insert default</td>
+<td></td>
+</tr>
+<tr>
+<td>W1m</td>
+<td><code>file.version.2_0</code>, <code>file.version.2_1</code></td>
+<td>Which older pylance / LanceDB releases read a dataset with nanolance's 2.2 files beside 2.0 / 2.1 ones</td>
+<td>measured 2026-10-29, see below</td>
+<td>done: only pylance 12 and later read the mix</td>
+</tr>
+<tr>
+<td>W1f</td>
+<td><code>file.structure.page_priority</code></td>
+<td>Write each page's priority as Lance does</td>
+<td>measured 2026-10-29, see "Measured for W1f (page priority)"</td>
+<td>done 2026-10-29: every page's <code>priority</code> is the top-level row of its first row, as pylance writes it (int64, list, string, FSL128 measured); single-page columns keep 0</td>
+</tr>
+<tr>
+<td>W1g</td>
+<td><code>encoding.config</code></td>
+<td>Honour the <code>lance-encoding:*</code> field metadata Lance honours</td>
+<td>partial (Haiku session, 2026-10-29): done <code>rle-threshold</code>, <code>dict-divisor</code>, <code>dict-size-ratio</code> (refused by name outside (0, 1]), <code>dict-values-compression</code> (+ level); reader General over InlineBitpacking. Since: integer and float dictionaries (W1p, W1p2, W1p3, W1s), multi-chunk RLE (W1q, W1q2), <code>structural-encoding</code> for fixed width (W1i). Left: <code>bss</code>, and the float layout under <code>compression=lz4|zstd</code> (W1g2), the C++ tests for the refusal and the decode</td>
+<td>partial</td>
+</tr>
+<tr>
+<td>W1h</td>
+<td><code>encoding.compression.general.write</code></td>
+<td>LZ4</td>
+<td>done for the value layouts measured (LZ4 writer; <code>compression=lz4</code> on 64-bit ints and variable-width). Left: General over dictionaries under the option, float zstd layout</td>
+<td>done</td>
+</tr>
+<tr>
+<td>W1i</td>
+<td><code>encoding.layout.full_zip.write</code></td>
+<td>Fixed-width full-zip and per-value compression</td>
+<td>measured and done 2026-10-29, see "Result for W1i"</td>
+<td>partial (Haiku session, 2026-10-29): the 256-byte rule and <code>structural-encoding</code> for fixed-width FSL and fixed_size_binary, element validity included, layout text equal to pylance's for 21 cases. Left: the page split (pylance: one page per input batch), per-value compression of a fixed-width FullZip page, <code>structural-encoding=fullzip</code> on variable width, a bool column or a list of lists under fullzip; the fixed-width FullZip scan is faster than mini-block since the W1i review (whole-page copy, 1 MiB pages), and nested FullZip is written since 2026-10-31 (W1k2)</td>
+</tr>
+<tr>
+<td>W1j</td>
+<td><code>encoding.semi_structural.packed_struct</code>, <code>variable_packed_struct</code></td>
+<td>Packed structs: read pylance's first, then write them for <code>lance-encoding:packed</code></td>
+<td>measured 2026-10-29, see "Measured for W1j"</td>
+<td>later, reviewer-led design: reading needs a packed-struct read plan with child fan-out (as <code>v20_packed_struct_sources</code> does for 2.0), and the VariablePackedStruct byte layout from Lance's source. Opt-in only, so behind the gaps every dataset meets</td>
+</tr>
+<tr>
+<td>W1k1</td>
+<td><code>arrow.types.fixed_size_list</code> (read)</td>
+<td>Read what pylance writes: a null element inside a fixed-size list under a list or struct (also W1a's all-null list<fsl>), <code>fixed_size_list&lt;bool&gt;</code>, <code>fixed_size_list&lt;struct&gt;</code></td>
+<td>measured 2026-10-29, see "Measured for W1k" and "Result for W1k1"</td>
+<td>done 2026-10-31. partial 2026-10-29: null elements under a list read (and all-null list<fsl>); stopped: <code>fixed_size_list&lt;bool&gt;</code> and <code>fixed_size_list&lt;struct&gt;</code> (see "Result for W1k1"); 2026-10-31: the stopped shapes are read (W1k3, W1k4); left: nothing</td>
+</tr>
+<tr>
+<td>W1k2</td>
+<td><code>arrow.types.fixed_size_list</code>, <code>arrow.types.dictionary</code> (write)</td>
+<td>Write them too, and dictionary columns inside structs and lists</td>
+<td>measured 2026-10-29</td>
+<td>done 2026-10-31 except fsl<struct> nested. partial 2026-10-29: dictionaries under a struct or list written (int32 indices, string / binary values); list<fsl> and struct<fsl> element nulls written for rows under 256 bytes; the 256-byte-and-wider shapes stopped (nested FullZip writer missing), see "Result for W1k2"; fsl<bool> / fsl<struct> refused until W1k3 / W1k4; 2026-10-31: rows of 256 bytes or more under a list or struct are written as nested FullZip pages, layout equal to pylance with and without element nulls (<code>write_nested_full_zip_fixed_column</code>). 2026-10-31: fsl<bool> written (W1k3) and a top-level fsl<struct> (W1k4); left: fsl<struct> inside a struct or list (refused by name)</td>
+</tr>
+<tr>
+<td>W1k3</td>
+<td><code>arrow.types.fixed_size_list</code> (read)</td>
+<td><code>fixed_size_list&lt;bool, N&gt;</code>: a bit-level item path in the mini-block chunk reader (<code>FixedSizeList{Nx Flat(1)}</code>)</td>
+<td>"Result for W1k1"</td>
+<td>done 2026-10-31: read through the flat fixed_size_list path (<code>ColumnEncodingPlan::fsl_bool</code>): each chunk's N bits a row unpacked to a byte an element, element validity and definition levels as for other elements, a chunk's row count from the page's control words. Read, take and projection equal to pylance's for N = 3 / 4 / 200 / 3,000, with nulls, over many chunks (300,000 rows), and under a list and a struct (<code>test_fsl_read_shapes.py::test_fsl_of_bool_reads_as_pylance</code>). Written since 2026-10-31 as pylance writes it, top level, under a list and under a struct (<code>test_fsl_bool_write.py</code>); element validity now follows the Arrow child's nulls, as pylance's does, for every fixed_size_list</td>
+</tr>
+<tr>
+<td>W1k4</td>
+<td><code>arrow.types.fixed_size_list</code> (read)</td>
+<td><code>fixed_size_list&lt;struct&gt;</code>: assemble a struct child of rows x N items from the leaf columns under the fixed-size layer</td>
+<td>"Result for W1k1"</td>
+<td>done 2026-10-31: read. The leaves count elements (rows x N) under a layer with no repetition; the reader adds a FixedSizeList node (<code>ColumnPlan::Node</code>), sizes it and takes its validity from each row's first element, builds the struct child from the schema's <code>item</code> field, and scales takes and row ranges to elements (<code>ColumnSource::elements_per_row</code>). Equal to pylance for nulls at the row, struct and field, 300,000 rows, a fixed_size_list inside the struct, and struct&lt;fsl<struct>&gt;; take, range, filter, and the 1 KiB-morsel stress settings (<code>test_fsl_read_shapes.py</code>). pylance itself cannot read such a column beside another one (it counts the leaves' rows x N against the other columns' rows, on its own files too), and panics writing list&lt;fsl<struct>&gt;. Write done 2026-10-31 for a top-level fixed_size_list<struct>: one layer with no repetition counting elements, each row's validity bit repeated N times (materialized at the first null, in any batch), pages cut at whole rows, page priority the top-level row; read back by both readers for nulls at the row, struct and field, N=5, 200,000 rows, slices, appends, filters (<code>test_fsl_struct_write.py</code>). Layout equal to pylance without null structs; with them see W1t; strings without FSST see W1g3. Refused by name: fixed_size_list<struct> inside a struct or list (neither reader reads pylance's file of that shape yet), and a list or map under it (Lance 12 panics reading it)</td>
+</tr>
+<tr>
+<td>W1p</td>
+<td><code>encoding.config</code></td>
+<td>Integer and float dictionaries as Lance 12 writes them (files up to 1.9x pylance's size today)</td>
+<td>measured 2026-10-29, see "Measured for W1p" and "Result for W1p"</td>
+<td>partial 2026-10-29: int64, uint64, timestamp and date64 dictionaries (no nulls) write pylance's layout (all measured cases, see "Result for W1p, second pass"); W1p2 (partial, 2026-10-29): RLE over the u32 indices when the dictionary has runs (<code>Rle{Flat(32),Flat(8)}</code>, see "Result for W1p2/W1p3"), matching pylance in every measured run and sorted case, the 50,000-row cutoff included after review (Lance's raw-size budget, and RLE only when it beats bitpacking: see "W1p2 review"). W1p3 (done 2026-10-29): nullable columns, see "Result for W1p3". W1p4 (done 2026-10-30): RLE chunks with definition levels hold 4,096 rows, chunk for chunk as pylance's. Float64 done in W1s. 2026-10-31: 128-bit (decimal128, fixed_size_binary(16)) dictionaries as pylance writes them: the same decision at 16 bytes an entry, the dictionary by the general codec (LZ4 / zstd / none, never bitpacked), indices bit-packed, RLE'd or by the column codec; Lance's exact sample (block b at b * rows / 32, ceil of the projection), which also moves the 64-bit decision onto pylance's at <code>i % 25,000</code> and a period-5,000 column; zstd dictionary values for 64-bit columns too (<code>test_dict_128bit.py</code>, 19 shapes). Left: nothing</td>
+</tr>
+<tr>
+<td>W1q</td>
+<td><code>encoding.compression.rle</code></td>
+<td>RLE over more than one mini-block chunk: nanolance's RLE holds its runs in one chunk, so a column of 25,000 runs is not RLE-encoded</td>
+<td>W1g</td>
+<td>done (nothing left for 2.2). partial (Haiku session, 2026-10-29): plain RLE splits across mini-block chunks as pylance 12 splits them (same chunk values and bytes; read back both ways; take checked; see "Measured for W1q" and "Result for W1q"). The default cutoff is pylance's size model. Since: float runs (W1s), RLE over dictionary indices (W1p2), nullable RLE (W1q2) with pylance's 4,096-row chunks (W1p4). Left: nothing for 2.2 files (pylance 2.1 writes u16 control words; nanolance writes 2.2)</td>
+</tr>
+<tr>
+<td>W1q2</td>
+<td><code>encoding.compression.rle</code></td>
+<td>Nullable plain RLE (no dictionary): <code>Rle{Flat(bpv*8),Flat(8)}</code> + repdef for a fixed-width column with nulls and short runs, as pylance 12 writes it (runs over the raw values of every slot, null slots included)</td>
+<td>W1q, W1p3</td>
+<td>done (Haiku session, 2026-10-30): layouts equal pylance in every measured case (int64, float64, int32, uint8; runs 1, 2, 5, 50; 5% and 50% nulls; null slots 0 or holding their run value; 50,000 and 1,000,000 rows; see "Measured for W1q2" and "Result for W1q2"). The three strict xfails are removed. Chunk split equal to pylance's since W1p4. Left: the write time of runs of 2 with nulls (about 1.8x the flat write)</td>
+</tr>
+<tr>
+<td>W1r</td>
+<td><code>encoding.config</code></td>
+<td>Dictionary indices under <code>lance-encoding:compression</code> (<code>General{codec,ByteStreamSplit{Flat(32)}}</code>, or <code>Flat(32)</code> for none): the reader's dictionary-index path has to unwrap them before the writer may emit them</td>
+<td>W1g, W1h</td>
+<td>partial (Haiku session, 2026-10-29): done for string, int64 and float64 dictionaries (reader unwraps General and byte-stream-split per index chunk; writer emits pylance's index layout under lz4 / zstd / none; the dictionary buffer unchanged; <code>dict-rle</code> keeps the option erased, not measured). Layout text equal to pylance's, read and take checked, see "W1r measured". Integer dictionaries written since W1p. 2026-10-31: data with runs under the option (<code>dict-rle</code> by default): pylance keeps the dictionary and lays the indices out by the codec, never RLE; so does nanolance now for strings, int64 and float64 (string runs take the dictionary path, 64-bit columns keep their dictionary under the codec with the plan's dictionary block), layout equal to pylance for lz4 / zstd / none (<code>test_dict_under_codec.py</code>). Left: a nullable 64-bit column under the option keeps the codec's flat layout (pylance's not measured); a string dictionary's buffer is plain by default where pylance's is General{LZ4} (W1g; decided, owner 2026-11-01: not adopted for now -- it saves 1-7% and changes the default output)</td>
+</tr>
+<tr>
+<td>W1s</td>
+<td><code>encoding.config</code></td>
+<td>float64 and float32 columns as Lance 12 writes them: the 64-bit dictionary, RLE over values and indices, and InlineBitpacking for values with a clear sign bit</td>
+<td>W1p, W1p2, W1p3, W1q</td>
+<td>partial (Haiku session, 2026-10-30): float64 and float32 layouts equal pylance in every measured case (see "Measured for W1s" and "Result for W1s"), except nullable plain RLE without a dictionary (3 cases, strict xfail; fixed by W1q2). Nullable RLE closed by W1q2; the write time decided in "W1s review" (pylance's layout kept, 2.4x the flat write and faster than pylance). Left: float layouts under <code>compression=lz4|zstd</code> (W1g2)</td>
+</tr>
+<tr>
+<td>W1g2</td>
+<td><code>encoding.config</code></td>
+<td>A float column with <code>lance-encoding:compression=lz4|zstd</code>: pylance writes InlineBitpacking(64) under lz4 and General{ZSTD,InlineBitpacking(64)} under zstd for [0, 1) floats, while nanolance keeps them flat (strict-free xfails in <code>test_column_codec.py</code>)</td>
+<td>measured 2026-10-31 from the Lance 12 source</td>
+<td>later: needs Lance's byte-stream-split auto rule (<code>byte_stream_split.rs</code> should_use_bss: the average byte-position entropy against a 4-bit threshold, from the <code>BytePositionEntropy</code> statistic), its order of fixed-width mini-block compressors, and the general codec's keep-only-if-smaller rule (<code>general.rs</code>), ported together; an opt-in option on float columns only</td>
+</tr>
+<tr>
+<td>W1t</td>
+<td><code>encoding.repdef</code></td>
+<td>A struct's nulls pushed into its children, as Lance's struct encoder does (<code>pushdown_nulls()</code>, <code>struct.rs</code>), and a layer's kind decided by its whole bitmap (<code>add_validity_bitmap</code>: any null, even one under an outer null): under a null struct pylance writes every leaf below it as a nullable layer (struct<x, s> with null structs: <code>layers=[nullable-item,nullable-item]</code>, 2 definition bits), nanolance only the layers with a null it reaches (<code>[valid-item,nullable-item]</code>, 1 bit). Reads back the same both ways; layout text differs for struct, list<struct> and fixed_size_list<struct> with null structs. A fixed_size_list does not push down (<code>fixed_size_list.rs</code>)</td>
+<td>measured 2026-10-31</td>
+<td>done 2026-10-31: ingest pushes each struct's nulls into the next layer or the leaf (<code>apply_pushed_nulls</code> in <code>walk_nested</code>, through consecutive structs, stopping at a list or fixed_size_list), and the serializer marks a layer nullable for a null under an outer non-list null (<code>mark_hidden_nulls</code>). Layout equal to pylance for struct, struct<struct>, a struct null only under its parent, list<struct>, struct<list>, fixed_size_list<struct> (<code>test_struct_null_pushdown.py</code>, <code>test_fsl_struct_write.py</code>)</td>
+</tr>
+<tr>
+<td>W1t2</td>
+<td><code>encoding.repdef</code></td>
+<td>Nested definition and repetition levels compressed with Lance's mini-block compressor choice: pylance writes <code>repdef=Rle{values=Flat(16),lengths=Flat(8)}</code> when RLE wins (an 11-row fixed_size_list<struct> with one null row: 22 levels, 2 runs); nanolance always bitpacks nested levels</td>
+<td>measured 2026-10-31</td>
+<td>later</td>
+</tr>
+<tr>
+<td>W1g3</td>
+<td><code>encoding.compression.fsst</code></td>
+<td>When FSST is used: Lance uses it whenever the page's <code>DataSize</code> (data plus offsets bytes, <code>data.rs</code>) is &gt;= 32 KiB and the longest value &gt;= 5 bytes, with no size check; nanolance trains on the column and keeps a page FSST only when it is &gt;= 10% smaller (a deliberate size rule from F2). The DataSize threshold now counts offsets as Lance does (2026-10-31). Short high-cardinality strings (<code>s0</code>..<code>s6999</code>) are FSST in pylance and plain in nanolance</td>
+<td>measured 2026-10-31</td>
+<td>decided (owner, 2026-11-01): keep the 10% rule -- smaller files and faster reads where FSST does not pay (200,000 short ids: 1.41 MB plain against pylance's 1.50 MB FSST); every reader reads both</td>
+</tr>
+<tr>
+<td>W1u</td>
+<td><code>file.blob.v2_descriptor</code></td>
+<td>External blob v2 descriptors as pylance 12 writes them: a VariablePackedStruct whose uri field is FSST-compressed per value. nanolance read those files wrong (the compressed bytes came back as the uri) and wrote its uris plain, 2.8x larger on long repeating uris (250,000 rows over 4 recordings: 35.3 MB against pylance's 12.8 MB)</td>
+<td>measured 2026-11-01 (downstream report: refs tables of millions of rows naming a few MF4 files)</td>
+<td>done 2026-11-01: the reader parses VariablePackedStruct (page_layout) and decompresses the uris (top-level and nested; a nested column whose pages use different tables is refused by name); the writer FSST-compresses them when Lance's thresholds hold and the result is at least 10% smaller (W1g3's rule): 12.3 MB for the case above, the layout text equal to pylance's, read by both libraries, blobs fetched byte for byte; compact_files rewrites plain descriptors (<code>test_blob_uri_fsst.py</code>). The opt-in URI dictionary (<code>blob_uri_dictionary</code>, 8.8 MB there) stays a nanolance-only layout: pylance reads its uris as empty strings. Decided (owner, 2026-11-01): nanolance stays fully compatible with pylance and lance-c, so the URI dictionary is not made the default nor extended (staging, repack into it); the further ~28% is given up for now</td>
+</tr>
+<tr>
+<td>W1v</td>
+<td><code>encoding.dictionary</code>, <code>encoding.null</code></td>
+<td>Mostly-null and all-null columns as pylance writes them. An all-null column stored a zeroed value per row (8 bytes a row for an int64, 0.38 MiB against pylance's 0.07 MiB on 40,000 rows), and a string column with nulls was never dictionary-encoded (0.40 MiB against 0.016 MiB on a 70%-null string column). Now: an all-null flat column is a Constant null page (no bytes, as pylance), and a nullable string dictionary carries each chunk's definition levels with its null rows' empty values as entries (<code>repdef=Bitpacked(16,Flat(1)),nullable</code>). Measured on the user's 2 MB Cursor chunk: 0.605 -&gt; 0.403 MiB (Rust 0.496); the synthetic 20k sample 6.74 -&gt; 5.15 MiB (Rust 5.29). Unchanged: long text, ints with nulls, low-cardinality strings without nulls, the nlbench_gendata data-file md5. Left: nulls in long runs keep bitpacked definition levels where pylance run-length encodes them (W1t2)</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>W1o</td>
+<td><code>file.version.2_0</code>, <code>file.version.2_1</code></td>
+<td>Warn when a write adds the first 2.2 file to a 2.0 / 2.1 dataset, naming the readers it cuts off</td>
+<td>W1m table</td>
+<td>done 2026-10-29: <code>MixedFormatWarning</code> before the commit of each write that adds the first 2.2 file to a 2.0 / 2.1 dataset (write_dataset append, update, merge_insert, add_columns, compaction, fragment writes); <code>error</code> filter aborts it; <code>_target_file_version</code> is the one line W1n changes</td>
+</tr>
+<tr>
+<td>W1n</td>
+<td><code>file.version.2_1</code></td>
+<td>Write 2.1 files into a 2.1 dataset, so its writes stay 2.1</td>
+<td>measured 2026-10-29, see "W1n: what writing 2.1 needs"</td>
+<td>deferred (decided 2026-10-29): after W1i, and only if a user needs older readers for 2.1 datasets</td>
+</tr>
+</tbody>
+</table>
+<h2 id="datasets-in-formats-20-and-21-measured-2026-10-29">Datasets in formats 2.0 and 2.1 (measured 2026-10-29)<a class="headerlink" href="#datasets-in-formats-20-and-21-measured-2026-10-29" title="Permanent link">&para;</a></h2>
+<p>pylance 12 wrote 2.0 and 2.1 datasets (300 rows in 3 fragments: int64, string, an 8-float vector, a list). Each
+operation then ran once with nanolance and once with pylance, and the results were compared value by value.
+pylance then appended to each result.</p>
+<table>
+<thead>
+<tr>
+<th>operation</th>
+<th>result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>append, delete, update, merge_insert, add_columns, compaction</td>
+<td>the same values as pylance's result, and pylance appends afterwards</td>
+</tr>
+<tr>
+<td>drop_columns, BTREE, INVERTED and IVF_PQ index builds, overwrite</td>
+<td>succeed, and pylance reads the result (row counts compared)</td>
+</tr>
+</tbody>
+</table>
+<p>nanolance writes every new data file in format 2.2 and sets the manifest's mixed-version flag, so such a dataset
+holds 2.0 or 2.1 files beside 2.2 ones. pylance itself would keep writing the dataset's own version. pylance 12
+reads the mix. A release that predates the flag would refuse it, and compaction moves the old files to 2.2.
+Only the append case had a test (<code>test_format_v2_0.py::test_append_to_an_older_format</code>), which W1l fixes. W1m
+decides whether writing 2.1 itself (W1n) is worth doing. Writing 2.0 needs encoders for the 2.0 page
+encodings, which nanolance only reads, so it stays unscheduled until a user needs it.</p>
+<p>Risk: W1l and W1m change no library code. W1n touches the writer's encoding choice behind a version switch,
+so 2.2 output must stay byte-identical (<code>nl_bench_encoding</code> / <code>nlbench_gendata</code> A/B, as in the refactors).</p>
+<h3 id="older-readers-w1m-measured-2026-10-29">Older readers (W1m, measured 2026-10-29)<a class="headerlink" href="#older-readers-w1m-measured-2026-10-29" title="Permanent link">&para;</a></h3>
+<p>pylance wrote 2.0 and 2.1 datasets. Copies were then appended to or updated by nanolance ("mixed": 2.2 files
+beside the old ones, with the mixed-version flag). Each release read every copy in its own venv.</p>
+<table>
+<thead>
+<tr>
+<th>pylance</th>
+<th>pure 2.0</th>
+<th>pure 2.1</th>
+<th>mixed 2.0 or 2.1 (after any nanolance write)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>0.20.0, 0.25.2, 0.30.0, 0.35.0</td>
+<td>reads</td>
+<td>fails ("Task was aborted")</td>
+<td>refused: "This dataset cannot be read by this version of Lance. Please upgrade Lance to read this dataset"</td>
+</tr>
+<tr>
+<td>0.39.0, 1.0.4, 4.0.2, 7.1.0, 9.0.1, 11.0.0</td>
+<td>reads</td>
+<td>reads</td>
+<td>refused, the same message</td>
+</tr>
+<tr>
+<td>12.0.0, 14.0.2</td>
+<td>reads</td>
+<td>reads</td>
+<td>reads</td>
+</tr>
+</tbody>
+</table>
+<p>So after nanolance modifies a 2.0 or 2.1 dataset, only pylance 12 and later can read it. For a 2.1 dataset,
+W1n (writing 2.1 files) keeps it readable back to pylance 0.39. For a 2.0 dataset, only a 2.0 writer keeps every
+release reading it: 2.0 is what LanceDB wrote, and 281 of the 621 Lance tables on the Hugging Face Hub use it.</p>
+<p>Options, cheapest first. They can be combined:</p>
+<ol>
+<li>Warn when a write would add the first 2.2 file to a 2.0 or 2.1 dataset, and document the table above. Small.</li>
+<li>W1n: write 2.1 into 2.1 datasets. Small to medium, behind a version switch, with 2.2 output kept
+   byte-identical.</li>
+<li>A 2.0 writer for the common flat types (integers, floats, strings, fixed-size-list vectors, plain lists and
+   structs), refusing the rest by name. Medium to large: the 2.0 page encodings are written for the first time.</li>
+<li>Refuse to write into a 2.0 / 2.1 dataset unless the caller opts in (for example <code>allow_mixed_versions=True</code>).
+   Small, but it changes behaviour that works today with pylance 12+.</li>
+</ol>
+<p>Decided 2026-10-29: options 1 and 2, as W1o and W1n. The 2.0 writer (option 3) stays unscheduled until a user
+needs older readers to keep reading a 2.0 dataset that nanolance modified.</p>
+<h2 id="wave-2-onwards">Wave 2 onwards<a class="headerlink" href="#wave-2-onwards" title="Permanent link">&para;</a></h2>
+<p>Waves 2 to 7 cover table, expr, scan, index, dataset and api, in that order. They are briefed when wave 1 is
+reviewed, from the rows the README tables list at that point.</p>
+<h2 id="measured-for-w1e-unenforced-primary-key">Measured for W1e (unenforced primary key)<a class="headerlink" href="#measured-for-w1e-unenforced-primary-key" title="Permanent link">&para;</a></h2>
+<ul>
+<li>Lance 12 <code>Field</code> proto: <code>bool unenforced_primary_key = 12</code>; <code>uint32 unenforced_primary_key_position = 13</code>
+  (1-based; 0 means the field is part of the key and orders by field id); <code>bool unenforced_clustering_key = 14</code>
+  (reserved); <code>uint32 unenforced_clustering_key_position = 15</code> (1-based; 0 is not in the key).</li>
+<li>Arrow metadata (<code>rust/lance-core/src/datatypes/field.rs</code>): <code>lance-schema:unenforced-primary-key:position</code>
+  parsed as u32 first; otherwise <code>lance-schema:unenforced-primary-key</code> truthy gives position 0;
+  <code>lance-schema:unenforced-clustering-key:position</code> as u32. pylance keeps the metadata on the Arrow field
+  as given.</li>
+<li>pylance 12 write checks: a nullable key column is refused with <code>LanceError(Schema): Primary key column and all
+  its ancestors must not be nullable: Field(id=0, name=id, type=int64)</code>. A list column is refused with
+  <code>Primary key column must be a leaf: Field(id=0, name=l, type=list, children=[Field(id=1, name=item,
+  type=int32), ])</code>. A non-null leaf inside a non-null struct is accepted.</li>
+<li>Measured beyond the spec (pylance 12.0.0, 2026-10-29):</li>
+<li>Raw manifest fields: <code>:position=1</code> writes field 12 = 1 and field 13 = 1; the flag alone writes 12 = 1; <code>:position=0</code>
+    writes 12 = 1 (13 is left out); clustering <code>:position=1</code> writes field 15 = 1 only; <code>:position=2</code> with the flag writes 12 and 13 = 2.</li>
+<li>Arrow metadata comes back exactly as written, for both spellings (nothing added).</li>
+<li>The flag is truthy when it is <code>true</code>, <code>yes</code>, <code>on</code>, <code>1</code> or <code>y</code>, without case (<code>TRUE</code>, <code>On</code>, <code>Y</code> count). <code>0</code>, <code>no</code>, <code>off</code>,
+    <code>false</code>, <code>t</code>, <code>f</code>, <code>2</code>, <code>enabled</code>, <code>01</code>, <code>1</code>, <code>true</code>, <code>true\n</code> and <code>""</code> are not keys.</li>
+<li>A position that parses (Rust <code>u32::from_str</code>: an optional <code>+</code>, digits, 32 bits; <code>+2</code> is 2, <code>007</code> is 7) decides: a key at
+    that position, whatever the flag says (<code>:position=3</code> with flag <code>false</code> is a key at 3; <code>:position=0</code> with flag <code>false</code>
+    is a key). A position that does not parse (<code>abc</code>, <code>-1</code>, <code>2</code>, <code>4294967296</code>) falls back to the flag: <code>abc</code> with the flag
+    <code>true</code> is a key at 0, and with no flag it is no key.</li>
+<li>Position 0 reads back as no position (<code>unenforced_primary_key_position()</code> is None), as proto3 leaves it out; the key
+    still counts for merge_insert. Clustering position 0 is not in the clustering key.</li>
+<li>merge_insert without <code>on</code> takes every key column (the order of the <code>on</code> list is not measured: nanolance sorts by position,
+    then field id); duplicate positions (1 and 1) and gaps are accepted.</li>
+<li>Refusals, in the order pylance makes them: a key that is not a leaf (<code>must be a leaf</code>, also a struct key); an ancestor
+    that is nullable, root first (<code>must be nullable</code>, naming the nullable ancestor, even when the key is nullable too); a
+    list ancestor (<code>must not be in a list type</code>, naming the list); the key itself nullable (<code>must be nullable</code>, naming the
+    key). The message's Field lists its children: <code>Field(id=0, name=s, type=struct, children=[Field(id=1, name=id, type=int64), ])</code>.</li>
+</ul>
+<h2 id="measured-for-w1n-21-versus-22-what-pylance-writes">Measured for W1n (2.1 versus 2.2, what pylance writes)<a class="headerlink" href="#measured-for-w1n-21-versus-22-what-pylance-writes" title="Permanent link">&para;</a></h2>
+<p>pylance 12.0.0 wrote one 20,000-row table in 2.1 and in 2.2 (<code>build/nlance-pagelayout</code> on each). Encodings
+only 2.2 used:</p>
+<ul>
+<li>a non-null constant column: 2.2 <code>Constant{inline 8B}</code> (ConstantLayout with an inline value); 2.1
+  <code>MiniBlock{values=Rle{values=Flat(64),lengths=Flat(8)}}</code>. An all-null column is ConstantLayout in both.</li>
+<li>dictionaries compressed with General: 2.2 <code>dict=General{LZ4,Variable{...}}</code>; 2.1 <code>dict=Variable{...}</code> (plain).</li>
+<li>dictionaries of fixed-width values: 2.2 <code>i64_small</code> -&gt; <code>InlineBitpacking(32),dict=General{LZ4,Flat(64)}x100</code>;
+  2.1 <code>InlineBitpacking(64)</code> (no dictionary). The same for runs of int64 (2.2 RLE over a dictionary, 2.1 plain RLE).</li>
+</ul>
+<p>The same in both: bitpacking, RLE, FSST, plain and string dictionaries, nulls, lists, structs, fixed-size-list
+vectors, bool, dates. The reference for "valid 2.1": pylance 0.39 to 11.0 read pure 2.1 but nothing of 2.2.</p>
+<h2 id="w1n-what-writing-21-needs-found-2026-10-29">W1n: what writing 2.1 needs (found 2026-10-29)<a class="headerlink" href="#w1n-what-writing-21-needs-found-2026-10-29" title="Permanent link">&para;</a></h2>
+<p>Turning off the 2.2-only encodings is not enough. Every mini-block page nanolance writes uses the 2.2 chunk
+grammar (<code>has_large_chunk</code>: u32 buffer sizes and u32 chunk words). pylance 12 refuses such a page in a 2.1 file:
+"Large miniblock chunks are not part of the Lance v2.1 grammar" (<code>rust/lance-file/src/versions/v2_1/reader.rs:108</code>).
+pylance 1.0.4 panics and 0.39.0 aborts on it. The 2.1 grammar has u16 buffer sizes and u16 chunk words
+<code>(chunk_bytes / 8 - 1) &lt;&lt; 4 | log2(values)</code>, so a chunk holds at most 32 KiB and a buffer at most 64 KiB.
+nanolance reads that grammar (<code>src/encoding/layout/miniblock.cpp</code>) but writes only the large one.</p>
+<p>Writing 2.1 therefore needs:</p>
+<ol>
+<li>The u16 header and chunk words in <code>miniblock::</code> (small).</li>
+<li>Chunk sizing under those caps, for every mini-block encoder (bitpacked, flat, FSST, dictionary and RLE values,
+   variable width, fixed-size lists). A value too wide for a 32 KiB chunk has to go to FullZip, as Lance does.
+   For fixed-width values that is W1i, which nanolance cannot write yet (medium).</li>
+<li>Then the 2.2-only encodings off for 2.1, measured with old readers: ConstantLayout with a value (done in the
+   W1n branch), General-compressed dictionaries (<code>write_dict_rle_column</code> always zstd-frames its dictionary),
+   fixed-width dictionaries, and the rest of the list in "Measured for W1n".</li>
+</ol>
+<p>A first implementation is on the local branch <code>haiku/w1n-finish</code> (commit e5da80e): the version switch,
+<code>keep_dataset_format</code> for staged writes, the ConstantLayout gate, a 2.2 fallback for blob v2 columns, and a
+28-column test matrix against pylance 12 and old readers. It is not merged: with item 1 missing, its 2.1 files are
+unreadable.</p>
+<h2 id="measured-for-w1f-page-priority">Measured for W1f (page priority)<a class="headerlink" href="#measured-for-w1f-page-priority" title="Permanent link">&para;</a></h2>
+<p>Lance 12 (<code>rust/lance-encoding/src/encoder.rs</code> <code>write_page_to_data_buffer</code>) writes a page's <code>priority</code> as
+<code>page.row_number</code>: "the top-level row number of the first row in the page". A top-level row is never split
+across pages, so for a list column the page's first item's row is used, not the item index. nanolance writes 0
+everywhere (<code>page.priority = 0</code> in about ten places in <code>src/file/data_file_writer.cpp</code>).</p>
+<p>pylance 12.0.0 (priorities read by nanolance's C++ reader, <code>_file_page_priorities</code>), each page's priority is the
+rows of the pages before it in its column:</p>
+<table>
+<thead>
+<tr>
+<th>column</th>
+<th>pylance's pages (rows, priority)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>int64, 3,000,000 rows</td>
+<td>3 pages: (1,250,000, 0), (1,250,000, 1,250,000), (500,000, 2,500,000)</td>
+</tr>
+<tr>
+<td>list<int64>, 300,000 rows</td>
+<td>22 pages of ~14,000 rows: (14,362, 0), (14,310, 14,362), ... last (7,192, 292,808)</td>
+</tr>
+<tr>
+<td>string, 400,000 rows</td>
+<td>2 pages: (300,000, 0), (100,000, 300,000)</td>
+</tr>
+<tr>
+<td>fixed_size_list<float,128>, 200,000 rows</td>
+<td>4 pages of 50,000: priority 0, 50,000, 100,000, 150,000</td>
+</tr>
+<tr>
+<td>int64 in runs of 50, 500,000 rows (RLE)</td>
+<td>1 page: (500,000, 0)</td>
+</tr>
+<tr>
+<td>string from 50 values, 500,000 rows (dictionary)</td>
+<td>1 page: (500,000, 0)</td>
+</tr>
+</tbody>
+</table>
+<p>nanolance's pages differ in size (its list and string pages hold up to 32,768 rows; its FSL pages 1,024), but its
+priorities follow the same rule. The interop test compares the rule, not the page splits.</p>
+<h2 id="measured-for-w1q-rle-over-several-chunks-2026-10-29-pylance-1200-21-files">Measured for W1q (RLE over several chunks, 2026-10-29, pylance 12.0.0, 2.1 files)<a class="headerlink" href="#measured-for-w1q-rle-over-several-chunks-2026-10-29-pylance-1200-21-files" title="Permanent link">&para;</a></h2>
+<p>Pylance's chunk rule, fitted on 40+ files (runs of 1 to 8 and boundary cases; <code>build/nlance-pagelayout</code> for the
+descriptor, the miniblock control buffer for the chunks):</p>
+<ul>
+<li>chunk rows = the largest power of two up to 4,096 whose encoding is at most 8,192 bytes; the encoding is an 8-byte
+  header plus one (value, length) pair per run piece, padded to 8. The limit was pinned: 8,191 fails, 8,192 passes.</li>
+<li>pylance's control words are u16 (<code>has_large_chunk</code> false). The chunk payload is the same as nanolance's apart from
+  nanolance's u32 buffer-size header (8 bytes more per chunk).</li>
+<li>default RLE choice (no <code>rle-threshold</code>): RLE when <code>runs * (bytes + 1) &lt; rows * bytes</code>. Pinned at run ratios
+  0.79 (RLE) / 0.81 (not) for int32 and 0.885 (RLE) / 0.895 (not) for int64.</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>column, 50,000 rows (measured)</th>
+<th>pylance 12 chunks: values per chunk</th>
+<th>last chunk</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>int64 runs of 2 (default and <code>rle-threshold=1</code>)</td>
+<td>1,024 x 48</td>
+<td>848 rows (3,824 bytes)</td>
+</tr>
+<tr>
+<td>int64 runs of 3</td>
+<td>2,048 x 24</td>
+<td>848 rows</td>
+</tr>
+<tr>
+<td>int64 runs of 4</td>
+<td>2,048 x 23</td>
+<td>the rest</td>
+</tr>
+<tr>
+<td>int64 runs of 5</td>
+<td>4,096 x 12</td>
+<td>848 rows (1,544 bytes)</td>
+</tr>
+<tr>
+<td>int64 runs of 8</td>
+<td>4,096 x 12</td>
+<td>848 rows</td>
+</tr>
+<tr>
+<td>int64 runs of 50 (pylance also dictionary-encodes: W1p2)</td>
+<td>4,096 x 12</td>
+<td>848 rows</td>
+</tr>
+<tr>
+<td>int32 runs of 2</td>
+<td>2,048 x 23</td>
+<td>the rest</td>
+</tr>
+<tr>
+<td>int32 runs of 3 / 8</td>
+<td>4,096 x 12</td>
+<td>848 rows / the rest</td>
+</tr>
+<tr>
+<td>int64 runs of 2, 1,000,000 rows</td>
+<td>1,024 (chunk values asserted equal to pylance in <code>test_rle_multichunk.py</code>)</td>
+<td>the rest</td>
+</tr>
+</tbody>
+</table>
+<p>The pylance descriptor for the int64 runs of 2 and runs of 5 files is <code>Rle{values=Flat(64),lengths=Flat(8)}</code> with
+<code>buffers=2</code>; the other rows were checked by chunk count and bytes only. Float64 runs of 2 are pylance RLE (1,024 per
+chunk), and nanolance still writes them flat (see Result).</p>
+<p>Nanolance's pagelayout output for the same files is the same text for every int case above (asserted in
+<code>bindings/python/tests/test_rle_multichunk.py</code>).</p>
+<h2 id="measured-for-w1g-and-w1h-field-encoding-options">Measured for W1g and W1h (field encoding options)<a class="headerlink" href="#measured-for-w1g-and-w1h-field-encoding-options" title="Permanent link">&para;</a></h2>
+<p>pylance 12.0.0, one table of 50,000 rows, each column with one option (<code>build/nlance-pagelayout</code>):</p>
+<table>
+<thead>
+<tr>
+<th>column, option</th>
+<th>pylance's page</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>strings (5,000 distinct), none</td>
+<td><code>values=InlineBitpacking(32), dict=General{LZ4,Variable}x5000</code></td>
+</tr>
+<tr>
+<td>same, <code>compression=lz4</code></td>
+<td><code>values=General{LZ4,ByteStreamSplit{Flat(32)}}</code>, dict as default</td>
+</tr>
+<tr>
+<td>same, <code>compression=zstd</code> (level 9 too)</td>
+<td><code>values=General{ZSTD,ByteStreamSplit{Flat(32)}}</code>, dict as default</td>
+</tr>
+<tr>
+<td>same, <code>compression=none</code></td>
+<td><code>values=Flat(32)</code> (no bitpacking), dict as default</td>
+</tr>
+<tr>
+<td>random int64, <code>compression=lz4</code> / <code>zstd</code></td>
+<td><code>General{LZ4 / ZSTD,ByteStreamSplit{Flat(64)}}</code></td>
+</tr>
+<tr>
+<td>int64 in runs of 50, none</td>
+<td><code>Rle{values=Flat(32),lengths=Flat(8)}, dict=InlineBitpacking(64)x1000</code></td>
+</tr>
+<tr>
+<td>same, <code>rle-threshold=0</code></td>
+<td><code>InlineBitpacking(32), dict=...</code> (no RLE); <code>rle-threshold=1</code> as default</td>
+</tr>
+<tr>
+<td>strings, <code>dict-divisor=1000</code></td>
+<td><code>Fsst{...}</code> (no dictionary); <code>dict-divisor=1</code> as default</td>
+</tr>
+<tr>
+<td>strings, <code>dict-size-ratio=0.5</code></td>
+<td>as default; <code>dict-size-ratio=0.0</code> makes pylance panic ("not in the range (0, 1]")</td>
+</tr>
+<tr>
+<td>strings, <code>dict-values-compression=zstd</code> / <code>none</code></td>
+<td><code>dict=General{ZSTD,Variable}</code> / <code>dict=Variable</code></td>
+</tr>
+<tr>
+<td>random int64, <code>structural-encoding=fullzip</code></td>
+<td><code>FullZip{values=Flat(64)}</code> (fixed-width FullZip: W1i); strings: ignored here</td>
+</tr>
+<tr>
+<td>random float64, <code>bss=on</code> / <code>off</code></td>
+<td><code>InlineBitpacking(64)</code> either way</td>
+</tr>
+<tr>
+<td>int64, <code>minichunk-size=1024</code></td>
+<td>as default</td>
+</tr>
+</tbody>
+</table>
+<p>So the options that change the layout are <code>compression</code> (lz4 / zstd / none), <code>rle-threshold</code>, <code>dict-divisor</code>,
+<code>dict-values-compression</code> and <code>structural-encoding</code>. <code>compression-level</code> changes only the codec level. nanolance
+honours <code>compression=zstd</code> only, and has no LZ4 encoder (<code>nanolance/lz4_block.hpp</code> decodes only).</p>
+<h3 id="w1h-measured-again-2026-10-29-same-pylance-1200-50000-rows-one-column-per-dataset">W1h measured again (2026-10-29, same pylance 12.0.0, 50,000 rows, one column per dataset)<a class="headerlink" href="#w1h-measured-again-2026-10-29-same-pylance-1200-50000-rows-one-column-per-dataset" title="Permanent link">&para;</a></h3>
+<p>The table above does not reproduce for every type: its string rows used a dictionary that the 5,000-value string columns here do not get, and the option is ignored for 8/16/32-bit ints and for float32/float64 under lz4. Measured shapes (<code>compression=</code> lz4 / zstd / none):</p>
+<table>
+<thead>
+<tr>
+<th>column</th>
+<th>lz4</th>
+<th>zstd</th>
+<th>none</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>int64 random (40-bit)</td>
+<td><code>General{LZ4,ByteStreamSplit{Flat(64)}}</code></td>
+<td><code>General{ZSTD,ByteStreamSplit{Flat(64)}}</code></td>
+<td><code>Flat(64)</code></td>
+</tr>
+<tr>
+<td>int64 full range</td>
+<td><code>Flat(64)</code></td>
+<td><code>Flat(64)</code></td>
+<td><code>Flat(64)</code></td>
+</tr>
+<tr>
+<td>int64 in 1,000 values (dictionary)</td>
+<td>dict indices <code>General{LZ4,BSS{Flat(32)}}</code></td>
+<td>same, ZSTD</td>
+<td>dict indices <code>Flat(32)</code></td>
+</tr>
+<tr>
+<td>int32 / int16 / int8 random</td>
+<td><code>InlineBitpacking</code> (ignored)</td>
+<td>ignored</td>
+<td><code>Flat(N)</code></td>
+</tr>
+<tr>
+<td>float32 random</td>
+<td>ignored</td>
+<td>ignored</td>
+<td><code>Flat(32)</code></td>
+</tr>
+<tr>
+<td>float64 random</td>
+<td>ignored</td>
+<td><code>General{ZSTD,InlineBitpacking(64)}</code></td>
+<td><code>Flat(64)</code></td>
+</tr>
+<tr>
+<td>string, 50,000 unique values (<code>unique-NNNNNNNN-</code> plus up to 6 x)</td>
+<td><code>General{LZ4,Variable}</code></td>
+<td><code>General{ZSTD,Variable}</code></td>
+<td><code>Variable</code> (no FSST)</td>
+</tr>
+<tr>
+<td>string, 12-letter values from 5,000 (random letters)</td>
+<td><code>Variable</code> (LZ4 does not shrink it)</td>
+<td><code>General{ZSTD,Variable}</code></td>
+<td><code>Variable</code></td>
+</tr>
+<tr>
+<td>bool</td>
+<td><code>Flat(1)</code></td>
+<td><code>Flat(1)</code></td>
+<td><code>Flat(1)</code></td>
+</tr>
+<tr>
+<td>FixedSizeList<f32,4>, list<int32></td>
+<td>ignored</td>
+<td>ignored</td>
+<td>ignored</td>
+</tr>
+</tbody>
+</table>
+<p>Unknown values: <code>brotli</code> and <code>LZ4</code> are refused on int, float, bool and string columns (<code>Unknown compression scheme</code>), accepted and ignored on fixed-size-list and list. <code>compression-level</code> alone changes nothing; with <code>compression=zstd</code> a number is the level (<code>30</code> is accepted), and a non-number is accepted and ignored (default level). lz4 ignores the level.</p>
+<h3 id="w1g-measured-2026-10-29-pylance-1200-50000-rows-one-column-per-dataset">W1g measured (2026-10-29, pylance 12.0.0, 50,000 rows, one column per dataset)<a class="headerlink" href="#w1g-measured-2026-10-29-pylance-1200-50000-rows-one-column-per-dataset" title="Permanent link">&para;</a></h3>
+<p>Source for the thresholds: lance v12.0.0 <code>rust/lance-encoding/src/encodings/logical/primitive.rs</code> (<code>should_dictionary_encode</code>:
+divisor default 2, size ratio default 0.8, min 100 rows, cap 100,000 distinct, a 4,096-row sample with unique ratio</p>
+<blockquote>
+<p>= 0.98 rejected and projected cardinality <code>unique_ratio * rows</code> above <code>rows / divisor</code> rejected) and
+<code>rust/lance-encoding/src/compression.rs</code> (<code>rle_is_applicable</code>: with <code>rle-threshold</code> set, RLE only when
+<code>run_count &lt; rows * threshold</code>; without it, the size model alone).</p>
+</blockquote>
+<table>
+<thead>
+<tr>
+<th>column, option</th>
+<th>pylance 12 layout</th>
+<th>nanolance after W1g</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>int64 runs of 2, default / <code>rle-threshold=1</code></td>
+<td><code>Rle{Flat(64),Flat(8)}</code></td>
+<td><code>InlineBitpacking(64)</code> (default unchanged); 25,000 runs do not fit one miniblock, so no RLE: a gap</td>
+</tr>
+<tr>
+<td>int64 runs of 5, <code>rle-threshold=0</code> / <code>0.1</code></td>
+<td><code>InlineBitpacking(32)</code> + <code>dict=Bitpacked(64)x10000</code></td>
+<td><code>InlineBitpacking(64)</code>: the RLE is off as set, the dictionary is missing (no integer dictionary)</td>
+</tr>
+<tr>
+<td>int64 runs of 5, <code>rle-threshold=0.5</code> / default</td>
+<td><code>Rle{Flat(32),Flat(8)}</code> + dict</td>
+<td>no RLE: 10,000 runs do not fit one miniblock (multi-chunk RLE missing): gap</td>
+</tr>
+<tr>
+<td>int64 runs of 50, default</td>
+<td><code>Rle{Flat(32),Flat(8)}</code> + <code>dict=InlineBitpacking(64)x1000</code></td>
+<td><code>Rle{Flat(64)}</code> without dictionary: gap in the dictionary only</td>
+</tr>
+<tr>
+<td>same, <code>rle-threshold=0</code></td>
+<td><code>InlineBitpacking(32)</code> + dict</td>
+<td>RLE off (asserted); dict missing</td>
+</tr>
+<tr>
+<td>same, <code>rle-threshold=0.1</code> / <code>0.5</code> / <code>1</code></td>
+<td>RLE + dict</td>
+<td>RLE kept (asserted)</td>
+</tr>
+<tr>
+<td>5,000-distinct strings (<code>unique-NNNNNNNN-</code>), default</td>
+<td><code>Fsst{...}</code> (sample projection 0.68 x 50,000 &gt; 25,000)</td>
+<td><code>Variable</code> dictionary (full count 5,000 &lt;= 25,000): a default that is not changed</td>
+</tr>
+<tr>
+<td>same, <code>dict-divisor=1000</code> / <code>0</code> / <code>1</code></td>
+<td>FSST / FSST / <code>InlineBitpacking(32)</code> + <code>General{LZ4,Variable}</code></td>
+<td>FSST / (<code>0</code> reads as 1) / <code>InlineBitpacking(32)</code> + plain <code>Variable</code> (LZ4 default not adopted; <code>dict-values-compression=none</code> is the matching layout)</td>
+</tr>
+<tr>
+<td>int64 1,000 values, default / <code>dict-divisor=1000</code> / <code>1</code></td>
+<td>dict <code>InlineBitpacking(64)x1000</code> / <code>InlineBitpacking(64)</code> / dict</td>
+<td>no integer dictionary: gap for default and <code>1</code>; <code>1000</code> matches</td>
+</tr>
+<tr>
+<td>same strings, <code>dict-size-ratio=0.1</code> (divisor 1)</td>
+<td><code>Fsst{...}</code></td>
+<td><code>Fsst{...}</code> (asserted)</td>
+</tr>
+<tr>
+<td>same, <code>dict-size-ratio=0.0</code> / <code>1.5</code></td>
+<td>panic <code>not in the range (0, 1]</code></td>
+<td>refused by name (asserted)</td>
+</tr>
+<tr>
+<td>same, <code>dict-size-ratio=abc</code></td>
+<td>default</td>
+<td>default (values and readability asserted; layout differs on the default, as above)</td>
+</tr>
+<tr>
+<td>dict (divisor 1), <code>dict-values-compression=none</code> / <code>lz4</code> / <code>zstd</code></td>
+<td><code>Variable</code> / <code>General{LZ4,Variable}</code> / <code>General{ZSTD,Variable}</code></td>
+<td>same (asserted); indices <code>InlineBitpacking(32)</code> in both</td>
+</tr>
+<tr>
+<td><code>dict-values-compression=brotli</code></td>
+<td>refused: <code>Unknown compression scheme: brotli</code></td>
+<td>refused by name, on any column that carries it</td>
+</tr>
+<tr>
+<td>same, <code>dict-values-compression-level</code></td>
+<td>shape unchanged</td>
+<td>accepted; lz4 ignores it, zstd takes it</td>
+</tr>
+<tr>
+<td>float64, <code>compression=zstd</code></td>
+<td><code>General{ZSTD,InlineBitpacking(64)}</code></td>
+<td>read (xfail removed); nanolance writes <code>Flat(64)</code> as before (writer gap, unchanged)</td>
+</tr>
+<tr>
+<td>float64, <code>compression=lz4</code></td>
+<td><code>InlineBitpacking(64)</code> (lz4 ignored)</td>
+<td>unchanged</td>
+</tr>
+<tr>
+<td>string dictionary, <code>compression=lz4</code> / <code>zstd</code> / <code>none</code></td>
+<td><code>values=General{LZ4 / ZSTD,BSS{Flat(32)}}</code> (or <code>Flat(32)</code>), dict <code>General{LZ4,Variable}</code></td>
+<td>not honoured yet: the option is erased on dictionary columns (write_session.cpp), so these stay as before</td>
+</tr>
+<tr>
+<td>int64 1,000 values, <code>compression=lz4</code> / <code>zstd</code> / <code>none</code></td>
+<td><code>General{..,BSS{Flat(32)}}</code> / <code>Flat(32)</code> indices, dict <code>InlineBitpacking(64)x1000</code></td>
+<td>not honoured yet (no integer dictionary)</td>
+</tr>
+</tbody>
+</table>
+<p>Byte-identical check: <code>nlbench_gendata &lt;dir&gt; 50000</code> on the base commit and on this branch writes the same data-file md5
+(one data file, <code>84b4dce7912cd80d047e779f01a143fb</code>); manifests and transactions differ only by their random names and
+timestamps, as they always do.</p>
+<h2 id="w1r-measured-dictionary-indices-under-lance-encodingcompression">W1r measured (dictionary indices under lance-encoding:compression)<a class="headerlink" href="#w1r-measured-dictionary-indices-under-lance-encodingcompression" title="Permanent link">&para;</a></h2>
+<p>pylance 12.0.0, 50,000 rows, <code>dict-divisor=1</code> on strings (1,000 distinct) so the column is a dictionary; <code>dict-values-compression=none</code>
+on both sides for the layout comparison (pylance's default wraps the dictionary in LZ4; nanolance keeps the plain buffer, as W1g).</p>
+<table>
+<thead>
+<tr>
+<th>column, option</th>
+<th>pylance's page (<code>build/nlance-pagelayout</code>)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>string, lz4 / zstd</td>
+<td><code>values=General{LZ4 / ZSTD,ByteStreamSplit{Flat(32)}}</code>, dict <code>General{LZ4,Variable}</code> by default</td>
+</tr>
+<tr>
+<td>string, none</td>
+<td><code>values=Flat(32)</code></td>
+</tr>
+<tr>
+<td>int64 1,000 values, lz4 / zstd / none</td>
+<td>indices as above (asserted by the read tests; nanolance has no integer dictionary to write: W1p)</td>
+</tr>
+<tr>
+<td>float64 1,000 values, lz4 / zstd / none</td>
+<td>indices as above (asserted by the read tests)</td>
+</tr>
+</tbody>
+</table>
+<p>Before W1r the reader classified <code>General{..,ByteStreamSplit}</code> as a plain byte-stream-split column and ignored the dictionary; the
+dictionary path now unwraps it per chunk. Writer: a dictionary column keeps the option; the writer-wide <code>compression=True</code> flag
+no longer overrides a column's own option. nanolance-written string dictionaries under each option match pylance's layout
+(<code>dict-values-compression=none</code> on both sides), and pylance reads them.</p>
+<p>Byte-identical without the option: <code>nlbench_gendata</code> data file md5 on the base commit and on this branch is the same
+(<code>84b4dce7912cd80d047e779f01a143fb</code>).</p>
+<h2 id="measured-for-w1i-fixed-width-fullzip">Measured for W1i (fixed-width FullZip)<a class="headerlink" href="#measured-for-w1i-fixed-width-fullzip" title="Permanent link">&para;</a></h2>
+<p>Lance 12's rule (<code>rust/lance-encoding/src/encodings/logical/primitive.rs</code>, <code>is_narrow</code> / <code>prefers_miniblock</code> /
+<code>prefers_fullzip</code>): a column is mini-block when its largest value is under 256 bytes
+(<code>MINIBLOCK_MAX_BYTE_LENGTH_PER_VALUE</code>), and FullZip otherwise. <code>lance-encoding:structural-encoding</code> =
+<code>miniblock</code> / <code>fullzip</code> overrides it. A requested <code>fullzip</code> that the value type cannot take (a dictionary, values
+not byte-aligned, a fixed-size list without a flat fixed-width child) is an error, with the messages in that
+function.</p>
+<p>pylance 12.0.0, 2,000 rows each:</p>
+<table>
+<thead>
+<tr>
+<th>column</th>
+<th>bytes per value</th>
+<th>pylance</th>
+<th>nanolance today</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>fixed_size_list<float32, 16..63></td>
+<td>64..252</td>
+<td>MiniBlock</td>
+<td>MiniBlock</td>
+</tr>
+<tr>
+<td>fixed_size_list<float32, 64></td>
+<td>256</td>
+<td><code>FullZip{values=FixedSizeList{64xFlat(32)},value_bits=2048}</code></td>
+<td>MiniBlock, 2,000 rows a page</td>
+</tr>
+<tr>
+<td>fixed_size_list<float32, 1024></td>
+<td>4,096</td>
+<td>FullZip (with <code>def_bits=1</code> when rows are null)</td>
+<td>MiniBlock, 128 rows a page</td>
+</tr>
+<tr>
+<td>fixed_size_list<float32, 4096></td>
+<td>16,384</td>
+<td>FullZip</td>
+<td>MiniBlock, <strong>1 row a page</strong></td>
+</tr>
+<tr>
+<td>fixed_size_list<int8, 768></td>
+<td>768</td>
+<td>FullZip</td>
+<td>MiniBlock</td>
+</tr>
+<tr>
+<td>fixed_size_binary(100..200)</td>
+<td>&lt; 256</td>
+<td>MiniBlock</td>
+<td>MiniBlock</td>
+</tr>
+<tr>
+<td>fixed_size_binary(256 / 4096)</td>
+<td>256 / 4,096</td>
+<td><code>FullZip{values=Flat(2048 / 32768)}</code></td>
+<td>MiniBlock</td>
+</tr>
+</tbody>
+</table>
+<p>Embeddings of 768 to 4,096 floats are therefore written very differently. nanolance's mini-block pages shrink
+with the value width, down to one row per page.</p>
+<h2 id="result-for-w1i-2026-10-29-pylance-1200-nanolance-written-and-read">Result for W1i (2026-10-29, pylance 12.0.0, nanolance written and read)<a class="headerlink" href="#result-for-w1i-2026-10-29-pylance-1200-nanolance-written-and-read" title="Permanent link">&para;</a></h2>
+<p>Layouts (<code>nlance-pagelayout</code>, the first page of each column), pylance = nanolance for every case in
+<code>bindings/python/tests/test_fullzip_fixed.py</code>: FSL<float32> 63 (mini-block), 64, 64 with row or item nulls,
+768 (with row nulls, with item nulls), 1536, 4096; FSL<int8, 768>; fixed_size_binary 255 (mini-block), 256 (with
+and without nulls), 4096; FSL<float32, 16> under <code>structural-encoding=fullzip</code> and <code>miniblock</code>; int64 under
+<code>fullzip</code> (FullZip{Flat(64)}) and <code>miniblock</code>; fixed_size_binary(100) under <code>fullzip</code>.</p>
+<p>Pylance behaviour found while matching it (not in the rule above):
+- an item-validity FSL is FullZip when its values are 256 bytes (<code>FixedSizeList{64xFlat(32),validity}</code>, value_bits
+  2112); 63 values with validity stay mini-block: the validity bits are not in the width;
+- <code>structural-encoding=fullzip</code> on a dictionary column is ignored (MiniBlock dictionary), on a constant int64
+  it is ignored (Constant); on a bool column it writes <code>FullZip{Flat(8)}</code>; on a list of two strings it crashes
+  pylance 12 (<code>compute_stat should only be called once</code>, a pylance bug, nothing written);
+- a fixed_size_list of bools with fullzip: <code>Full-zip fixed-width values must be byte aligned, got 2 bits per value</code>;
+- a fixed_size_list of fixed_size_list with fullzip: <code>FullZip{FixedSizeList{2xFixedSizeList{4xFlat(32)}}}</code>
+  (accepted; nanolance refuses it for now);
+- an unknown <code>structural-encoding</code> value: <code>Invalid user input: Cannot determine structural encoding for field c.
+  This typically indicates an invalid value of the field metadata key lance-encoding:structural-encoding</code>
+  (nanolance uses this message).</p>
+<p>Page split (not matched): pylance wrote 200,000 rows of FSL<float32,768> as ONE page (614 MB); the same rows in
+20 input batches of 10,000 gave 20 pages of 10,000 rows. Pylance cuts a fixed-width FullZip page at its input
+batch boundaries, with no byte limit measured. nanolance cuts at 1 MiB of row data (341 rows of 768 floats); see
+the reviewer's measurements below for why not 8 MiB.
+Only the layout text is compared, not the page count.</p>
+<p>Performance (same machine, alternating base and new, one process per run, 200,000 rows, 1,000 random rows for take;
+base = origin tree, new = this change; all six runs per width listed, so the best of three is visible):</p>
+<table>
+<thead>
+<tr>
+<th>width</th>
+<th>side</th>
+<th>scan, seconds (3 runs)</th>
+<th>take 1,000 rows, seconds (3 runs)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>768</td>
+<td>base</td>
+<td>0.163 (first, a warm-cache outlier), 0.746, 0.700</td>
+<td>0.059, 0.216, 0.210</td>
+</tr>
+<tr>
+<td>768</td>
+<td>new</td>
+<td>0.548, 0.657, 0.823</td>
+<td>0.015, 0.018, 0.064</td>
+</tr>
+<tr>
+<td>1536</td>
+<td>base</td>
+<td>0.607, 0.321, 0.341</td>
+<td>0.112, 0.182, 0.077</td>
+</tr>
+<tr>
+<td>1536</td>
+<td>new</td>
+<td>0.534, 0.734, 0.715</td>
+<td>0.026, 0.054, 0.048</td>
+</tr>
+</tbody>
+</table>
+<p>The first runs were noisy (1.2 GB files, page cache) and are kept above for the record. The reviewer then
+compared both layouts with one build: the same column written as FullZip (the new default) and with
+<code>structural-encoding=miniblock</code> (the old layout), 5 alternating rounds, best of 5, on a 15 GB machine.</p>
+<table>
+<thead>
+<tr>
+<th>change</th>
+<th>768 floats: scan MB / FZ</th>
+<th>1536 floats: scan MB / FZ</th>
+<th>take 1,000 rows MB / FZ (768, 1536)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>W1i as delegated (8 MiB pages, row-by-row decode)</td>
+<td>0.106 / 0.141 (+33%)</td>
+<td>0.648 / 0.200</td>
+<td>0.026 / 0.007, 0.164 / 0.010</td>
+</tr>
+<tr>
+<td>+ whole-page copy in <code>decode_full_zip_column</code></td>
+<td>0.099 / 0.115 (+16%)</td>
+<td>0.574 / 0.198</td>
+<td>0.026 / 0.006, 0.181 / 0.010</td>
+</tr>
+<tr>
+<td>+ 1 MiB pages (<code>kFullZipFixedPageBytes</code>)</td>
+<td>0.105 / <strong>0.089</strong> (-15%)</td>
+<td>0.380 / <strong>0.191</strong></td>
+<td>0.028 / 0.008, 0.187 / 0.012</td>
+</tr>
+</tbody>
+</table>
+<p>The whole-page copy applies to a fixed-width page with no control word (no nulls, no lists), no element
+validity and no constant items: the page is its rows back to back, so it is copied in one step. The 1 MiB page
+follows the writer's own earlier finding (<code>data_file_writer.cpp</code>, the list-page comment): pages of 8 MiB cost
+nanolance's scan up to 2x in page-sized intermediate buffers.
+pylance reads the new files faster too (best of 3, scan / take): 768 floats 0.717 / 0.035 s as mini-block, 0.571 /
+0.020 s as FullZip; 1536 floats 1.675 / 0.043 s, 1.122 / 0.038 s.</p>
+<p>Byte-identical check (narrow columns): <code>nlbench_gendata &lt;out&gt; 50000</code> data file md5 is equal between the base and
+the new build (84b4dce7912cd80d047e779f01a143fb), and <code>test_write_encoding_matrix.py</code> passes unchanged.</p>
+<h2 id="measured-for-w1j-packed-structs-2026-10-29">Measured for W1j (packed structs, 2026-10-29)<a class="headerlink" href="#measured-for-w1j-packed-structs-2026-10-29" title="Permanent link">&para;</a></h2>
+<p>pylance 12.0.0, 20,000 rows. A struct field with <code>lance-encoding:packed</code> = <code>true</code> (or the legacy key <code>packed</code>):</p>
+<table>
+<thead>
+<tr>
+<th>struct</th>
+<th>pylance's page</th>
+<th>nanolance reads it</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>struct<int32, float64></td>
+<td><code>MiniBlock{values=PackedStruct}</code> (CompressiveEncoding 12)</td>
+<td>no: "unsupported encoding ... (CompressiveEncoding variant 12)"</td>
+</tr>
+<tr>
+<td>same, with null rows</td>
+<td><code>MiniBlock{values=PackedStruct, repdef=Bitpacked(16,Flat(1)), nullable}</code></td>
+<td>no</td>
+</tr>
+<tr>
+<td>same, legacy key <code>packed=true</code></td>
+<td>as with <code>lance-encoding:packed</code></td>
+<td>no</td>
+</tr>
+<tr>
+<td>struct<int32, string></td>
+<td><code>FullZip{values=VariablePackedStruct, offset_bits=32}</code> (CompressiveEncoding 13)</td>
+<td>no: "unsupported FullZip value compression"</td>
+</tr>
+<tr>
+<td>struct&lt;int32, fixed_size_list<float32,4>&gt;</td>
+<td><code>FullZip{values=VariablePackedStruct, offset_bits=32}</code></td>
+<td>no</td>
+</tr>
+<tr>
+<td>struct<int32, float64>, no option</td>
+<td>one column per child (<code>a</code>, <code>b</code>), as nanolance writes</td>
+<td>yes</td>
+</tr>
+</tbody>
+</table>
+<p>Lance 12 <code>encodings_v2_1.proto</code>:</p>
+<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>message PackedStruct {               // fixed-width children concatenated row by row into one fixed-width block
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>  repeated uint64 bits_per_value = 1;  // bits each child contributes to a packed row
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>  CompressiveEncoding values = 2;      // the compression of the packed fixed-width values
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>}
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>message VariablePackedStruct {       // 2.2: each child value compressed on its own, then transposed row-major
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>  repeated FieldEncoding fields = 1;   // in struct order
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>  message FieldEncoding {
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    CompressiveEncoding value = 1;
+<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>    oneof layout { uint64 bits_per_value = 2; uint64 bits_per_length = 3; }
+<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>  }
+<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>}
+</code></pre></div>
+<p>So W1j starts with reading: a dataset pylance wrote with a packed struct cannot be read by nanolance today.</p>
+<h2 id="w1j-follow-up-measurements-2026-10-29-session-haikuw1j-packed">W1j follow-up measurements (2026-10-29, session haiku/w1j-packed)<a class="headerlink" href="#w1j-follow-up-measurements-2026-10-29-session-haikuw1j-packed" title="Permanent link">&para;</a></h2>
+<p>pylance 12.0.0, data_storage_version 2.2, 20,000 rows, <code>lance-encoding:packed</code> = <code>true</code>. Layouts from <code>build/nlance-pagelayout</code>:</p>
+<table>
+<thead>
+<tr>
+<th>struct</th>
+<th>pylance's writes</th>
+<th>layout</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>struct<int32, float64></td>
+<td>yes</td>
+<td><code>MiniBlock{values=Unknown(field 12)}</code></td>
+</tr>
+<tr>
+<td>same, with null rows</td>
+<td>yes</td>
+<td><code>MiniBlock{values=Unknown(field 12), repdef=Bitpacked(16,Flat(1)), nullable}</code></td>
+</tr>
+<tr>
+<td>struct<int32, string></td>
+<td>yes</td>
+<td><code>FullZip{values=Unknown(field 13), offset_bits=32, layers=[valid-item]}</code></td>
+</tr>
+<tr>
+<td>struct&lt;int32, fixed_size_list<float32,4>&gt;</td>
+<td>yes</td>
+<td><code>FullZip{values=Unknown(field 13), offset_bits=32, layers=[valid-item]}</code></td>
+</tr>
+</tbody>
+</table>
+<p>Child types pylance accepts in a packed struct (one int32 sibling, each child in turn): int8, uint8, int16, uint16, uint32, int64, uint64, float32, string, fixed_size_list<int8,3>, fixed_size_binary(3). Refused by pylance: bool (writer panics, <code>TryFromIntError</code>), list<int32> (<code>Field with data type List(Int32) cannot be converted to data block</code>), a struct child (<code>Packed struct per-value compression should not be used for fixed-width-only struct</code>), and a nullable child (<code>Per-value compression not yet supported for block type Nullable</code>).</p>
+<p>Not measured yet: the byte layout of <code>VariablePackedStruct</code> (field 13). The Lance 12 <code>packed.rs</code> source could not be fetched in this session (the sandbox refused the download, and the GitHub connector does not have <code>lance-format/lance</code> configured), so the reader for both forms is still open. W1j reader: not started; writer: not started.</p>
+<h2 id="measured-for-w1k-2026-10-29">Measured for W1k (2026-10-29)<a class="headerlink" href="#measured-for-w1k-2026-10-29" title="Permanent link">&para;</a></h2>
+<p>3,000 rows each. pylance 12.0.0 writes, then nanolance reads pylance's dataset, and writes the same table itself:</p>
+<table>
+<thead>
+<tr>
+<th>column</th>
+<th>pylance</th>
+<th>nanolance reads pylance's</th>
+<th>nanolance writes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>struct&lt;k: dictionary<string>, v: int64&gt;</td>
+<td>writes, reads back the dictionary</td>
+<td>equal</td>
+<td>refused: "dictionary-encoded column 'k' inside a struct or list is not supported yet; cast it to its value type"</td>
+</tr>
+<tr>
+<td>list&lt;dictionary<string>&gt;</td>
+<td>writes, reads back the dictionary</td>
+<td>equal</td>
+<td>refused, the same</td>
+</tr>
+<tr>
+<td>fixed_size_list<bool, 4></td>
+<td>writes</td>
+<td><strong>fails</strong>: "unsupported fixed_size_list element type ... fixed_size_list:bool:4"</td>
+<td>refused: element must be a fixed-width number</td>
+</tr>
+<tr>
+<td>fixed_size_list&lt;struct<x: int64>, 2&gt;</td>
+<td>writes</td>
+<td><strong>fails</strong>, with a misleading message ("a dictionary-encoded column cannot be read in the same batch as a skipped logical field")</td>
+<td>refused</td>
+</tr>
+<tr>
+<td>list&lt;fixed_size_list<float32, 2>&gt; with null elements</td>
+<td>writes</td>
+<td><strong>fails</strong>: "a null element inside a fixed_size_list item is not read yet"</td>
+<td>refused: "has a null element inside a row under a list or struct"</td>
+</tr>
+<tr>
+<td>fixed_size_list&lt;list<int64>, 2&gt;</td>
+<td>refuses ("Unsupported data type")</td>
+<td>--</td>
+<td>--</td>
+</tr>
+<tr>
+<td>fixed_size_list<string, N></td>
+<td>panics (found in W1i)</td>
+<td>--</td>
+<td>--</td>
+</tr>
+</tbody>
+</table>
+<p>So W1k starts with reading (W1k1): three shapes pylance writes that nanolance cannot read.</p>
+<h2 id="result-for-w1k1-2026-10-29-partial-one-of-the-three-shapes-read">Result for W1k1 (2026-10-29, partial: one of the three shapes read)<a class="headerlink" href="#result-for-w1k1-2026-10-29-partial-one-of-the-three-shapes-read" title="Permanent link">&para;</a></h2>
+<p>pylance 12.0.0 writes, <code>nanolance.read_table</code>, <code>take</code> and a projection are compared with pylance's own read
+(<code>bindings/python/tests/test_fsl_read_shapes.py</code>, 3,000 rows; 300,000 rows for list<fsl> with element nulls).</p>
+<table>
+<thead>
+<tr>
+<th>shape</th>
+<th>result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>list&lt;fixed_size_list<float32, N>&gt; with null elements inside valid items (MiniBlock, and FullZip for N = 256)</td>
+<td><strong>read</strong>, equal to pylance (read, take, projection; multi-page)</td>
+</tr>
+<tr>
+<td>list<fixed_size_list> with all items null, and all rows null</td>
+<td>read (already); <code>list_fsl_all_null</code> and <code>struct_fsl_all_null</code> leave the strict xfail list in <code>test_fsl_all_null_items.py</code></td>
+</tr>
+<tr>
+<td>fixed_size_list<bool, 4></td>
+<td><strong>stopped, not read</strong> (see below)</td>
+</tr>
+<tr>
+<td>fixed_size_list&lt;struct<x: int64>, 2&gt;</td>
+<td><strong>stopped, not read</strong>; refused by name since the review: "column 'v': a fixed_size_list:struct:2 is not read yet" (other columns of the dataset still read)</td>
+</tr>
+</tbody>
+</table>
+<p>What changed: <code>decode_nested_fixed_list_validity</code> (<code>src/encoding/lance_column_decoder.cpp</code>) no longer drops or
+refuses a fixed_size_list page's element validity. The bits go into the column's <code>item_validity</code> at the element
+offset of each page, the representation a top-level fixed_size_list already uses. The writer's refusals are unchanged.</p>
+<p><code>nlance-pagelayout</code> for the shapes that are stopped:</p>
+<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>fsl_bool4.lance  v (fixed_size_list:bool:4): MiniBlock{values=FixedSizeList{4xFlat(1)},rows=3000,buffers=1}
+<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>fsl_struct2.lance  v.item.x (int64): MiniBlock{values=InlineBitpacking(64),rows=6000,buffers=1}
+</code></pre></div>
+<ul>
+<li><strong>fixed_size_list<bool, 4>.</strong> The element is 1 bit, so the miniblock fixed_size_list path (which accepts whole-byte
+  elements only, <code>lance_column_decoder.cpp</code>, the <code>kFixedSizeList</code> case) refuses it as an unsupported encoding. Reading it
+  means a bit-level item path in the shared miniblock chunk reader: <code>decode_bool_packed_column</code> sizes chunks and
+  pages by row count (<code>chunk.items</code>, <code>page.length</code>), which would have to scale by N, and element validity (a second buffer)
+  would need the same. I stopped on that scope and did not size it.</li>
+<li><strong>fixed_size_list&lt;struct<x: int64>, 2&gt;.</strong> The struct is a leaf field <code>v.item.x</code> of 6,000 items under the fixed-size
+  layer. The per-row fallback in <code>src/scan/lance_table_reader.cpp</code> gives one message for its <code>Skip</code>, <code>FixedSizeList</code> and
+  <code>Dictionary</code> plan kinds, and that message is the dictionary one. A working read needs the bulk assembly to build a struct
+  child of <code>rows * N</code> items under a FixedSizeList. I tried refusing it by name in the plan builder; that branch was never
+  reached for this column (the plan kind is not <code>FixedSizeList</code>), so I reverted it. Review: <code>v</code> has no column of its own
+  (<code>column_index &lt; 0</code>), so it took the <code>Skip</code> plan; the plan builder now refuses a fixed_size_list without a column by
+  name (<code>test_fsl_of_struct_is_refused_by_name_and_other_columns_read</code>).</li>
+<li><strong>Correction to "Measured for W1k":</strong> the all-null list<fsl> already read; only a null element inside a valid item failed.</li>
+</ul>
+<p>Not started: the W1k2 writer side (both shapes are still refused on write), and C++ unit tests for the nested element
+validity path (the Python tests cover it end to end).</p>
+<h2 id="result-for-w1k2-2026-10-29-pylance-1200-written-and-read-back-both-ways">Result for W1k2 (2026-10-29, pylance 12.0.0, written and read back both ways)<a class="headerlink" href="#result-for-w1k2-2026-10-29-pylance-1200-written-and-read-back-both-ways" title="Permanent link">&para;</a></h2>
+<p><code>bindings/python/tests/test_nested_write_shapes.py</code> (22 tests): nanolance writes, nanolance and pylance read equal (take
+included), the layout text equals pylance's (<code>nlance-pagelayout</code> on both files), and an append by nanolance to a
+pylance-written dataset reads back in pylance. 3,000 and 300,000 rows.</p>
+<table>
+<thead>
+<tr>
+<th>shape</th>
+<th>result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>struct&lt;k: dictionary&lt;int32, string&gt;, v: int64&gt;</code> (10 and 1,000 distinct, with and without nulls)</td>
+<td><strong>written</strong>, layout equal</td>
+</tr>
+<tr>
+<td><code>list&lt;dictionary&lt;int32, string&gt;&gt;</code> (10 and 1,000 distinct, with and without nulls)</td>
+<td><strong>written</strong>, layout equal</td>
+</tr>
+<tr>
+<td><code>list&lt;fixed_size_list&lt;float32, 2&gt;&gt;</code> with null elements</td>
+<td><strong>written</strong>, layout equal (list and struct, 3,000 and 300,000 rows)</td>
+</tr>
+<tr>
+<td><code>struct&lt;fixed_size_list&lt;float32, 2&gt;&gt;</code> with null elements</td>
+<td><strong>written</strong>, layout equal</td>
+</tr>
+<tr>
+<td><code>list&lt;fixed_size_list&lt;float32, 256&gt;&gt;</code> and <code>struct&lt;...256&gt;</code> with null elements</td>
+<td><strong>stopped</strong>: refused by name (FullZip; see below)</td>
+</tr>
+<tr>
+<td><code>fixed_size_list&lt;bool&gt;</code>, <code>fixed_size_list&lt;struct&gt;</code></td>
+<td>refused, as before (W1k3 / W1k4)</td>
+</tr>
+</tbody>
+</table>
+<p>Layouts (pylance 12.0.0 measured; nanolance's output is equal in every row written; the leaf column is shown,
+<code>rows=</code> dropped):</p>
+<table>
+<thead>
+<tr>
+<th>case</th>
+<th>pylance</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>struct<dict> no nulls</td>
+<td><code>s.k (dict:string:int32:false): MiniBlock{values=InlineBitpacking(32),dict=General{LZ4,Variable{offsets=Flat(32)}}x10}</code></td>
+</tr>
+<tr>
+<td>struct<dict> with nulls</td>
+<td><code>s.k ...: MiniBlock{values=InlineBitpacking(32),repdef=Bitpacked(16,Flat(1)),nullable,dict=General{LZ4,Variable{offsets=Flat(32)}}x10}</code></td>
+</tr>
+<tr>
+<td>list<dict> no nulls</td>
+<td><code>l.item (dict:string:int32:false): MiniBlock{values=InlineBitpacking(32),rep=Bitpacked(16,Flat(1)),dict=General{LZ4,...}x10,layers=[valid-item,valid-list]}</code></td>
+</tr>
+<tr>
+<td>list<dict> with nulls</td>
+<td><code>l.item ...: MiniBlock{values=InlineBitpacking(32),rep=Bitpacked(16,Flat(1)),repdef=Bitpacked(16,Flat(1)),nullable,dict=General{LZ4,...}x10,layers=[nullable-item,valid-list]}</code></td>
+</tr>
+<tr>
+<td>1,000 distinct</td>
+<td>as above, <code>x1000</code></td>
+</tr>
+<tr>
+<td>list<fsl2>, element nulls</td>
+<td><code>l.item (fixed_size_list:float:2): MiniBlock{values=FixedSizeList{2xFlat(32),validity},rep=Bitpacked(16,Flat(1)),layers=[valid-item,valid-list],buffers=2}</code></td>
+</tr>
+<tr>
+<td>struct<fsl2>, element nulls</td>
+<td><code>s.f (fixed_size_list:float:2): MiniBlock{values=FixedSizeList{2xFlat(32),validity},buffers=2}</code></td>
+</tr>
+<tr>
+<td>list<fsl256>, element nulls</td>
+<td><code>l.item (fixed_size_list:float:256): FullZip{values=FixedSizeList{256xFlat(32),validity},value_bits=8448,rep_bits=1,layers=[valid-item,valid-list]}</code> (not written)</td>
+</tr>
+<tr>
+<td>struct<fsl256>, element nulls</td>
+<td><code>s.f ...: FullZip{values=FixedSizeList{256xFlat(32),validity},value_bits=8448,layers=[valid-item,valid-item]}</code> (not written)</td>
+</tr>
+</tbody>
+</table>
+<p>What changed:</p>
+<ul>
+<li><strong>Dictionary under a struct or list.</strong> The refusal in <code>schema_mapper.cpp</code> is lifted for int32 indices over string or
+  binary values. A nested dictionary leaf takes <code>write_nested_column</code> and <code>build_nested_page</code>: indices as
+  InlineBitpacking(32), the Arrow dictionary's own entries (order and unused ones kept, as the top-level writer does)
+  LZ4-framed as <code>General{LZ4, Variable}</code>. The values come from <code>append_dictionary_values</code>, the top-level dictionary
+  appender. Other index types there keep the refusal.</li>
+<li><strong>Element validity under a list or struct.</strong> <code>build_nested_page</code> writes two buffers per chunk (the element bits, then
+  the values) and <code>FixedSizeList{N x Flat, validity}</code> for rows under 256 bytes. The same bits and layout as
+  <code>write_fixed_size_list_column</code> uses at the top level.</li>
+<li><strong>A struct child with nulls is written nested (a fix found on the way).</strong> Before, a struct with a nullable child and no
+  struct-level nulls went to the top-level writer with flat levels. pylance's reader panics on that file ("index out of
+  bounds" in <code>repdef.rs</code>), for <code>struct&lt;int64&gt;</code> as well as for a dictionary. Such a child now takes the nested pages.
+  No other column changes.</li>
+</ul>
+<p>Stopped: <strong>FullZip under a list or struct.</strong> pylance writes a fixed_size_list row of 256 bytes or more as FullZip
+(with or without element nulls); nanolance writes FullZip for fixed-width values at the top level only
+(<code>write_full_zip_fixed_column</code>), and has no nested FullZip writer (the rep and def bits per row slot). That is a new
+writer, not a change to the chunk path, so the shapes keep a refusal ("...FullZip pages, which nanolance does not write
+under a list or struct yet"). Measured, not fixed: <code>list&lt;fixed_size_list&lt;float32, 256&gt;&gt;</code> without nulls is FullZip in
+pylance and MiniBlock in nanolance (<code>layers=[valid-item,valid-list]</code>, <code>rows</code> per page differ); <code>struct&lt;fsl256&gt;</code>
+without nulls has <code>layers=[valid-item,valid-item]</code> in pylance and <code>[valid-item]</code> in nanolance, and nanolance's pages hold
+1,024 rows where pylance's single page holds 3,000.</p>
+<p>Also measured, not changed (top-level, so other columns): a top-level <code>dictionary&lt;int32, string&gt;</code> column is
+<code>MiniBlock{values=Flat(32),dict=Variable{offsets=Flat(32)}x10}</code> in nanolance and
+<code>MiniBlock{values=InlineBitpacking(32),dict=General{LZ4,Variable{offsets=Flat(32)}}x10}</code> in pylance (3,000 rows, 10 and 1,000
+distinct). The nested dictionary above follows pylance; the top-level one is a separate gap.</p>
+<p>nlbench check: <code>nlbench_gendata &lt;dir&gt; 50000</code> data file md5 <code>84b4dce7912cd80d047e779f01a143fb</code> on the base commit
+(9d2b3f9) and after each of the two commits. Unchanged.</p>
+<p>Not done: the W1k3 and W1k4 reads; nested FullZip (both fixed-size list widths, above); nested dictionaries with index
+types other than int32 and with fixed-width values.</p>
+<h2 id="measured-for-w1p-integer-and-float-dictionaries-2026-10-29">Measured for W1p (integer and float dictionaries, 2026-10-29)<a class="headerlink" href="#measured-for-w1p-integer-and-float-dictionaries-2026-10-29" title="Permanent link">&para;</a></h2>
+<p>pylance 12.0.0, 50,000 rows a column; nanolance today in the last column:</p>
+<table>
+<thead>
+<tr>
+<th>column</th>
+<th>pylance</th>
+<th>nanolance</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>int64, 10 / 100 distinct</td>
+<td><code>InlineBitpacking(32)</code> indices, <code>dict=General{LZ4,Flat(64)}</code></td>
+<td><code>InlineBitpacking(64)</code> values</td>
+</tr>
+<tr>
+<td>int64, 1,000 distinct (also with nulls: <code>x1001</code>)</td>
+<td><code>InlineBitpacking(32)</code> indices, <code>dict=InlineBitpacking(64)x1000</code></td>
+<td>values</td>
+</tr>
+<tr>
+<td>int64, 5,000 / 10,000 / 20,000 distinct</td>
+<td><code>InlineBitpacking(64)</code> values (no dictionary)</td>
+<td>the same</td>
+</tr>
+<tr>
+<td>float64, 100 / 1,000 distinct</td>
+<td>as int64 (<code>dict=General{LZ4,Flat(64)}</code> / <code>InlineBitpacking(64)</code>)</td>
+<td><code>Flat(64)</code> values</td>
+</tr>
+<tr>
+<td>float64, 10,000 distinct</td>
+<td><code>InlineBitpacking(64)</code></td>
+<td><code>Flat(64)</code></td>
+</tr>
+<tr>
+<td>int32, 100 / 1,000 distinct</td>
+<td><code>InlineBitpacking(32)</code> (never a dictionary)</td>
+<td>the same</td>
+</tr>
+</tbody>
+</table>
+<p>The whole table: pylance 1.74 MB, nanolance 3.23 MB.</p>
+<p>Lance 12's rule (<code>rust/lance-encoding/src/encodings/logical/primitive.rs</code>, <code>should_dictionary_encode</code>):
+- only 64- and 128-bit fixed-width blocks (and variable width); never fewer than 100 values (<code>LANCE_ENCODING_DICT_TOO_SMALL</code>);
+- threshold cardinality = values / <code>dict-divisor</code> (default 2), capped at 100,000 (<code>LANCE_ENCODING_DICT_MAX_CARDINALITY</code>);
+- a deterministic sample: up to 4,096 values in 32 evenly spaced blocks (none if under 1,024 samples); if the
+  sample's unique ratio is 0.98 or more, no dictionary; else projected cardinality = ratio x values, and above
+  the threshold, no dictionary;
+- then the dictionary is tried with a budget: at most <code>threshold</code> entries and an encoded size of at most
+  <code>dict-size-ratio</code> (default 0.8) x the data size;
+- the dictionary's values are compressed with <code>dict-values-compression</code> (default lz4) when it pays.</p>
+<h2 id="result-for-w1q-2026-10-29">Result for W1q (2026-10-29)<a class="headerlink" href="#result-for-w1q-2026-10-29" title="Permanent link">&para;</a></h2>
+<p>Written: <code>rle::chunk_rows</code> (src/encoding/values/rle.cpp), the chunked RLE writer (<code>write_rle_column</code>, one mini-block
+chunk per entry, runs cut at chunk ends), the size-model cutoff and removal of the one-chunk guard in
+<code>fixed_column_rle_plan</code>. Tests: <code>tests/encoding/test_rle.cpp::test_chunk_rows</code>,
+<code>bindings/python/tests/test_rle_multichunk.py</code>.</p>
+<ul>
+<li>Layout text equal to pylance's for every measured int case, and the chunk values equal; the chunk bytes differ by
+  nanolance's u32 header (8 bytes per chunk). Both libraries read both files; <code>take</code> checked.</li>
+<li>Kept u32 control words, not pylance's u16: nanolance writes data storage version 2.2, and the note on
+  <code>control_buffer_for</code> records that stock Lance's 2.2 validator refuses u16 mini-block pages. The pagelayout text
+  does not show this flag, so it is not part of the text comparison. Decision for the owner: u16 would match
+  pylance's bytes exactly but only in a 2.1 file.</li>
+<li>Left: float64 runs stay flat (the float path has its own decision, not changed). W1p2 (dictionary indices) is in "Result for W1p2/W1p3".</li>
+</ul>
+<p>Review (write time, 1,000,000 rows, one int64 column, best of 5; pylance 12 for the same column in brackets):</p>
+<table>
+<thead>
+<tr>
+<th>column</th>
+<th>before W1q</th>
+<th>W1q as delivered</th>
+<th>after review</th>
+<th>size before / after</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>runs of 2</td>
+<td>14.8 ms (InlineBitpacking)</td>
+<td>212 ms</td>
+<td>32.4 ms [29.3 ms]</td>
+<td>5.02 MB / 4.52 MB</td>
+</tr>
+<tr>
+<td>runs of 50</td>
+<td>72.1 ms (W1p dictionary)</td>
+<td>5.2 ms</td>
+<td>4.1 ms</td>
+<td>1.79 MB / 0.19 MB</td>
+</tr>
+<tr>
+<td>random</td>
+<td>13.7 ms</td>
+<td>13.3 ms</td>
+<td>12.6 ms [35.8 ms]</td>
+<td>unchanged</td>
+</tr>
+</tbody>
+</table>
+<p>The 212 ms was <code>miniblock::append_chunk</code> reserving exactly each chunk's bytes, so every chunk copied the page
+(quadratic; harmless while RLE pages had one chunk). It now grows geometrically. <code>rle::chunk_rows</code> walks each
+chunk once instead of once per candidate size (same chunks; <code>test_rle</code> unchanged). Control words stay u32: nanolance
+writes 2.2. <code>nlbench_gendata</code> 50,000: data file md5 unchanged.
+- md5 of <code>nlbench_gendata &lt;dir&gt; 50000</code> data file: <code>84b4dce7912cd80d047e779f01a143fb</code>, unchanged.</p>
+<h2 id="result-for-w1p-2026-10-29-stopped-no-writer-change">Result for W1p (2026-10-29, stopped: no writer change)<a class="headerlink" href="#result-for-w1p-2026-10-29-stopped-no-writer-change" title="Permanent link">&para;</a></h2>
+<p>Nothing was written: the 64-bit dictionary needs four things the brief does not settle, so this session stopped
+(the brief's stop rule). What is settled, measured with pylance 12 (default file version 2.2, <code>build/nlance-pagelayout</code>):</p>
+<p><strong>The decision (whether to dictionary-encode) is Lance's rule as written above.</strong> A simulation of it (sample of 32
+blocks x 128 values, unique ratio &gt;= 0.98 rejects, projected cardinality = ratio x rows against min(rows / divisor, 100,000))
+gives pylance's choice on all 10 measured shuffled, non-null int64 cases (50,000 and 1,000,000 rows; 10 / 100 / 1,000 /
+5,000 / 25,000 distinct). Dictionary at 50,000 rows: 10, 100, 1,000 distinct; none at 5,000 (sample 0.68 -&gt; 34,000 &gt; 25,000)
+and 25,000. At 1,000,000 rows: 10 and 100 only (1,000 distinct projects to 240,000 &gt; 100,000, so no dictionary).</p>
+<p><strong>Measured shapes</strong> (int64, 50,000 rows unless stated; <code>w</code> = value width, the random values are <code>w</code>-bit):</p>
+<table>
+<thead>
+<tr>
+<th>case</th>
+<th>pylance layout</th>
+<th>pylance bytes</th>
+<th>nanolance bytes (unchanged)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>10 / 100 / 1,000 distinct, 40-bit</td>
+<td><code>InlineBitpacking(32)</code> + <code>dict=General{LZ4,Flat(64)}</code> / same / <code>dict=InlineBitpacking(64)x1000</code></td>
+<td>26,548 / 46,069 / 69,230</td>
+<td>252,296</td>
+</tr>
+<tr>
+<td>5,000 / 25,000 distinct</td>
+<td><code>InlineBitpacking(64)</code></td>
+<td>252,192 each</td>
+<td>252,296</td>
+</tr>
+<tr>
+<td>1,000,000 rows, 10 distinct</td>
+<td><code>InlineBitpacking(32)</code> + <code>dict=General{LZ4,Flat(64)}x10</code></td>
+<td>520,244</td>
+<td>5,023,432</td>
+</tr>
+<tr>
+<td>1,000,000 rows, 1,000 / 5,000 / 25,000 distinct</td>
+<td><code>InlineBitpacking(64)</code></td>
+<td>5,022,113 each</td>
+<td>5,023,432</td>
+</tr>
+<tr>
+<td>10 distinct, nulls (10%)</td>
+<td><code>InlineBitpacking(32)</code>, <code>repdef=Bitpacked(16,Flat(1))</code>, <code>nullable</code>, <code>dict=General{LZ4,Flat(64)}x11</code></td>
+<td>32,832</td>
+<td>258,632</td>
+</tr>
+<tr>
+<td>1,000 distinct, nulls</td>
+<td>same repdef, <code>dict=InlineBitpacking(64)x1001</code></td>
+<td>75,514</td>
+<td>258,632</td>
+</tr>
+<tr>
+<td>sorted, 10 / 1,000 / 5,000 distinct</td>
+<td><code>Rle{values=Flat(32),lengths=Flat(8)}</code> + the dictionary (<code>General{LZ4,Flat(64)}x10</code>, <code>InlineBitpacking(64)x1000</code>, <code>Bitpacked(64,Flat(40))x4999</code>)</td>
+<td>1,850 / 10,868 / 51,261</td>
+<td>2,184 / 9,352 / 252,296</td>
+</tr>
+</tbody>
+</table>
+<p>Dictionary values, by width and distinct count (50,000 rows, shuffled; the same for 16-, 24-, 32-, 40- and 63-bit values):</p>
+<table>
+<thead>
+<tr>
+<th>values</th>
+<th>8</th>
+<th>16 (10-200)</th>
+<th>16 (300-1,000)</th>
+<th>24</th>
+<th>32</th>
+<th>40 (10-500)</th>
+<th>40 (700-1,000)</th>
+<th>63 (10-1,000)</th>
+<th>any width, 2,000</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>dictionary at 500 entries</td>
+<td><code>InlineBitpacking(64)</code></td>
+<td><code>General{LZ4,Flat(64)}</code></td>
+<td><code>InlineBitpacking(64)</code></td>
+<td><code>InlineBitpacking(64)</code></td>
+<td><code>General{LZ4,Flat(64)}</code></td>
+<td><code>General{LZ4,Flat(64)}</code></td>
+<td><code>InlineBitpacking(64)</code></td>
+<td><code>General{LZ4,Flat(64)}</code></td>
+<td><code>Bitpacked(64,Flat(w))</code></td>
+</tr>
+</tbody>
+</table>
+<p><strong>Why it stopped:</strong>
+1. The choice between <code>General{LZ4,Flat(64)}</code> and <code>InlineBitpacking(64)</code> for the dictionary values is not a size rule. LZ4 is
+   larger than the bitpacked bytes in every measured case (<code>lz4</code> on the raw dictionary, measured offline), yet pylance
+   picks LZ4 for 40-bit x 500 and InlineBitpacking for 40-bit x 700. No threshold on bits, count, bits x count or raw
+   bytes separates the table above. The rule is in Lance's source, which is not in this environment.
+2. Above 1,024 entries pylance writes <code>Bitpacked(64,Flat(w))</code> (one width for the whole dictionary, out of line). The
+   reader reads that shape; the writer does not write it.
+3. A nullable column gets a null entry in the dictionary (<code>x11</code>, <code>x1001</code>) and a <code>repdef</code> layer. nanolance keeps dictionaries
+   off nullable columns (<code>!column_has_nulls</code> in <code>encode_column</code>), so this is a new combined page, not a generalisation.
+4. A sorted column is RLE over the dictionary indices (<code>Rle{Flat(32),Flat(8)}</code> + dict). nanolance's <code>dict-rle</code> path is the
+   string version; the fixed-width version is a new shape.</p>
+<p>Items 2 to 4 need writer shapes beyond generalising <code>write_dict_column</code> from strings to fixed width, which the brief's stop
+rule names. Item 1 needs the source. Next step: read <code>should_dictionary_encode</code> and the dictionary-values compressor
+choice in Lance's <code>primitive.rs</code> / <code>compression.rs</code> (a rust checkout, not pylance's wheel), then implement items 1-4 as one change.</p>
+<p>Byte-identical: no writer change in this session, so <code>nlbench_gendata</code> output is unchanged.</p>
+<h3 id="w1p-how-lance-stores-the-dictionary-values-reviewer-from-the-lance-12-source">W1p: how Lance stores the dictionary values (reviewer, from the Lance 12 source)<a class="headerlink" href="#w1p-how-lance-stores-the-dictionary-values-reviewer-from-the-lance-12-source" title="Permanent link">&para;</a></h3>
+<p>The dictionary block goes through <code>compress_required_block</code> with a synthetic field whose <code>compression</code> is
+<code>dict-values-compression</code> (default <code>lz4</code>). For a fixed-width block, <code>try_bitpack_for_block</code>
+(<code>rust/lance-encoding/src/compression.rs</code>) runs first:</p>
+<ul>
+<li>only 8/16/32/64-bit values;</li>
+<li>"too small": a single bit-width (one chunk, i.e. at most 1,024 values) whose <code>InlineBitpacking::min_size_bytes(width)</code>
+  -- a whole 1,024-value chunk, 1024 x width / 8 bytes -- is at least the block's raw size. Then no bitpacking;</li>
+<li>otherwise <code>InlineBitpacking(bits)</code> when there are at most 1,024 values, else <code>OutOfLineBitpacking(max_width, bits)</code>.</li>
+</ul>
+<p>When bitpacking is not taken, the general codec applies (LZ4 by default; <code>none</code> keeps <code>Flat</code>). This predicts every
+case measured: 100 x 40-bit = 800 B &lt; 5,120 B, so LZ4; 1,000 x 40-bit = 8,000 B &gt; 5,000 B, so InlineBitpacking;
+500 x 8-bit (1,024 B &lt; 4,000 B) and 24-bit (3,072 B) bitpack, 32-bit (4,096 B) and 40-bit (5,120 B) are LZ4;
+700 x 40-bit = 5,600 B &gt; 5,120 B, so InlineBitpacking. It is not a size comparison with LZ4's output.</p>
+<p>nanolance reads <code>OutOfLineBitpacking</code> (<code>bitpack::decode_out_of_line</code>) but has no encoder for it: one width for every
+1,024-value chunk, no per-chunk header -- the inverse of the decoder.</p>
+<h2 id="result-for-w1p-second-pass-2026-10-29-int64-uint64-timestamp-date64-no-nulls">Result for W1p, second pass (2026-10-29, int64 / uint64 / timestamp / date64, no nulls)<a class="headerlink" href="#result-for-w1p-second-pass-2026-10-29-int64-uint64-timestamp-date64-no-nulls" title="Permanent link">&para;</a></h2>
+<p>Written: the decision (<code>encoding_choice::fixed_column_dict_beneficial</code>, Lance's rule as in "W1p: how Lance stores the
+dictionary values"), the dictionary values (<code>InlineBitpacking(64)</code> for one block, <code>OutOfLineBitpacking(64, Flat(w))</code> above
+1,024 entries, <code>General{LZ4,Flat(64)}</code> when bitpacking does not pay, <code>Flat(64)</code> under <code>dict-values-compression=none</code>),
+and the indices (<code>InlineBitpacking(32)</code>, as the string dictionary). <code>bitpack::encode_out_of_line</code> is its inverse of
+<code>decode_out_of_line</code>. A column with its own <code>lance-encoding:compression</code>, and any nullable column, keeps its layout.</p>
+<p>Layout equal to pylance (<code>bindings/python/tests/test_dict_64bit.py</code>, 15 cases, values and take read back by both):</p>
+<table>
+<thead>
+<tr>
+<th>case</th>
+<th>pylance</th>
+<th>nanolance (now)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>50,000 rows, 40-bit, 10 / 100 distinct</td>
+<td><code>InlineBitpacking(32)</code> + <code>General{LZ4,Flat(64)}</code></td>
+<td>same</td>
+</tr>
+<tr>
+<td>50,000 rows, 1,000 distinct</td>
+<td><code>dict=InlineBitpacking(64)x1000</code></td>
+<td>same</td>
+</tr>
+<tr>
+<td>50,000 rows, 2,000 distinct (40 / 63-bit)</td>
+<td><code>dict=Bitpacked(64,Flat(40 / 63))x2000</code></td>
+<td>same</td>
+</tr>
+<tr>
+<td>50,000 rows, 500 distinct, widths 8 / 16 / 24 / 32 / 40</td>
+<td>Inline (8, 16 at 300+, 24) or LZ4 (16 at 200, 32, 40)</td>
+<td>same, all</td>
+</tr>
+<tr>
+<td>50,000 rows, 5,000 distinct</td>
+<td><code>InlineBitpacking(64)</code>, no dictionary</td>
+<td>same</td>
+</tr>
+<tr>
+<td>1,000,000 rows, 10 / 100 distinct</td>
+<td><code>General{LZ4,Flat(64)}</code></td>
+<td>same</td>
+</tr>
+<tr>
+<td>1,000,000 rows, 1,000 / 5,000 / 25,000 distinct</td>
+<td>no dictionary</td>
+<td>no dictionary</td>
+</tr>
+</tbody>
+</table>
+<p>Sizes (data file, bytes; "before" is the 2,184 / 252,296 flat or the same flat page as before this change):</p>
+<table>
+<thead>
+<tr>
+<th>case</th>
+<th>pylance</th>
+<th>nanolance before</th>
+<th>nanolance now</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>50,000 rows, 10 distinct</td>
+<td>26,548</td>
+<td>252,296</td>
+<td>26,632</td>
+</tr>
+<tr>
+<td>50,000 rows, 100 distinct</td>
+<td>46,069</td>
+<td>252,296</td>
+<td>46,152</td>
+</tr>
+<tr>
+<td>50,000 rows, 1,000 distinct</td>
+<td>69,230</td>
+<td>252,296</td>
+<td>69,320</td>
+</tr>
+<tr>
+<td>1,000,000 rows, 10 distinct</td>
+<td>520,244</td>
+<td>5,023,432</td>
+<td>520,328</td>
+</tr>
+<tr>
+<td>1,000,000 rows, 100 distinct</td>
+<td>896,117</td>
+<td>(flat, not measured separately)</td>
+<td>896,200</td>
+</tr>
+</tbody>
+</table>
+<p>Write time, 1,000,000 rows x 4 int64 columns (cardinalities 10, 100, 5,000, 25,000), best of 3 (<code>/tmp/w1p/timeit.py</code>):
+0.131 s now. The before figure needs a second build of the base commit and was not measured in this pass.</p>
+<p>Reviewer A/B (1,000,000 rows, int64 columns at 10 / 100 / 5,000 / 25,000 distinct plus a timestamp, best of 3):</p>
+<table>
+<thead>
+<tr>
+<th>build</th>
+<th>write</th>
+<th>scan</th>
+<th>data size</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>before W1p</td>
+<td>0.069 s</td>
+<td>0.007 s</td>
+<td>25.5 MB</td>
+</tr>
+<tr>
+<td>W1p as delivered (<code>unordered_map</code> index)</td>
+<td>0.160 s</td>
+<td>0.012 s</td>
+<td>12.4 MB</td>
+</tr>
+<tr>
+<td>W1p + open-addressing index (committed)</td>
+<td>0.148 s</td>
+<td>0.011 s</td>
+<td>12.4 MB</td>
+</tr>
+</tbody>
+</table>
+<p>Per column: a rejected column costs 12 ms (the sample); a dictionary column 30-46 ms, against pylance's 34-36 ms for the
+same columns. The write is ~2x a flat write, on par with pylance; the file is half the size (10x for low cardinality).</p>
+<p>Byte-identical: <code>nlbench_gendata</code> at 50,000 rows writes the same data file (<code>84b4dce7912cd80d047e779f01a143fb</code>), so no
+column in that benchmark is a 64-bit pylance dictionary.</p>
+<p>Not done, and why:
+- <strong>Nullable (W1p3).</strong> pylance adds a null entry to the dictionary (<code>x11</code>, <code>x1001</code>) and writes <code>repdef=Bitpacked(16,Flat(1))</code>.
+  The decision refuses a column with nulls, so those layouts are unchanged.
+- <strong>Sorted (W1p2).</strong> pylance writes RLE over the dictionary indices (<code>Rle{Flat(32),Flat(8)}</code> + dictionary). Sorted int64 columns still
+  take the existing RLE path (no dictionary). Sorted columns at 5,000 distinct now take the new plain dictionary
+  (98,952 bytes, against pylance's 51,261 RLE + dictionary and 252,296 before): valid (pylance and nanolance read it), smaller, but not
+  pylance's layout until W1p2 lands.
+- <strong>Float64 and 128-bit.</strong> Not written. Float64 would need its own RLE decision (pylance RLEs floats too), so it stays flat for now.
+- <strong>Edge refused by the decision:</strong> an out-of-line dictionary whose tail is exactly as large as its packed size (the reader's
+  decode is ambiguous there): nanolance writes no dictionary for that column (pylance's choice there is unknown).</p>
+<h2 id="measured-for-w1p2w1p3-2026-10-29-pylance-1200-nanolance-at-125ea1b-buildnlance-pagelayout">Measured for W1p2/W1p3 (2026-10-29, pylance 12.0.0, nanolance at 125ea1b, <code>build/nlance-pagelayout</code>)<a class="headerlink" href="#measured-for-w1p2w1p3-2026-10-29-pylance-1200-nanolance-at-125ea1b-buildnlance-pagelayout" title="Permanent link">&para;</a></h2>
+<p>int64 columns, data file layout text (pylance, then nanolance before W1p2). Runs: each run has its own random 40-bit
+value, so the distinct count is rows / run length. Sorted: a sorted column of values drawn from <code>card</code> distinct values.</p>
+<table>
+<thead>
+<tr>
+<th>column</th>
+<th>pylance</th>
+<th>nanolance before</th>
+<th>pylance bytes / nanolance bytes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>runs 2, 50,000</td>
+<td><code>Rle{Flat(64),Flat(8)}</code>, no dict (25,000 distinct)</td>
+<td>the same</td>
+<td>226,818 / 226,755</td>
+</tr>
+<tr>
+<td>runs 5, 50,000</td>
+<td><code>Rle{Flat(32),Flat(8)}</code> + <code>dict=Bitpacked(64,Flat(40))x10000</code></td>
+<td><code>Rle{Flat(64),Flat(8)}</code></td>
+<td>102,421 / 91,075</td>
+</tr>
+<tr>
+<td>runs 50, 50,000</td>
+<td><code>Rle{Flat(32),Flat(8)}</code> + <code>dict=InlineBitpacking(64)x1000</code></td>
+<td><code>Rle{Flat(64),Flat(8)}</code></td>
+<td>11,465 / 10,113</td>
+</tr>
+<tr>
+<td>runs 500, 50,000</td>
+<td><code>Rle{Flat(32),Flat(8)}</code> + <code>dict=General{LZ4,Flat(64)}x100</code></td>
+<td><code>Rle{Flat(64),Flat(8)}</code></td>
+<td>3,088 / 2,945</td>
+</tr>
+<tr>
+<td>runs 2 / 5, 1,000,000</td>
+<td><code>Rle{Flat(64),Flat(8)}</code>, no dict</td>
+<td>the same</td>
+<td>4,520,326 / 4,520,261; 1,808,514 / 1,808,451</td>
+</tr>
+<tr>
+<td>runs 50, 1,000,000</td>
+<td><code>Rle{Flat(32),Flat(8)}</code> + <code>dict=Bitpacked(64,Flat(40))x20000</code></td>
+<td><code>Rle{Flat(64),Flat(8)}</code></td>
+<td>210,711 / 189,058</td>
+</tr>
+<tr>
+<td>runs 500, 1,000,000</td>
+<td><code>Rle{Flat(32),Flat(8)}</code> + <code>dict=Bitpacked(64,Flat(40))x2000</code></td>
+<td><code>Rle{Flat(64),Flat(8)}</code></td>
+<td>39,445 / 45,442</td>
+</tr>
+<tr>
+<td>sorted 1,000, 50,000</td>
+<td><code>Rle{Flat(32),Flat(8)}</code> + <code>dict=InlineBitpacking(64)x1000</code></td>
+<td><code>Rle{Flat(64),Flat(8)}</code></td>
+<td>11,401 / 10,113</td>
+</tr>
+<tr>
+<td>sorted 5,000, 50,000</td>
+<td><code>Rle{Flat(32),Flat(8)}</code> + <code>dict=Bitpacked(64,Flat(40))x4999</code></td>
+<td><code>Rle{Flat(64),Flat(8)}</code></td>
+<td>51,797 / 46,019</td>
+</tr>
+<tr>
+<td>sorted 25,000, 50,000</td>
+<td><code>Rle{Flat(64),Flat(8)}</code>, no dict</td>
+<td>the same</td>
+<td>195,841 / 195,715</td>
+</tr>
+<tr>
+<td>sorted 1,000 / 5,000 / 25,000, 1,000,000</td>
+<td><code>Rle{Flat(32),Flat(8)}</code> + dict (<code>InlineBitpacking(64)x1000</code>, <code>Bitpacked(64,Flat(40))x5000</code> / <code>x25000</code>)</td>
+<td><code>Rle{Flat(64),Flat(8)}</code></td>
+<td>34,960 / 46,851; 58,711 / 53,507; 259,416 / 233,475</td>
+</tr>
+</tbody>
+</table>
+<p>Nullable int64, 50,000 rows, 5% and 50% nulls (<code>measure.py null</code>): pylance <code>InlineBitpacking(32)</code>,
+<code>repdef=Bitpacked(16,Flat(1))</code>, <code>nullable</code>, and a dictionary whose count is the distinct count plus one (<code>x11</code> for 10
+distinct, <code>x1001</code> for 1,000). The nanolance column is flat-bitpacked (<code>InlineBitpacking(64)</code>). Pylance's sizes: 33,368 (10 distinct, both
+rates) and 76,050 (1,000 distinct, both rates). Varying the null slots' underlying value (<code>nullvar.py</code>): when the
+slot holds an existing value the count is the distinct count; when it holds 0 or a fresh value the count gains one.
+So pylance's null entry is the underlying value of the null slots, added as a dictionary entry like any value.</p>
+<h3 id="rule-w1p2-from-the-table-above">Rule (W1p2, from the table above)<a class="headerlink" href="#rule-w1p2-from-the-table-above" title="Permanent link">&para;</a></h3>
+<ol>
+<li>Dictionary decision first, as now (<code>fixed_column_dict_beneficial</code>). Pylance takes the dictionary only when the sample
+   allows it: sorted columns pass (a block of consecutive sorted values has few distinct values), shuffled ones
+   do not at 1,000,000 rows (25,000 distinct is refused, as measured for W1p). Runs of 2 at 50,000 rows are refused.</li>
+<li>If a dictionary is taken, the u32 indices are RLE'd when <code>runs * (4 + 1) &lt; rows * 4</code> (the size model at 4-byte values,
+   runs split at 255). Measured: every dictionary case above is RLE'd (runs and sorted), and every shuffled dictionary case
+   is not (it has no runs). The chunking is <code>rle::chunk_rows</code> at 4-byte values.</li>
+<li>If no dictionary is taken, the values are RLE'd as W1q (<code>Rle{Flat(64),Flat(8)}</code>) under the 8/9 cutoff.</li>
+</ol>
+<p>Consequence measured in the table: where pylance writes a dictionary over runs, its file is larger than nanolance's
+flat-value RLE (for example runs 5 at 50,000: 102,421 against 91,075). Matching pylance's layout makes these files larger.</p>
+<h2 id="result-for-w1p4-2026-10-30-reviewer">Result for W1p4 (2026-10-30, reviewer)<a class="headerlink" href="#result-for-w1p4-2026-10-30-reviewer" title="Permanent link">&para;</a></h2>
+<p><code>pack_definition_levels</code> packs any number of levels: each full 1,024-value block FastLanes-packed, one after another,
+and a short final block packed or raw by Lance's rule (raw when padding costs at least what packing saves), as
+<code>OutOfLineBitpacking{16, Flat(1)}</code> stores them. <code>encode_rle_chunks</code> no longer caps chunks with levels at 1,024 rows,
+so plain RLE (W1q2) and RLE'd dictionary indices (W1p3) take <code>rle::chunk_rows</code>' 4,096-row chunks. Measured against
+pylance 12 on 28 nullable shapes (int64 runs 2 / 5 / 50, 5% and 50% nulls, zeros or the run value under them; uint8
+runs of 3; sorted 1,000 with a dictionary; 50,000 and 1,000,000 rows): 27 have identical chunks (bytes and rows); the
+28th (runs of 2, 50% nulls, 1,000,000 rows) has identical chunks but nanolance cuts it into ten pages of 100 chunks
+where pylance writes one (the page-size difference that predates this). <code>test_rle_nulls.py::test_chunks_match_pylance</code>
+pins six of them. Write time unchanged (runs of 2, 5% nulls, 1M rows: 30 ms). Also fixed: the <code>_chunks</code> test helper
+read only the first page of a multi-page file (its loop variable shadowed the struct format).</p>
+<h2 id="result-for-w1p3-2026-10-29-reviewer-nullable-64-bit-dictionaries">Result for W1p3 (2026-10-29, reviewer: nullable 64-bit dictionaries)<a class="headerlink" href="#result-for-w1p3-2026-10-29-reviewer-nullable-64-bit-dictionaries" title="Permanent link">&para;</a></h2>
+<p>The Haiku session stopped twice before changing code; the reviewer finished it from its notes. Lance's
+<code>dictionary_encode</code> hashes every slot's raw value, a null slot's too, and so does nanolance now: the value under the
+nulls is an entry when no valid row holds it (<code>x11</code> for 10 values over zeros, <code>x10</code> over an existing value). The
+decision's null refusal and the writer's <code>!column_has_nulls</code> gate are gone; <code>write_dict_fixed_column</code> adds each
+chunk's definition levels (<code>repdef=Bitpacked(16,Flat(1))</code>, <code>nullable</code>), for bitpacked and for RLE'd indices
+(<code>encode_rle_chunks</code> takes the validity).</p>
+<table>
+<thead>
+<tr>
+<th>case (50,000 rows unless noted)</th>
+<th>pylance 12</th>
+<th>nanolance</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>10 / 1,000 distinct, 5% / 50% nulls, zeros or an existing value under them</td>
+<td><code>InlineBitpacking(32)</code> + repdef + <code>dict=...x11 / x10 / x1001 / x1000</code></td>
+<td>same</td>
+</tr>
+<tr>
+<td>sorted 1,000 distinct, runs of 50, 5% nulls</td>
+<td><code>Rle{Flat(32),Flat(8)}</code> + repdef + dict</td>
+<td>same</td>
+</tr>
+<tr>
+<td>10 distinct, 5% nulls, 1,000,000 rows</td>
+<td>as above</td>
+<td>same</td>
+</tr>
+</tbody>
+</table>
+<p><code>bindings/python/tests/test_dict_64bit_nulls.py</code> (layout, both readers, take, the entry under the nulls, an append
+to a pylance dataset); <code>test_encoding_choice.cpp</code> (the entry count with nulls). <code>nlbench_gendata</code> md5 unchanged.</p>
+<p>Write, 1,000,000 rows, best of 5 (pylance in brackets): 10 distinct 5% nulls 19.5 ms, 0.65 MB [44.1 ms, 0.65 MB; it was
+5.1 MB flat before]; sorted 5,000 5% nulls 25.4 ms, 0.67 MB [50.0 ms, 0.65 MB]; random 5% nulls 26.3 ms [40.0 ms].</p>
+<p><strong>W1p4 (left):</strong> pylance's RLE chunks with definition levels hold 4,096 rows; nanolance's hold 1,024, because
+<code>pack_definition_levels</code> packs one FastLanes block. Valid and read by both; the layout text is equal, the chunk split
+is not. It needs the definition levels packed over several blocks, with Lance's tail rule per block.</p>
+<h2 id="w1p2-review-2026-10-29-the-cutoff-from-the-lance-12-source">W1p2 review (2026-10-29): the cutoff, from the Lance 12 source<a class="headerlink" href="#w1p2-review-2026-10-29-the-cutoff-from-the-lance-12-source" title="Permanent link">&para;</a></h2>
+<p>The open cutoff below was two rules of Lance's that nanolance did not have (lance v12.0.0
+<code>rust/lance-encoding/src/encodings/logical/primitive/dict.rs</code> and <code>compression.rs</code>):</p>
+<ol>
+<li><strong>The dictionary budget counts raw bytes.</strong> <code>dictionary_encode</code> refuses once <code>entries * 8 + rows * 4</code> exceeds
+   <code>floor(rows * 8 * dict-size-ratio)</code>, whatever the encodings would make of it. At 50,000 rows: sorted 15,000
+   (14,485 entries, 315,880 B) is taken, sorted 20,000 (18,353, 346,824 B) and runs of 2 (25,000, 400,000 B) are
+   refused. nanolance compared encoded sizes; it now uses Lance's sum.</li>
+<li><strong>RLE must also beat bitpacking.</strong> <code>rle_beats_raw_and_bitpacking</code>: RLE is taken only when its size is below the raw
+   size and below InlineBitpacking's estimate (one word per 1,024 values plus each block at its own bit width, when
+   that is below raw). A sorted column of small values (sorted 20,000 at 50,000 rows: 15-bit values) is bitpacked.
+   W1q's rule lacked the second half.</li>
+</ol>
+<p>With both, 50 of 52 int64 shapes (runs 2-500 of 40-bit and full-range values, sorted 1,000-25,000 of small and
+large values, random, shuffled 2,000; 50,000 and 1,000,000 rows) have pylance's layout text; the two others differ only
+in page row counts (random and shuffled at 1,000,000 rows: a page-size difference that predates this work). The
+strict xfails are gone. <code>test_rle_multichunk.py</code> now compares with pylance's 2.2 files (it compared with 2.1, which
+writes no 64-bit dictionary): chunk bytes and values equal.</p>
+<p>Decided: pylance's layout over nanolance's flat RLE for runs of 50 and sorted columns (12% and 10% larger, as
+pylance's own files are), for one predictable layout. Write times, 1,000,000 rows, best of 5 (pylance in brackets):
+runs of 50 15-17 ms [30.1], sorted 5,000 distinct 12 ms [21.8], runs of 2 37-40 ms [32.1], random 13 ms [35.8].</p>
+<h2 id="result-for-w1p2w1p3-2026-10-29-stage-1-partial-stage-2-not-started">Result for W1p2/W1p3 (2026-10-29, stage 1 partial, stage 2 not started)<a class="headerlink" href="#result-for-w1p2w1p3-2026-10-29-stage-1-partial-stage-2-not-started" title="Permanent link">&para;</a></h2>
+<p>Written (stage 1): the dictionary decision now comes before the RLE decision for 64-bit columns, as pylance does. A
+dictionary whose indices have runs (the W1q size model at 4-byte values, <code>runs * 5 &lt; rows * 4</code>, split at 255) is written
+as <code>Rle{Flat(32),Flat(8)}</code> over the indices, in the W1q chunks (<code>encode_rle_chunks</code>, factored out of <code>write_rle_column</code>
+so both writers share it: no second RLE writer). Pieces: <code>StructuralDictPlan::index_rle</code> / <code>index_runs</code>
+(include/nanolance/column_values.hpp), <code>rle_runs_beneficial</code> (the body of <code>fixed_column_rle_plan</code>, now shared),
+<code>fixed_column_dict_beneficial</code> (sets the index RLE), <code>write_dict_fixed_column</code>, and the order in
+<code>src/dataset/write_session.cpp</code>.</p>
+<p>Layout text against pylance 12 (<code>bindings/python/tests/test_dict_64bit_rle.py</code>: 15 measured cases, layout equal, values
+and take read both ways; append to a pylance-written dataset; 3 cutoff cases marked strict xfail):</p>
+<table>
+<thead>
+<tr>
+<th>case</th>
+<th>pylance</th>
+<th>nanolance now</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>runs 5 / 50 / 500, 50,000 rows</td>
+<td><code>Rle{Flat(32),Flat(8)}</code> + dict</td>
+<td>same</td>
+</tr>
+<tr>
+<td>runs 50 / 500, 1,000,000 rows</td>
+<td>same</td>
+<td>same</td>
+</tr>
+<tr>
+<td>runs 2 / 5, 1,000,000 rows</td>
+<td><code>Rle{Flat(64),Flat(8)}</code>, no dict</td>
+<td>same</td>
+</tr>
+<tr>
+<td>sorted 1,000 / 2,000 / 10,000 / 15,000, 50,000 rows</td>
+<td><code>Rle{Flat(32),Flat(8)}</code> + dict</td>
+<td>same</td>
+</tr>
+<tr>
+<td>sorted 1,000 / 5,000 / 25,000, 1,000,000 rows</td>
+<td>same</td>
+<td>same</td>
+</tr>
+<tr>
+<td>sorted 100,000, 1,000,000 rows</td>
+<td><code>Rle{Flat(64),Flat(8)}</code>, no dict</td>
+<td>same</td>
+</tr>
+<tr>
+<td>runs 2, 50,000 rows</td>
+<td><code>Rle{Flat(64),Flat(8)}</code>, no dict</td>
+<td><code>Rle{Flat(32),Flat(8)}</code> + dict (25,000 entries): MISMATCH</td>
+</tr>
+<tr>
+<td>sorted 20,000 / 25,000, 50,000 rows</td>
+<td><code>Rle{Flat(64),Flat(8)}</code>, no dict</td>
+<td><code>Rle{Flat(32),Flat(8)}</code> + dict: MISMATCH</td>
+</tr>
+</tbody>
+</table>
+<p>The open point: the dictionary decision (<code>fixed_column_dict_beneficial</code>, the W1p sample rule) is unchanged, and it
+disagrees with pylance at the 50,000-row cutoff for sorted columns. Measured: pylance takes a dictionary for sorted
+columns up to 15,000 distinct (14,485 actual) and refuses from 20,000 (18,353 actual); at 1,000,000 rows up to 50,000
+distinct and refuses 100,000. The sample rule projects sorted 20,000 to about 20,000 (unique ratio 0.40) and
+shuffled 2,000 to about 21,000 (taken by pylance). No single projected-cardinality threshold separates both
+(it would have to refuse 20,000 sorted and accept 21,000 shuffled), and a boundary tweak (rows / 3, or <code>&gt;=</code> for runs 2)
+fits some cases and not others. So the cutoff is not inferred: STOP. The two MISMATCH rows are strict xfails in
+<code>test_dict_64bit_rle.py::test_cutoff_layout_matches_pylance</code>. Next: pylance's <code>should_dictionary_encode</code> source for the
+sorted case (the sample for fixed-width, or the budget); without it the cutoff stays as it is.</p>
+<p>Performance (1,000,000 rows, int64, nanolance, best of 5, two runs each; <code>bench</code> in scratch; base = before this change):</p>
+<table>
+<thead>
+<tr>
+<th>column</th>
+<th>before (write, data size)</th>
+<th>after (write, data size)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>runs of 50</td>
+<td>5.8 / 8.1 ms, 189,059 B</td>
+<td>15.7 / 17.1 ms, 211,395 B</td>
+</tr>
+<tr>
+<td>sorted, 5,000 distinct</td>
+<td>4.4 / 6.7 ms, 53,507 B</td>
+<td>15.3 / 15.9 ms, 58,627 B</td>
+</tr>
+<tr>
+<td>random 62-bit</td>
+<td>12.5 / 20.6 ms, 7,776,261 B</td>
+<td>14.1 / 14.0 ms, 7,776,261 B</td>
+</tr>
+<tr>
+<td>10 distinct, 5% nulls</td>
+<td>17.7 / 29.1 ms, 5,148,933 B</td>
+<td>18.1 / 19.7 ms, 5,148,933 B</td>
+</tr>
+</tbody>
+</table>
+<p>The first two rows break the performance rule: the write is slower and the file bigger. That is the cost of pylance's
+layout there (pylance's own files are also bigger: 210,711 and 58,711 B at the same shapes, against nanolance's flat
+RLE). Matching pylance and the performance rule conflict on these shapes; the owner decides which to keep. The
+random and null rows are the same code path (noise within the two runs; the 64-bit dictionary sample now runs before
+the RLE scan, which is cheap on random data). Byte-identical: <code>nlbench_gendata 50000</code> data file md5
+<code>84b4dce7912cd80d047e779f01a143fb</code> before and after.</p>
+<p>Not done (stage 2, W1p3): nullable 64-bit dictionaries. Measured above: pylance adds the null slots' underlying value
+as a dictionary entry (<code>x11</code>, <code>x1001</code>; a null slot holding 0 or a fresh value adds one entry, an existing value adds none),
+with <code>repdef=Bitpacked(16,Flat(1))</code> and <code>nullable</code>. The position of that entry in the dictionary (first appearance,
+as for every value) is assumed, not byte-checked. Not implemented: the decision refuses nulls, and the nullable
+dictionary path needs the definition-level layer over the dictionary indices (a new combined page).</p>
+<h2 id="measured-for-w1s-2026-10-30-float64-and-float32-layouts-pylance-1200-at-22-buildnlance-pagelayout">Measured for W1s (2026-10-30, float64 and float32 layouts, pylance 12.0.0 at 2.2, <code>build/nlance-pagelayout</code>)<a class="headerlink" href="#measured-for-w1s-2026-10-30-float64-and-float32-layouts-pylance-1200-at-22-buildnlance-pagelayout" title="Permanent link">&para;</a></h2>
+<p>Before this change. Scripts in scratch (<code>measure.py</code>, one pylance and one nanolance dataset per case). Values: <code>random</code> =
+uniform in [0, 1); <code>distinctN</code> = N random values, drawn at random; <code>runsN</code> = runs of N; <code>sortedN</code> = sorted draws of N
+distinct values. 5% nulls where marked. Layout text, <code>MiniBlock</code> and the buffer count removed.</p>
+<p><strong>Rule, from the saved Lance 12 source.</strong> The float path is the int64 path on raw bits. Nothing in the dictionary or RLE
+decisions tests for a float type; only byte-stream-split does, and it needs <code>lance-encoding:compression</code> (see below).</p>
+<ol>
+<li><strong>Dictionary, float64 only.</strong> <code>primitive.rs</code> <code>should_dictionary_encode</code> (6066-6130): a 64-bit fixed-width block is a
+   candidate, floats included; 32-bit is excluded (<code>bits_per_value != 64 &amp;&amp; != 128</code> returns None, 6078-6087). The 2.2
+   dense path uses <code>Include64Bit</code> (<code>DenseU32PrimitiveEncoding</code>, 6995-7025). Entries are raw u64 bits
+   (<code>primitive_dict.rs</code> 296-304, <code>fixed_width_data_block.data.borrow_to_typed_slice::&lt;u64&gt;()</code>), so NaN and -0.0 are
+   distinct entries. The sample rule (<code>sample_unique_ratio</code>, 6191-) and the budget (<code>dictionary_encode</code> raw sum, W1p2
+   review) are type-free. Dictionary values take the int64 path: <code>InlineBitpacking(64)</code> when the bit width is below 64,
+   <code>General{LZ4,Flat(64)}</code> for 10 values, <code>Bitpacked(64,Flat(62))</code> for 5,000 or more.</li>
+<li><strong>RLE over values, float64 and float32.</strong> <code>rle_is_applicable</code> (compression.rs 174-197) accepts any 8/16/32/64-bit
+   FixedWidth block; <code>rle_beats_raw_and_bitpacking</code> (200-218) decides. Float32 is RLE'd (<code>Rle{Flat(32),Flat(8)}</code>), not
+   dictionary-encoded.</li>
+<li><strong>RLE over dictionary indices.</strong> As int64 (W1p2): <code>Rle{Flat(32),Flat(8)}</code> over u32 indices when the dictionary's
+   indices have runs, with the W1p2 budget.</li>
+<li><strong>Bitpacking of values (the rule that makes random floats bitpacked).</strong> <code>try_bitpack_for_mini_block</code> (372-385) returns
+   <code>InlineBitpacking(bits)</code> when <code>estimate_inline_bitpacking_bytes</code> (388-420) is below the raw size. That estimate uses the
+   bit width of the raw bits: uniform [0, 1) floats have a zero sign bit, so their width is 63 and bitpacking wins
+   (<code>InlineBitpacking(64)</code>). Signed floats (sign bit used) need 64 bits and stay <code>Flat(64)</code> (measured below).</li>
+<li><strong>Byte-stream-split.</strong> <code>try_bss_for_mini_block</code> (154-171) only when a compression is set (<code>lance-encoding:compression</code>
+   or the writer's compression flag). Not part of the plain layout.</li>
+</ol>
+<p>Measured, pylance 12 (nanolance = before W1s, all flat):</p>
+<table>
+<thead>
+<tr>
+<th>case</th>
+<th>rows</th>
+<th>pylance layout (float64 unless marked)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>random</td>
+<td>50,000 / 1,000,000</td>
+<td><code>InlineBitpacking(64)</code></td>
+</tr>
+<tr>
+<td>random, 5% nulls</td>
+<td>50,000 / 1,000,000</td>
+<td><code>InlineBitpacking(64)</code>, <code>repdef=Bitpacked(16,Flat(1)),nullable</code></td>
+</tr>
+<tr>
+<td>signed normal (sign bit used)</td>
+<td>50,000 / 1,000,000</td>
+<td><code>Flat(64)</code></td>
+</tr>
+<tr>
+<td>10 distinct</td>
+<td>50,000 / 1,000,000</td>
+<td><code>InlineBitpacking(32)</code> + <code>dict=General{LZ4,Flat(64)}x10</code></td>
+</tr>
+<tr>
+<td>10 distinct, 5% nulls</td>
+<td>50,000 / 1,000,000</td>
+<td>same + <code>repdef</code>, <code>nullable</code></td>
+</tr>
+<tr>
+<td>1,000 distinct</td>
+<td>50,000</td>
+<td><code>InlineBitpacking(32)</code> + <code>dict=InlineBitpacking(64)x1000</code></td>
+</tr>
+<tr>
+<td>1,000 distinct</td>
+<td>1,000,000</td>
+<td><code>InlineBitpacking(64)</code>, no dict (sample projects above the cap, as for int64)</td>
+</tr>
+<tr>
+<td>1,000 distinct, 5% nulls</td>
+<td>50,000 / 1,000,000</td>
+<td><code>InlineBitpacking(32)</code> + dict x1000 / <code>InlineBitpacking(64)</code>, no dict; <code>repdef</code></td>
+</tr>
+<tr>
+<td>5,000 distinct</td>
+<td>50,000 / 1,000,000</td>
+<td><code>InlineBitpacking(64)</code>, no dict</td>
+</tr>
+<tr>
+<td>5,000 distinct, 5% nulls</td>
+<td>50,000 / 1,000,000</td>
+<td>same + <code>repdef</code>, <code>nullable</code></td>
+</tr>
+<tr>
+<td>runs of 2</td>
+<td>50,000 / 1,000,000</td>
+<td><code>Rle{Flat(64),Flat(8)}</code>, no dict (also with nulls)</td>
+</tr>
+<tr>
+<td>runs of 5</td>
+<td>50,000</td>
+<td><code>Rle{Flat(32),Flat(8)}</code> + <code>dict=Bitpacked(64,Flat(62))x10000</code></td>
+</tr>
+<tr>
+<td>runs of 5</td>
+<td>1,000,000</td>
+<td><code>Rle{Flat(64),Flat(8)}</code>, no dict</td>
+</tr>
+<tr>
+<td>runs of 50</td>
+<td>50,000 / 1,000,000</td>
+<td><code>Rle{Flat(32),Flat(8)}</code> + <code>dict=InlineBitpacking(64)x1000</code> / <code>Bitpacked(64,Flat(62))x20000</code></td>
+</tr>
+<tr>
+<td>runs of 50, 5% nulls</td>
+<td>50,000 / 1,000,000</td>
+<td>same + <code>repdef</code>, <code>nullable</code></td>
+</tr>
+<tr>
+<td>sorted 1,000 distinct</td>
+<td>50,000 / 1,000,000</td>
+<td><code>Rle{Flat(32),Flat(8)}</code> + <code>dict=InlineBitpacking(64)x1000</code></td>
+</tr>
+<tr>
+<td>sorted 1,000 distinct, 5% nulls</td>
+<td>50,000 / 1,000,000</td>
+<td>same + <code>repdef</code>, <code>nullable</code></td>
+</tr>
+<tr>
+<td>sorted 5,000 distinct</td>
+<td>50,000 / 1,000,000</td>
+<td><code>Rle{Flat(32),Flat(8)}</code> + <code>dict=Bitpacked(64,Flat(62))x4999 / x5000</code></td>
+</tr>
+<tr>
+<td>sorted 5,000 distinct, 5% nulls</td>
+<td>50,000 / 1,000,000</td>
+<td>same + <code>repdef</code>, <code>nullable</code></td>
+</tr>
+<tr>
+<td>float32 random</td>
+<td>50,000 / 1,000,000</td>
+<td><code>InlineBitpacking(32)</code> (no dictionary: 32-bit)</td>
+</tr>
+<tr>
+<td>float32 runs of 2</td>
+<td>50,000 / 1,000,000</td>
+<td><code>Rle{Flat(32),Flat(8)}</code></td>
+</tr>
+<tr>
+<td>float32 runs of 50</td>
+<td>50,000 / 1,000,000</td>
+<td><code>Rle{Flat(32),Flat(8)}</code></td>
+</tr>
+</tbody>
+</table>
+<p>Nanolance before W1s: every float64 and float32 case above is <code>Flat(64)</code> / <code>Flat(32)</code>.</p>
+<p>Derived rule for the implementation: a float64 column takes the int64 decisions, in order (dictionary, then RLE over
+values, then bitpacking, then flat), on its raw 8-byte values; a float32 column takes the RLE and bitpacking decisions
+on its raw 4-byte values. Under <code>lance-encoding:compression</code> the float keeps its own layout (as the int path does).</p>
+<h2 id="w1s-review-2026-10-30">W1s review (2026-10-30)<a class="headerlink" href="#w1s-review-2026-10-30" title="Permanent link">&para;</a></h2>
+<p>Decided: pylance's layout (InlineBitpacking for floats with a clear sign bit), as for the integer shapes. Profiled
+the random-float write (1M rows): the time went to the file writes (the default 8 KiB <code>filebuf</code> sent every 8 KiB
+mini-block chunk to the file as its own call), <code>bitpack::bit_width</code> (a runtime-width memcpy per value, not
+vectorized) and the dictionary sample. The local sink now has a 256 KiB buffer and <code>bit_width</code> a typed loop per
+width (every bitpacked column, integers too). Best of 7, 1M rows, nanolance [pylance 12]:</p>
+<table>
+<thead>
+<tr>
+<th>column</th>
+<th>before W1s</th>
+<th>W1s as delivered</th>
+<th>after review</th>
+<th>size</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>float64 random [0, 1)</td>
+<td>3.9 ms</td>
+<td>10.0 ms</td>
+<td>9.7 ms [15.9]</td>
+<td>7.78 MB (8.0 flat)</td>
+</tr>
+<tr>
+<td>float64 1,000 distinct</td>
+<td>3.9 ms</td>
+<td>12.1 ms</td>
+<td>10.1 ms [14.0]</td>
+<td>7.78 MB</td>
+</tr>
+<tr>
+<td>float64 runs of 50</td>
+<td>4.0 ms</td>
+<td>11.6 ms</td>
+<td>9.9 ms [20.4]</td>
+<td>0.27 MB (8.0 flat)</td>
+</tr>
+<tr>
+<td>float64 smooth</td>
+<td>3.5 ms</td>
+<td>9.4 ms</td>
+<td>8.6 ms [15.2]</td>
+<td>7.91 MB</td>
+</tr>
+<tr>
+<td>float64 signed (stays flat)</td>
+<td>--</td>
+<td>--</td>
+<td>5.6 ms</td>
+<td>8.0 MB</td>
+</tr>
+</tbody>
+</table>
+<p>A random float column costs about 2.4x its flat write for a 1.5% smaller file; that is the price of pylance's
+layout, and nanolance stays faster than pylance. Dropping float bitpacking is one branch (<code>else if (is_float)</code> in
+<code>write_session.cpp</code>) if that trade is ever wrong for a user.</p>
+<p><strong>W1q2 (done, see "Result for W1q2"):</strong> nullable plain RLE (no dictionary): pylance writes <code>Rle{Flat(64),Flat(8)}</code> + repdef
+for a column with nulls and short runs; nanolance now writes the same (strict xfails removed from <code>test_float_dict_rle.py</code>).</p>
+<h2 id="result-for-w1s-2026-10-30-float64-and-float32-layouts-performance-conflict-open">Result for W1s (2026-10-30, float64 and float32 layouts; performance conflict open)<a class="headerlink" href="#result-for-w1s-2026-10-30-float64-and-float32-layouts-performance-conflict-open" title="Permanent link">&para;</a></h2>
+<p>Written: float columns take the integer decisions on their raw bits. <code>write_session.cpp</code>: the dictionary, RLE and bitpack
+branches run for <code>double</code> (8 bytes) and <code>float</code> (4 bytes); the dictionary only at 8 bytes (as Lance's 64/128-bit rule).
+A float with its own <code>lance-encoding:compression</code>, or with the writer-wide <code>bss-zstd</code> tag, keeps its layout. Bitpacking
+for floats is <code>bitpack_beats_flat</code> on the raw bits (as Lance's estimate). <code>data_file_writer.cpp</code>: the <code>bitpack</code> flag
+accepts floats. <code>schema_mapper.hpp</code>: <code>lance_logical_type_is_float</code>. No <code>encoding_choice</code> decision changed (they already
+take bytes), so no C++ decision test was added; the new behavior is covered by the Python tests below.</p>
+<p>Layouts against pylance 12 (2.2 files, <code>measure.py</code> in scratch, after the change): float64 dense 18 of 18 SAME; float64
+with 5% nulls 15 of 18 SAME; float32 random, runs of 2 and 50 at 50,000 and 1,000,000 rows, 6 of 6 SAME. The three nulls
+misses are plain RLE over nullable values without a dictionary (float64 runs of 2 at 50,000 and 1,000,000 rows, runs of 5
+at 1,000,000): pylance writes <code>Rle{Flat(64),Flat(8)}</code> with <code>repdef</code>, nanolance writes flat. The same gap exists for int64
+(checked: int64 runs of 2 with nulls, not implemented; <code>write_rle_column</code> is gated on <code>!column_has_nulls</code>). It needs the
+RLE writer to take definition levels, as the dictionary writer does (W1p3). Strict xfail in
+<code>bindings/python/tests/test_float_dict_rle.py</code>.</p>
+<p>Reads: <code>test_float_dict_rle.py</code> reads every case back with nanolance and pylance, bit for bit (NaN payloads, signed zeros
+via an int64 view of the raw bits), <code>take</code> of 200 rows, and an append to a pylance-written dataset (four shapes). A
+float64 column with <code>lance-encoding:compression=none</code> stays flat. Float32 runs read back bit-exact (int32 view).
+Test result: <code>test_float_dict_rle.py</code> 79 passed, 3 xfailed. Full Python suite (<code>-m "not bench" -n 4</code>): 4623 passed,
+173 skipped, 8 xfailed. C++ <code>ctest</code>: 156 tests, all passed in <code>build/Testing/Temporary/LastTest.log</code>.</p>
+<p>Byte-identical elsewhere: <code>nlbench_gendata 50000</code> data file md5 <code>84b4dce7912cd80d047e779f01a143fb</code>, unchanged (no float
+column in that dataset changed).</p>
+<p>Write time, 1,000,000 rows float64, best of 5, nanolance before (HEAD, built from <code>git archive</code>), nanolance now, pylance 12:</p>
+<table>
+<thead>
+<tr>
+<th>column</th>
+<th>nanolance before</th>
+<th>nanolance now</th>
+<th>pylance 12</th>
+<th>data before / now / pylance (B)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>random in [0, 1)</td>
+<td>3.9 ms</td>
+<td>10.0 ms</td>
+<td>15.9 ms</td>
+<td>8,007,496 / 7,775,880 / 7,773,346</td>
+</tr>
+<tr>
+<td>1,000 distinct, random order</td>
+<td>3.9 ms</td>
+<td>12.1 ms</td>
+<td>14.0 ms</td>
+<td>8,007,496 / 7,775,880 / 7,773,346</td>
+</tr>
+<tr>
+<td>runs of 50</td>
+<td>4.0 ms</td>
+<td>11.6 ms</td>
+<td>20.4 ms</td>
+<td>8,007,496 / 267,336 / 263,681</td>
+</tr>
+<tr>
+<td>smooth (cumulative sum of noise)</td>
+<td>3.5 ms</td>
+<td>9.4 ms</td>
+<td>15.2 ms</td>
+<td>8,007,496 / 7,891,080 / 7,888,418</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Performance conflict (open, not resolved here).</strong> The brief's rule says a random or smooth float column must not get
+slower by more than 10%. It does: 2.5x on random, 2.7x on smooth. The cause is that pylance writes those columns
+<code>InlineBitpacking(64)</code> (the sign bit is clear, so the estimate beats raw), and the layout has to match pylance. The
+extra cost is the bitpack pass and its encode, plus the RLE scan that runs first; the split between them was not
+profiled within this session's budget. Nanolance's new write is still faster than pylance on these columns. The
+owner decides: keep the pylance layout (and the cost), or drop the float bitpacking (the <code>else if (is_float)</code> branch in
+<code>write_session.cpp</code>: floats then stay flat on random data, which matches the old layout and the old time, but not
+pylance's). The dictionary sample cost on random floats is the same early-out as int64 (unique ratio &gt;= 0.98 at the
+first sample), not measured separately.</p>
+<p>Left: nullable plain RLE (the three strict xfails above, shared with int64); the C++ decision tests (none needed, see
+above); the performance decision.</p>
+<h2 id="measured-for-w1q2-2026-10-30-pylance-1200-at-data-storage-22-buildnlance-pagelayout">Measured for W1q2 (2026-10-30, pylance 12.0.0 at data storage 2.2, <code>build/nlance-pagelayout</code>)<a class="headerlink" href="#measured-for-w1q2-2026-10-30-pylance-1200-at-data-storage-22-buildnlance-pagelayout" title="Permanent link">&para;</a></h2>
+<p>Harness: <code>scratchpad/w1q2/measure.py</code>. Values are random per run; a null slot is either <code>0</code> (underlying value 0, which
+breaks the run it sits in) or keeps its run's value (<code>hidden</code>, the run goes on through it). The run-1 rows are the probe:
+at run 1 the raw values decide the RLE choice alone.</p>
+<p>Before (nanolance at 2b745d4, int64 only; "=" means the layouts are equal, DIFF means nanolance flat and pylance RLE):</p>
+<table>
+<thead>
+<tr>
+<th>rows</th>
+<th>nulls</th>
+<th>underlying</th>
+<th>run 1</th>
+<th>run 2</th>
+<th>run 5</th>
+<th>run 50</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>50,000</td>
+<td>5%</td>
+<td>0</td>
+<td>=</td>
+<td>DIFF</td>
+<td>=</td>
+<td>=</td>
+</tr>
+<tr>
+<td>50,000</td>
+<td>5%</td>
+<td>run value</td>
+<td>=</td>
+<td>DIFF</td>
+<td>=</td>
+<td>=</td>
+</tr>
+<tr>
+<td>50,000</td>
+<td>50%</td>
+<td>0</td>
+<td>DIFF</td>
+<td>DIFF</td>
+<td>=</td>
+<td>=</td>
+</tr>
+<tr>
+<td>50,000</td>
+<td>50%</td>
+<td>run value</td>
+<td>=</td>
+<td>DIFF</td>
+<td>=</td>
+<td>=</td>
+</tr>
+<tr>
+<td>1,000,000</td>
+<td>5%</td>
+<td>0</td>
+<td>not run</td>
+<td>DIFF</td>
+<td>DIFF</td>
+<td>=</td>
+</tr>
+<tr>
+<td>1,000,000</td>
+<td>5%</td>
+<td>run value</td>
+<td>not run</td>
+<td>DIFF</td>
+<td>DIFF</td>
+<td>=</td>
+</tr>
+<tr>
+<td>1,000,000</td>
+<td>50%</td>
+<td>0</td>
+<td>not run</td>
+<td>DIFF</td>
+<td>DIFF</td>
+<td>=</td>
+</tr>
+<tr>
+<td>1,000,000</td>
+<td>50%</td>
+<td>run value</td>
+<td>not run</td>
+<td>DIFF</td>
+<td>DIFF</td>
+<td>=</td>
+</tr>
+</tbody>
+</table>
+<p>The run-1, 50% row is the discriminator: pylance writes RLE there only when the nulls hold 0. So the null slots' raw
+bytes count, as in Lance's <code>rle_is_applicable</code> (<code>compression.rs</code>).</p>
+<p>After (the same matrix, this change): all 128 cases equal pylance, for int64, float64, int32 and uint8, at 50,000 and
+1,000,000 rows, runs 1, 2, 5 and 50, 5% and 50% nulls, both underlying values. Full output:
+<code>scratchpad/w1q2/matrix_after.txt</code>.</p>
+<p>Layouts (pylance = nanolance, after), runs of 2 with 5% nulls at 1,000,000 rows, int64:
+<code>MiniBlock{values=Rle{values=Flat(64),lengths=Flat(8)},repdef=Bitpacked(16,Flat(1)),nullable,buffers=2}</code>.</p>
+<p>Chunks: pylance holds 4,096 rows per chunk with levels, nanolance 1,024 (W1p4, accepted). Only the layout text is compared.</p>
+<h2 id="result-for-w1q2-2026-10-30">Result for W1q2 (2026-10-30)<a class="headerlink" href="#result-for-w1q2-2026-10-30" title="Permanent link">&para;</a></h2>
+<p>Rule: a nullable fixed-width column with the RLE tag (the decision in <code>encoding_choice::fixed_column_rle_plan</code> already ran
+over the raw values of every slot, so it was unchanged) writes <code>write_rle_column</code> with the validity: <code>encode_rle_chunks</code>
+carries each chunk's definition levels, and the page descriptor is <code>Rle{Flat(bpv*8),Flat(8)}</code> + <code>repdef_encoding_bytes()</code>
+with <code>mini_block_tail(m, rows, 2, true)</code>, as <code>write_dict_fixed_column</code> does for nullable indices. The gate
+<code>!column_has_nulls</code> at the RLE branch of <code>encode_column</code> is gone. The non-null path is byte-identical (same
+<code>page_layout_bytes_rle</code> call).</p>
+<p>Commit: the W1q2 commit on <code>claude/nanolance-optimization-review-h3rxi7</code> (local, not pushed). Files: <code>src/file/data_file_writer.cpp</code>
+(write_rle_column, encode_column), <code>bindings/python/tests/test_float_dict_rle.py</code> (xfails removed),
+<code>bindings/python/tests/test_rle_nulls.py</code> (new, 80 cases), <code>docs/tasks/SPEC_GAPS.md</code>.</p>
+<p>No decision change, so no C++ test was added to <code>tests/encoding/</code>.</p>
+<p>Checks:</p>
+<ul>
+<li><code>nlbench_gendata &lt;dir&gt; 50000</code> data-file md5: <code>84b4dce7912cd80d047e779f01a143fb</code> (unchanged).</li>
+<li>ctest: 156 of 156 pass.</li>
+<li>Python, subset: <code>test_rle_nulls.py</code>, <code>test_float_dict_rle.py</code>, <code>test_dict_64bit*.py</code>, <code>test_rle_multichunk.py</code>,
+  <code>test_writer_tail.py</code>, <code>test_fsl_all_null_items.py</code>, <code>test_column_codec.py</code>, <code>test_lance_read_matrix.py</code>: 628 passed, 4
+  xfailed (the remaining FSL xfails, unrelated). The full Python suite was NOT run: the volume filled up (1.7 GB free
+  after the other sessions' scratch folders), so it could not be run without deleting other work. To run it, free space.</li>
+</ul>
+<p>Timing, 1,000,000-row int64 with 5% nulls, best of 5 (<code>scratchpad/w1q2/timing.py</code>), seconds:</p>
+<table>
+<thead>
+<tr>
+<th>column</th>
+<th>nanolance before</th>
+<th>nanolance after</th>
+<th>pylance 12</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>random, 5% nulls</td>
+<td>0.0092</td>
+<td>0.0095 and 0.0096</td>
+<td>0.0325</td>
+</tr>
+<tr>
+<td>runs of 2, 5% nulls</td>
+<td>0.0172 (flat)</td>
+<td>0.0307 and 0.0333 (RLE + levels)</td>
+<td>0.0498</td>
+</tr>
+</tbody>
+</table>
+<p>The random column is within the 10% rule (+3% to +4%, noise-level). The runs-of-2 column is written as RLE now, so it
+costs about 1.8x the flat write. That is the cost of matching pylance's layout; the owner should decide if it is
+acceptable (the same trade as W1s's float write time).</p>
+<p>Left: the 1,024-row chunks against pylance's 4,096 (W1p4); the write time above; nullable RLE of float32 and of
+variable-width values was not measured.</p>
+<p>Review (2026-10-30): accepted pylance's layout for nullable runs of 2 (31-33 ms against 17 ms flat for 1M rows at
+5% nulls; pylance takes 50 ms), as for the non-null shapes. Full suite after review: 4,774 passed, 173 skipped, 5
+xfailed; ctest 156/156; <code>nlbench_gendata</code> md5 unchanged.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      Apache-2.0
+    </div>
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+        
+<div class="md-social">
+  
+    
+    
+    
+    
+      
+      
+    
+    <a href="https://github.com/yoavbendor/nanolance" target="_blank" rel="noopener" title="github.com" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.instant", "navigation.tracking", "navigation.sections", "navigation.top", "navigation.footer", "content.code.copy", "content.code.annotate", "search.suggest", "toc.follow"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>

@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../assets/images/favicon.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.0">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
     
     
       
@@ -736,6 +736,33 @@
   
   
     <li class="md-nav__item">
+      <a href="../USABILITY_PLAN/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Usability plan
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../PROGRESS/" class="md-nav__link">
         
   
@@ -776,10 +803,10 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_8" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9" >
         
           
-          <label class="md-nav__link" for="__nav_8" id="__nav_8_label" tabindex="">
+          <label class="md-nav__link" for="__nav_9" id="__nav_9_label" tabindex="">
             
   
   
@@ -797,8 +824,8 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_8_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_8">
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_9_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_9">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -807,6 +834,34 @@
 
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../LAYERS/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Layers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
             
               
                 
@@ -1138,21 +1193,40 @@ destructor closes it.</p>
   <code>write_batch</code> and only says so at runtime (<code>INVALID_STATE</code>).
 - <strong>Nulls are stored</strong> via Lance's definition-level layer, and stock Lance reads them back: in
   fixed-width columns (int, float, bool, timestamp/date/time, decimal, <code>fixed_size_binary</code>) and in
-  variable-width ones (<code>utf8</code>, <code>binary</code>). Still refused, by name: a null <strong>struct</strong> (as opposed to a
-  null field inside one), and a null in a <code>lance.blob.v2</code> external-reference column.
+  variable-width ones (<code>utf8</code>, <code>binary</code>). A null <strong>struct</strong> (as opposed to a null field inside one) is stored
+  as its own definition level, at any depth and under lists, as Lance stores it (<code>test_lance_parity.py</code>,
+  <code>test_lance_list_writes.py</code>). A null-typed child (<code>list&lt;null&gt;</code>, <code>large_list&lt;null&gt;</code>, <code>struct&lt;a: null&gt;</code>,
+  <code>list&lt;struct&lt;a: null&gt;&gt;</code>, <code>map&lt;utf8, null&gt;</code>) is written as Lance's all-null page: a constant with no value and
+  the levels of the layers above it, as pylance 12 writes it (<code>test_null_children_write.py</code>). A null row in a
+  <code>lance.blob.v2</code> column is stored too, external references
+  included, with pylance's page layout (<code>test_blob_kinds.py::test_null_external_references_written_as_pylance_writes_them</code>).
   <code>nano_lance_writer_set_ignore_nullability</code> is a no-op kept for compatibility; the manifest's
   nullable flag now mirrors the Arrow schema, as pylance's does.
-- Types nanolance cannot round-trip are refused at <code>write_batch</code> rather than written: Arrow
-  <code>dictionary</code> columns, a <code>timestamp</code> whose timezone is a UTC offset rather than an IANA name (Lance
-  panics on those), a list of <code>fixed_size_list</code>, and a null element inside a valid <code>fixed_size_list</code>
-  row. Everything else round-trips, including <code>list</code>/<code>large_list</code>/<code>map</code> at any nesting depth,
-  <code>large_utf8</code>/<code>large_binary</code>, <code>float16</code>, <code>duration</code> and <code>fixed_size_list</code> vectors -- README "Type
-  coverage" is the exact table.
+- Types nanolance cannot round-trip are refused at <code>write_batch</code> rather than written, each by name: a
+  <code>timestamp</code> whose timezone is a UTC offset rather than an IANA name (Lance panics on those), a
+  <code>fixed_size_list</code> of a list, large list or map (<code>fixed_size_list of '+l' is not supported</code>; pylance refuses
+  the type too), a <code>fixed_size_list</code> of <code>fixed_size_list</code> under a struct or list (<code>a fixed_size_list of fixed_size_list under a
+  struct or list is read but not written yet</code>; at the top level it is written, with nulls at both levels), a
+  <code>fixed_size_list</code> of structs under a struct or list (<code>a fixed_size_list of structs inside a struct or list is
+  not written yet</code>), a struct marked
+  <code>lance-encoding:packed</code> (<code>a packed struct is read but not written yet</code>), and a dictionary inside a struct
+  or list with non-int32 indices (<code>writing it is not supported unless its indices are int32</code>). Top-level
+  Arrow dictionaries with an integer index are written. Everything else round-trips, including
+  <code>list</code>/<code>large_list</code>/<code>map</code> at any nesting depth, <code>large_utf8</code>/<code>large_binary</code>, <code>float16</code>, <code>duration</code> and
+  <code>fixed_size_list</code> vectors -- README "Types" is the exact table.
 - nanolance reads back everything it writes, and the columns the Rust <code>lance</code> crate writes for those
-  types, nested ones included (README "What nanolance can read").
+  types, nested ones included, and reads more than it writes: format 2.0 to 2.3 files, packed structs
+  (fixed- and variable-width children), the sparse page layout, legacy blob columns (2.1), blob v2 structs
+  in standalone files, fixed-size lists of fixed-size lists, and lists of fixed-size lists of structs
+  (README "Types").
 - <code>commit(is_append=false)</code> creates; <code>commit(is_append=true)</code> (or <code>nano_lance_writer_init_append</code>)
   adds a fragment to an existing dataset.</p>
 <p><code>arrowipc2lance</code> reads its Arrow IPC stream from <code>-i/--input FILE</code> or, with neither given, stdin.</p>
+<p><code>examples/ndjson2lance</code> routes mixed JSON-lines records into one Lance table per record shape. It is built with
+<code>-DNANOLANCE_BUILD_NDJSON2LANCE=ON</code> (OFF by default) and fetches simdjson through FetchContent; offline, pass
+<code>-DFETCHCONTENT_SOURCE_DIR_SIMDJSON=...</code> with a local copy. pylance refuses top-level field names that contain <code>.</code>,
+and nanolance's writer still accepts them, so a tool that wants pylance-readable output must rename them:
+ndjson2lance renames <code>.</code> to <code>_</code>.</p>
 <p>Read back with <code>nano_lance::lance_table_read_dataset(path, schema, batches, error)</code> (C++,
 <code>nanolance/lance_table_reader.hpp</code>) or fetch external bytes with
 <code>nano_lance_fetch_external_blob(uri, position, size, ...)</code>.</p>
@@ -1242,6 +1316,12 @@ encoding per column type:</p>
 <td>repetitive string: 7.6 → ~3 B/row</td>
 </tr>
 <tr>
+<td>utf8 / large_utf8 FullZip column (default column, values averaging 128 bytes or more, <code>--compress</code> off)</td>
+<td><strong>FSST per value</strong>, <code>FullZip{values=Fsst{table, Variable}}</code>: one table per column in every page's descriptor; a page the table does not pay on, or with a value over 32 KiB, stays plain</td>
+<td>structural (default)</td>
+<td><code>db_query</code> detail column (29,939 rows, ~864 B): 872.3 → 150.4 B/row (pylance 154.6)</td>
+</tr>
+<tr>
 <td><code>float</code> / <code>double</code> fixed-width</td>
 <td><strong>byte-stream-split + zstd</strong> (<code>General(ZSTD){ ByteStreamSplit{ Flat } }</code>)</td>
 <td><code>--compress</code> (opt-in)</td>
@@ -1261,6 +1341,9 @@ old single-switch <code>--compress</code> (structural was always part of it); th
 now carries the structural encodings instead of plain pages.</p>
 <p><code>compression_level</code> is the zstd level (also used as a hint; 0 = zstd default) and applies only to the
 zstd path; structural encodings ignore it.</p>
+<p>FSST compression (the string columns above) runs on an AVX-512 kernel when the CPU has AVX-512F, DQ and
+POPCNT and a batch's values average 128 bytes or more. It writes the same bytes as the portable compressor, which the unit tests and the byte-identity runs
+check; <code>NANOLANCE_FSST_SIMD=0</code> turns the kernel off for A/B runs.</p>
 <h3 id="nanolance-only-option-external-uri-dictionary">nanolance-only option: external-URI dictionary<a class="headerlink" href="#nanolance-only-option-external-uri-dictionary" title="Permanent link">&para;</a></h3>
 <p><code>nano_lance_writer_set_blob_uri_dictionary(&amp;w, true)</code> deduplicates identical external URIs in a
 <code>lance.blob.v2</code> column (stores each URI once, references by index). It is <strong>not Lance-readable</strong> for
@@ -1406,7 +1489,8 @@ still passes when the rows come back right but slowly. Don't time it (CI machine
 <h2 id="8-delegated-sessions-and-remote-reads">8. Delegated sessions and remote reads<a class="headerlink" href="#8-delegated-sessions-and-remote-reads" title="Permanent link">&para;</a></h2>
 <ul>
 <li>Delegating work to another model session: follow <code>docs/DELEGATION.md</code> (brief format, stop rules,
-  run-once test rules, what the reviewer checks). Current state and open items: <code>docs/NEXT_WEEK.md</code>.</li>
+  run-once test rules, what the reviewer checks). Current state and open items: the <strong>Status</strong> lines of
+  <code>docs/ROADMAP.md</code> (<code>docs/NEXT_WEEK.md</code> is a snapshot of 2026-10-17).</li>
 <li>File I/O on read paths goes through <code>io::ByteSource</code> (<code>include/nanolance/byte_source.hpp</code>), never
   <code>std::ifstream</code> or <code>std::filesystem</code> directly, so the reader keeps working from <code>https://</code> in the
   WebAssembly build (<code>wasm/</code>). Writers and maintenance (cleanup, drop) stay on local files.</li>
@@ -1535,7 +1619,7 @@ still passes when the rows come back right but slowly. Don't time it (CI machine
       <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.instant", "navigation.tracking", "navigation.sections", "navigation.top", "navigation.footer", "content.code.copy", "content.code.annotate", "search.suggest", "toc.follow"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
     
     
-      <script src="../assets/javascripts/bundle.c21346df.min.js"></script>
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
       
     
   </body>

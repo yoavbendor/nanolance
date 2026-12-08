@@ -19,7 +19,7 @@
       
       
       <link rel="icon" href="../assets/images/favicon.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.0">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
     
     
       
@@ -536,6 +536,33 @@
   
   
     <li class="md-nav__item">
+      <a href="../USABILITY_PLAN/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Usability plan
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../PROGRESS/" class="md-nav__link">
         
   
@@ -576,10 +603,10 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_8" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9" >
         
           
-          <label class="md-nav__link" for="__nav_8" id="__nav_8_label" tabindex="">
+          <label class="md-nav__link" for="__nav_9" id="__nav_9_label" tabindex="">
             
   
   
@@ -597,8 +624,8 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_8_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_8">
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_9_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_9">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -607,6 +634,34 @@
 
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../LAYERS/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Layers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
             
               
                 
@@ -1137,6 +1192,13 @@ over binary vectors, fuzzy full-text MatchQuery (Python and lance-c), count_rows
 indexes, io_stats_incremental, scan statistics, the byte-source I/O layer (every read path; faster
 natively), the WebAssembly build and the public browser demo (github.com/yoavbendor/weblance).
 pylance's suite: 1,200 expected passes.</p>
+<p><strong>Status 2026-11-12:</strong> lists of <code>fixed_size_list</code>, <code>fixed_size_list</code> of <code>fixed_size_list</code> (at the top level, and read
+as pylance's FullZip pages), and lists, large lists and maps under a <code>fixed_size_list</code> of structs are written, with
+nulls at every level. Packed structs with variable-width children, dictionary run-length indices of any width, sparse
+map keys and fixed-size-list layers, legacy (2.1) blob columns and blob v2 structs in standalone files are read. Every
+round trip of Lance 12's own encoder tests reads back equal (<code>docs/RUST_SUITE.md</code>). Still open: writing packed structs,
+fixed-size lists of fixed-size lists or of structs under a struct or list, the Lance 2.3 planar forms other than the
+sparse layout, and a wheel for Windows (<code>ci-platforms.yml</code> builds Windows by hand; <code>wheels.yml</code> has no Windows entry).</p>
 <hr />
 <h2 id="working-order-and-delegation-2026-10-15">Working order and delegation (2026-10-15)<a class="headerlink" href="#working-order-and-delegation-2026-10-15" title="Permanent link">&para;</a></h2>
 <p>Order for the remaining work, as agreed: (1) ~~stable row ids~~ (done 2026-10-10); (2) ~~the
@@ -1609,7 +1671,7 @@ vectors) are byte-addressed and would need offset rebasing per layer. (b) is the
 </tr>
 <tr>
 <td>A4</td>
-<td><strong><code>macos-14</code> → <code>macos-15</code></strong> in <code>wheels.yml</code> and <code>ci-platforms.yml</code> (deprecated; a retired label queues forever — see PROGRESS item 12).</td>
+<td>~~<strong><code>macos-14</code> → <code>macos-15</code></strong> in <code>wheels.yml</code> and <code>ci-platforms.yml</code>~~ <strong>done</strong> (both use <code>macos-15</code> now; deprecated; a retired label queues forever — see PROGRESS item 12).</td>
 <td>XS</td>
 <td>Sonnet</td>
 </tr>
@@ -1677,7 +1739,7 @@ vectors) are byte-addressed and would need offset rebasing per layer. (b) is the
   <code>bits_per_value</code> counts both — 768 × float32 is 25,344 bits. On MiniBlock the chunk carries two
   buffers: element bits for all the chunk's rows back to back, then the values.</li>
 </ul>
-<p><strong>Status:</strong> B1–B4 done — see PROGRESS, "Roadmap phases A, B and E". B5 not started.</p>
+<p><strong>Status:</strong> B1–B4 done — see PROGRESS, "Roadmap phases A, B and E". B5 is done for the writer's FullZip pages: fixed-width values of 256 bytes or more (a fixed-size list's leaves, <code>9871099</code>, <code>b9f9b5e</code>) and variable-width values that average 128 bytes or more in a default column (4096 bytes when the column sets its own encoding). Pylance's FullZip <code>fixed_size_list&lt;fixed_size_list&gt;</code> pages are read (<code>966365b</code>).</p>
 <p>Done when: A2's value-size and FSL cells pass with their <code>KNOWN_GAPS</code> entries deleted, the
 write-matrix gains FSL and long-string shapes read by both readers, and a 768-dim embedding column
 round-trips pylance → nanolance → pylance.</p>
@@ -1755,8 +1817,8 @@ the <code>list&lt;list&lt;…&gt;&gt;</code> part of C5: every flat leaf type, n
 constant pages inside lists, row ranges and deletions (<code>tests/test_lance_lists.py</code>, 66 cases against
 pylance). <strong>C5 done</strong> too: lists of structs and structs of lists, with nulls at every level — which
 also fixed null structs outside any list, read until then as structs of nulls. <strong>C8 done</strong>: FullZip
-list pages -- lists of long strings or binaries, at any depth, under structs and as map values. Open:
-a list of <code>fixed_size_list</code>. <strong>C6 done</strong> since: <code>map</code> reads as Arrow's
+list pages -- lists of long strings or binaries, at any depth, under structs and as map values. <strong>A list of
+<code>fixed_size_list</code></strong> is read and written with nulls at every level (<code>89c6deb</code>, <code>b35dbc8</code>). <strong>C6 done</strong> since: <code>map</code> reads as Arrow's
 map type — it is stored as a list of (key, value) structs, so it needed only the schema mapping.</p>
 <p>Done when the list shapes in A2 pass, <code>test_type_support_matrix.py</code> moves <code>list</code>, <code>large_list</code>,
 <code>map</code> from <code>UNREADABLE_FROM_PYLANCE</code> to read-only, and the fuzz harness covers the unraveler.</p>
@@ -1872,12 +1934,32 @@ for a large one. See PROGRESS, "Roadmap E4".</p>
 <td>M–L</td>
 <td><strong>Opus</strong></td>
 </tr>
+<tr>
+<td>F4</td>
+<td><strong>FSST for long strings in the writer</strong> (done 2026-11-17, see Status below) — pylance's default for long string columns. F2 covers the mini-block string pages; the FullZip string writer has no FSST, so long strings stay plain or zstd. Measured on the ndjson benchmark's <code>detail</code> column (<code>bench/ndjson/README.md</code>): nanolance zstd 160.2 B/row, pylance FSST 154.0 B/row, nanolance uncompressed 876.3 B/row. Correctness oracle: pylance reads it; size oracle: that column.</td>
+<td>M</td>
+<td><strong>Opus</strong></td>
+</tr>
 </tbody>
 </table>
 <p><strong>Status:</strong> F2 done — see PROGRESS, "Roadmap F2". String files are now as small as pylance's or
 smaller. On <code>high_card</code>, rust lance reads nanolance's file in ~7 ms (10.8–18.7 ms before, when it was
 zstd); nanolance's own read is about where it was (7.6–8.0 ms against 7.7–10.6 ms) and still trails
 rust lance reading its own file (6.1–6.7 ms on the same runs). F1 is still open.</p>
+<p><strong>Status (2026-11-17):</strong> F4 done. A utf8 or large_utf8 FullZip column (values averaging 128 bytes or more, no codec,
+<code>compression</code> off) is FSST-compressed per value, <code>FullZip{values=Fsst{table, Variable}}</code>, with one table per column in
+each page's descriptor (<code>write_full_zip_variable_column</code>, <code>plan_full_zip_page_fsst</code>); a page the table does not pay on,
+or with a value over 32 KiB, stays plain. Layout text equal to pylance's (<code>test_fullzip_fsst.py</code>), reads equal both
+ways, and the page file is byte-identical across thread counts. Measured: the <code>db_query</code> <code>detail</code> column of
+<code>gen_logs.py --profile realistic --seed 2 --lines 200000</code> (29,939 rows, 864 bytes a value): 872.3 B/row before,
+150.4 B/row now, pylance 154.6 (nanolance 2.7% smaller). Write of that column, median of 3: nanolance 54.7 ms on one
+thread and 36.7 ms on default threads, pylance 54.2 ms on its default threads (one-thread pylance not measured).
+<code>bench_matrix.py --only string_long</code> (50,000 docs, ~900 B, 45.0 MB raw; 4 cores, load 0.7): file 45.2 MB → 8.8 MB
+(pylance 9.0 MB); C++ write one core 43.6 → 105.1 ms (pylance 95.0 ms: slower on one core), all cores 43.1 → 76.5 ms
+(pylance 98.0 ms); C++ read 13.6 → 10.5 ms. Writes cost more on one core because every value is compressed; the
+one-core write goal is not met for string_long. Not done: the per-page table (pylance trains one per page) and a
+write-side speedup of the one-core compression.</p>
+<p><strong>AVX-512 FSST (2026-11-17):</strong> the FSST compressor runs an AVX-512 kernel when the CPU has it and the batch's values average 128 bytes or more; the bytes are unchanged (<code>NANOLANCE_FSST_SIMD=0</code> turns it off). <code>bench_matrix.py --only string_long string_text --runs 7</code>, 4 cores, load about 1.0, SIMD off then on: <code>string_long</code> one core 89.9 → 68.6 ms, all cores 62.5 → 55.1 ms; <code>string_text</code> one core 74.4 → 68.5 ms, all cores 60.7 → 59.4 ms (within run-to-run noise). Sizes equal in both settings. The compress-only speedup measured earlier on <code>string_long</code> was 1.27x; the matrix times include the rest of the write.</p>
 <h3 id="phase-g-packaging-and-infrastructure-independent-run-in-parallel">Phase G — packaging and infrastructure (independent; run in parallel)<a class="headerlink" href="#phase-g-packaging-and-infrastructure-independent-run-in-parallel" title="Permanent link">&para;</a></h3>
 <table>
 <thead>
@@ -1915,6 +1997,9 @@ rust lance reading its own file (6.1–6.7 ms on the same runs). F1 is still ope
 </tr>
 </tbody>
 </table>
+<p><strong>Status (2026-11-12):</strong> the <code>windows</code> job in <code>ci-platforms.yml</code> builds and passes its tests (157 tests, run by hand;
+the bash smoke tests are off on WIN32; <code>194adf9</code> fixed UTF-8 tag names). Still open: the job runs on
+<code>workflow_dispatch</code> only, and <code>windows-2022</code> is not in the wheels matrix.</p>
 <hr />
 <h2 id="which-work-suits-sonnet">Which work suits Sonnet<a class="headerlink" href="#which-work-suits-sonnet" title="Permanent link">&para;</a></h2>
 <p><strong>The price gap is 2×, not 5×.</strong> Opus 5.5 is $4 / $20 per million input / output tokens; Sonnet 5 is
@@ -2491,7 +2576,7 @@ Task A1 makes the tool print all of this itself.</p>
       <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.instant", "navigation.tracking", "navigation.sections", "navigation.top", "navigation.footer", "content.code.copy", "content.code.annotate", "search.suggest", "toc.follow"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
     
     
-      <script src="../assets/javascripts/bundle.c21346df.min.js"></script>
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
       
     
   </body>
