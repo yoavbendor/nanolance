@@ -46,7 +46,7 @@ By directory, the functions over the limits are in `src/index` (81), `src/encodi
 - `AGENTS.md` (350 lines) is a guide for *users*: the C API flow, compression, data model. It opens
   with "What changed (breaking)". Nothing tells a contributor how to work on nanolance.
 - There is no `CLAUDE.md`.
-- **The docs site does not build.** `mkdocs build --strict` (`pages.yml`) has failed on `main` for at
+- **The docs site did not build** (fixed 2026-12-08). `mkdocs build --strict` (`pages.yml`) has failed on `main` for at
   least its last 3 runs. The cause is 11 links in `LAYERS.md` to `../src/*/README.md`, which are not
   doc pages.
 
@@ -86,7 +86,7 @@ measured. Here the baseline comes first.
 
 ## Phase 1: docs people and agents can trust
 
-- [ ] Fix the site build first: make the `LAYERS.md` links to `src/*/README.md` point at GitHub
+- [x] Fix the site build first (done 2026-12-08, links now point at GitHub): make the `LAYERS.md` links to `src/*/README.md` point at GitHub
   URLs, or copy those READMEs in at build time the way `pages.yml` copies `AGENTS.md`.
 - [ ] Move working notes out of the published docs (to `docs/archive/` or `notes/`, kept out of
   `llms.txt`):
