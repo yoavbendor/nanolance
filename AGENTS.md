@@ -335,9 +335,9 @@ Two repo rules that came out of the same incident:
 
 ## 8. Delegated sessions and remote reads
 
-- Delegating work to another model session: follow `docs/DELEGATION.md` (brief format, stop rules,
+- Delegating work to another model session: follow `notes/DELEGATION.md` (brief format, stop rules,
   run-once test rules, what the reviewer checks). Current state and open items: the **Status** lines of
-  `docs/ROADMAP.md` (`docs/NEXT_WEEK.md` is a snapshot of 2026-10-17).
+  `notes/ROADMAP.md` (`notes/NEXT_WEEK.md` is a snapshot of 2026-10-17).
 - File I/O on read paths goes through `io::ByteSource` (`include/nanolance/byte_source.hpp`), never
   `std::ifstream` or `std::filesystem` directly, so the reader keeps working from `https://` in the
   WebAssembly build (`wasm/`). Writers and maintenance (cleanup, drop) stay on local files.

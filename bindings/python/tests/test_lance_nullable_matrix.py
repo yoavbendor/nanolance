@@ -10,7 +10,7 @@ same dataset, so the oracle is Lance, not our expectations.
 
 Every cell passes. It did not when this file was written: the sweep found three separate failures --
 `InlineBitpacking(16)` levels, a chunk header whose shape depends on the page descriptor, and
-definition levels spanning more than one FastLanes block. All three are fixed; see docs/PROGRESS.md
+definition levels spanning more than one FastLanes block. All three are fixed; see notes/PROGRESS.md
 for the on-disk grammar behind each.
 """
 

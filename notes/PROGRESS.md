@@ -1738,7 +1738,7 @@ message. It is the project's capability statement, executable.
 Kept honest: everything here was found and reproduced during this work. Ordered by what a new user
 is most likely to hit.
 
-**The forward plan is [`docs/ROADMAP.md`](ROADMAP.md)**, which supersedes the ordering below. Writing
+**The forward plan is [`notes/ROADMAP.md`](ROADMAP.md)**, which supersedes the ordering below. Writing
 it against freshly measured pylance files found two gaps missing from this list, and both outrank
 lists: the **FullZip** page layout (any string column with one value of 256 bytes or more, and every
 embedding of 64+ float32 dimensions, is unreadable) and **`fixed_size_list`**, which Lance encodes as a
@@ -2883,11 +2883,11 @@ without degrading current function or speed.
   suite. Speed: FTS builds and match searches as before (search instructions 0.1% fewer; the
   phrase check sits outside the plain match's loops).
 - **Not yet**: fuzzy matching; full-text ties under a limit can keep other rows than Lance's
-  block-max WAND keeps (`docs/ROADMAP.md`).
+  block-max WAND keeps (`notes/ROADMAP.md`).
 
 ## Writes with part of the schema
 
-Asked: work through the Tier 1 list of `docs/ROADMAP.md` (what pylance users hit most), function
+Asked: work through the Tier 1 list of `notes/ROADMAP.md` (what pylance users hit most), function
 first, without degrading function or speed.
 
 - **Append some of the columns** (`src/dataset/write_session.cpp` `writer_project_append`): the new files hold the

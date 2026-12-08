@@ -1,7 +1,7 @@
 # Task: maintenance on s3:// datasets -- cleanup, drop, branches, clones (object-store writes, phase W4)
 
 Status: **delegated** (implementer: Claude Haiku 5.5, reviewer: Claude Opus 5.5). Design:
-`docs/OBJECT_STORE_WRITES.md` (sections 2, 3, 5). W1-W3 are done (`docs/tasks/OBJECT_STORE_W2.md`,
+`docs/OBJECT_STORE_WRITES.md` (sections 2, 3, 5). W1-W3 are done (`notes/tasks/OBJECT_STORE_W2.md`,
 `OBJECT_STORE_W3.md`: every write but these). One session. After it, nothing nanolance writes is refused on
 `s3://` except `migrate_manifest_paths_v2` (local-only by design: no atomic rename on object stores).
 
@@ -17,7 +17,7 @@ On an `s3://` dataset opened with pylance's `storage_options`, each of these doe
 and pylance agrees with the result:
 - `cleanup_old_versions` (every option: `older_than`, `retain_versions`, `delete_unverified`,
   `error_if_tagged_old_versions`), auto cleanup on commit (W1 skipped it on object stores:
-  `run_auto_cleanup` in `src/table/manifest_writer.cpp`), and its branch-aware rules (`docs/tasks/BRANCHES.md`
+  `run_auto_cleanup` in `src/table/manifest_writer.cpp`), and its branch-aware rules (`notes/tasks/BRANCHES.md`
   B2 outcome: versions a branch forks from are kept);
 - `LanceDataset.drop` (every object under the dataset's prefix);
 - branches: `create_branch`, `checkout_version((branch, v))`, writes on a branch (`tree/<B>/`),
@@ -42,7 +42,7 @@ and pylance agrees with the result:
 
 ## 3. Measuring and testing
 
-As in `docs/tasks/OBJECT_STORE_W2.md` section 3 (moto on **your own port**, not 5077; stop only the
+As in `notes/tasks/OBJECT_STORE_W2.md` section 3 (moto on **your own port**, not 5077; stop only the
 process you start, by PID). Extend `bindings/python/tests/test_object_store_commits.py`: per operation the
 s3 result against a local copy (versions, rows, which objects remain -- for cleanup, the object listing
 equals the local file listing), pylance reading nanolance's result and the reverse (pylance's cleanup /

@@ -99,7 +99,7 @@ Lance's code (sources under `/root/.cargo/registry/src/index.crates.io-1949cf8c6
 
 - Base paths are read and written already: `include/nanolance/base_paths.hpp`, `src/table/base_paths.cpp`
   (`read_base_paths`, `write_base_paths`, data-file resolution by `base_id`); multi-base datasets are done
-  (`docs/tasks/MULTI_BASE.md`).
+  (`notes/tasks/MULTI_BASE.md`).
 - Manifests: `src/dataset/dataset.cpp` (reading, line ~281 reads base paths), `src/table/manifest_writer.cpp`
   (feature flags, unknown-field preservation: check field 20 survives a commit).
 - Transaction files: `grep -rn "Clone\|write_transaction" src/*.cpp | head`.

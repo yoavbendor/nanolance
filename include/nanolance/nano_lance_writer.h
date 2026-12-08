@@ -157,7 +157,7 @@ int nano_lance_writer_set_borrow_buffers(NanoLanceWriter* writer, bool enable);
 ///     grow by doubling, so the batch that crosses the budget can leave up to twice it allocated,
 ///     and encoding a fragment needs working space of its own. Measured: a 4 MiB budget peaked at
 ///     17 MiB of RSS writing 52 MiB (unbounded: 145 MiB); 2 MiB at 7.6 MiB, 8 MiB at 15.4 MiB
-///     (tests/test_writer_memory.cpp, docs/PROGRESS.md). Borrowed buffers (set_borrow_buffers)
+///     (tests/test_writer_memory.cpp, notes/PROGRESS.md). Borrowed buffers (set_borrow_buffers)
 ///     count toward the budget: they stay pinned until the flush.
 ///   * Each flush is a commit: one data file and one dataset version. A tight budget means more,
 ///     smaller fragments, which costs a little on read and a manifest write per flush. A few MiB to

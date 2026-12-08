@@ -2,12 +2,12 @@
 
 The `## Spec coverage` tables in the layer READMEs list 52 partial and 42 missing rows
 (`python3 tools/check_spec.py` prints the counts). This file orders them: layer by layer from the
-bottom (io up to api), and inside a layer by how often a user meets the gap, as `docs/ROADMAP.md`
+bottom (io up to api), and inside a layer by how often a user meets the gap, as `notes/ROADMAP.md`
 weighs priorities. Reading data pylance writes comes first, then writing what pylance writes, then
 options and breadth. Every item adds tests. When it closes a row, the row in the layer README changes
 to `done` or `partial`, with what is left.
 
-Items run as in `docs/DELEGATION.md`: pylance's behaviour is measured first and written into the
+Items run as in `notes/DELEGATION.md`: pylance's behaviour is measured first and written into the
 brief, a Haiku session implements one item in its own worktree, and the reviewer checks the diff,
 re-runs the checks and commits.
 
@@ -1098,7 +1098,7 @@ with `mini_block_tail(m, rows, 2, true)`, as `write_dict_fixed_column` does for 
 
 Commit: the W1q2 commit on `claude/nanolance-optimization-review-h3rxi7` (local, not pushed). Files: `src/file/data_file_writer.cpp`
 (write_rle_column, encode_column), `bindings/python/tests/test_float_dict_rle.py` (xfails removed),
-`bindings/python/tests/test_rle_nulls.py` (new, 80 cases), `docs/tasks/SPEC_GAPS.md`.
+`bindings/python/tests/test_rle_nulls.py` (new, 80 cases), `notes/tasks/SPEC_GAPS.md`.
 
 No decision change, so no C++ test was added to `tests/encoding/`.
 

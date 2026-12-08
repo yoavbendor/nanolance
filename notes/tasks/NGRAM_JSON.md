@@ -12,7 +12,7 @@ About 100k tokens per session. `grep -n` then `sed -n` windows of at most ~120 l
 `tools/pylance_suite.py ... | tail -5`; `ninja 2>&1 | grep -E "error|warning:" | head`). Only your
 phase. Lance's source: `.deps/rust-suite/lance-index-12.0.0/src/scalar/{ngram.rs,json.rs}`,
 `.deps/rust-suite/lance-tokenizer-12.0.0/src/{ngram_tokenizer.rs,alphanum_only.rs}`. The model for
-adding an index kind is the ZONEMAP / BLOOMFILTER work (`docs/tasks/ZONED_INDEXES.md`): grep
+adding an index kind is the ZONEMAP / BLOOMFILTER work (`notes/tasks/ZONED_INDEXES.md`): grep
 `ZONEMAP\|ZoneMap\|zonemap` in `src/index/scalar/scalar_index.cpp src/dataset/index_search.cpp src/dataset/index_segments.cpp
 src/index/index_files.cpp src/dataset/index_optimize.cpp include/nanolance/scalar_index.hpp
 bindings/python/nanolance/lance/dataset.py bindings/python/nanolance/lance/indices/builder.py` and

@@ -72,12 +72,10 @@ nav:
       - Safety-parity (trusted vs default): bench-trusted-parity.md
   - Roadmap & review: OPTIMIZATION_PLAN.md
   - Usability plan: USABILITY_PLAN.md
-  - Implementation progress: PROGRESS.md
   - Internals:
       - Layers: LAYERS.md
       - S3 reader notes: s3_reader_notes.md
       - Disk LRU block cache: disk-lru-block-cache.md
-      - Table reader design notes: lance_table_reader_plan.md
 
 extra:
   social:

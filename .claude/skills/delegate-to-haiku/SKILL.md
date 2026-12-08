@@ -5,7 +5,7 @@ description: Delegate a bounded coding task (implement, fix with a known cause, 
 
 # Delegate to Haiku, review before merging
 
-Longer lessons: `docs/DELEGATION.md`. You own the result; Haiku owns the typing.
+Longer lessons: `notes/DELEGATION.md`. You own the result; Haiku owns the typing.
 
 ## 1. Before delegating
 - Read/measure first so the brief carries facts: file:line, exact messages, reference behaviour

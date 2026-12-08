@@ -2,7 +2,7 @@
 dict-size-ratio and dict-values-compression (W1g).
 
 Layouts are pylance 12.0.0's, measured on one 50,000-row column per case with `build/nlance-pagelayout`
-(docs/tasks/SPEC_GAPS.md, "W1g measured"). Where nanolance's layout equals pylance's the test asserts it; where
+(notes/tasks/SPEC_GAPS.md, "W1g measured"). Where nanolance's layout equals pylance's the test asserts it; where
 pylance also uses a structure nanolance lacks (an integer dictionary) only the option's own effect is asserted.
 Each case also checks that pylance reads nanolance's output and that nanolance reads pylance's.
 """

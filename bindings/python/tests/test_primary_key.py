@@ -4,7 +4,7 @@
 Written by nanolance, read by pylance: the key's position and the merge_insert default. Written by pylance,
 read by nanolance: the key the schema reports and the merge_insert default. The spellings and the write checks
 are the ones pylance 12 makes; each expectation was measured with pylance 12.0.0 (see
-docs/tasks/SPEC_GAPS.md, "Measured for W1e").
+notes/tasks/SPEC_GAPS.md, "Measured for W1e").
 """
 
 import re

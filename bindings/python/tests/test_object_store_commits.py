@@ -741,7 +741,7 @@ def test_index_build_whose_manifest_is_refused_leaves_no_index_objects():
     assert _objects_under(uri, "_indices/") == []
 
 
-# ── W3b: fragment-level writes and hand-built commits (docs/tasks/OBJECT_STORE_W3.md) ────────────────
+# ── W3b: fragment-level writes and hand-built commits (notes/tasks/OBJECT_STORE_W3.md) ────────────────
 # Each operation writes its fragments with nanolance on s3:// and on a local copy of the same dataset, then
 # commits them; pylance reads both and must see the same versions, rows, schemas and transaction kinds.
 

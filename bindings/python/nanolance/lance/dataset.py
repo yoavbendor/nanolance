@@ -4312,7 +4312,7 @@ class LanceScanner(pa.dataset.Scanner):
             # The default reads early. Lance's heuristic (late for columns of 10+ bytes) was measured here:
             # nanolance's scan is fast enough that a take by address afterwards loses -- 1.2x slower at
             # 0.005% selectivity, ~3x at 10% and more, a win (0.88x) only around 1% of wide 2 KB strings
-            # (docs/tasks/SMALL_ITEMS_2.md, "Performance review"). An explicit True / column list still
+            # (notes/tasks/SMALL_ITEMS_2.md, "Performance review"). An explicit True / column list still
             # reads late.
             return []
         return [n for n in names if lm is True or n in lm]

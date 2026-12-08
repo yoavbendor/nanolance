@@ -278,7 +278,7 @@ bool lance_table_count_rows(const std::filesystem::path& dataset_path, std::uint
 /// What this buys, stated precisely because the plan originally overstated it: **larger-than-memory
 /// datasets and time-to-first-batch**. It does NOT halve peak memory on an ordinary single-fragment
 /// dataset -- there is only one batch there either way. (The 2x peak that used to cost was inside a
-/// single fragment's decode and is gone independently; see docs/PROGRESS.md.)
+/// single fragment's decode and is gone independently; see notes/PROGRESS.md.)
 ///
 /// Usage:
 ///

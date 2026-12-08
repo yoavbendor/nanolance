@@ -1,7 +1,7 @@
 """Nullable plain RLE (W1q2): a fixed-width column with nulls, no dictionary, takes `Rle{..}` + repdef as pylance 12
 writes it. Runs are over the raw values of every slot, null slots included, so a null whose underlying value is 0
 breaks a run, and a null that keeps its neighbour's value does not (run 1 is the probe that tells them apart).
-Measured layouts are in docs/tasks/SPEC_GAPS.md ("Measured for W1q2")."""
+Measured layouts are in notes/tasks/SPEC_GAPS.md ("Measured for W1q2")."""
 
 from __future__ import annotations
 

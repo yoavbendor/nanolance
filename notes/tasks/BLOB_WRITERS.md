@@ -1,7 +1,7 @@
 # Task: pylance's prepared-layout blob writers (`PackedBlobWriter`, `DedicatedBlobWriter`, `BlobDescriptorArrayBuilder`)
 
 Status: **delegated** (implementer: Claude Haiku 5.5, reviewer: Claude Opus 5.5). Roadmap item
-"packed/dedicated blob writer file API" (docs/ROADMAP.md, tier 2).
+"packed/dedicated blob writer file API" (notes/ROADMAP.md, tier 2).
 
 ## 0. Context budget (read this first)
 
@@ -227,9 +227,9 @@ on real `lance`** and compares results:
 - `docs/PYLANCE_COMPAT.md`: remove `PackedBlobWriter`, `DedicatedBlobWriter`,
   `BlobDescriptorArrayBuilder` from the "not supported" list (search for them) and add one line where
   blob writes are described.
-- `docs/PROGRESS.md`: append a short section in the style of the last ones (what, found on the way,
+- `notes/PROGRESS.md`: append a short section in the style of the last ones (what, found on the way,
   verified with numbers).
-- `docs/ROADMAP.md`: mark the item done (search "packed/dedicated" / "PackedBlobWriter").
+- `notes/ROADMAP.md`: mark the item done (search "packed/dedicated" / "PackedBlobWriter").
 
 ## 8. When you are stuck or must decide something not covered here
 

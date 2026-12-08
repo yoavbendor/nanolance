@@ -142,7 +142,7 @@ case-insensitive struct fields (pylance refuses `s.X`; nanolance accepts it -- a
    the result types, not filter semantics.
 
 **Phase C measurement (C0, 2026-10-16):** the full table -- every case as pylance's type and values
-against nanolance's -- is `docs/tasks/data/expr_types_c0_table.txt` (`=` same, `!` differs). The
+against nanolance's -- is `notes/tasks/data/expr_types_c0_table.txt` (`=` same, `!` differs). The
 rules it shows:
 - A literal is narrowed to its operand's type only when that operand is a column: cast if it fits,
   else pylance's error (`Received literal Int64(1000) and could not convert to literal of type

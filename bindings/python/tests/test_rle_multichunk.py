@@ -1,7 +1,7 @@
 """RLE over more than one mini-block chunk (W1q): a run-length column whose runs do not fit one chunk is split into
 chunks the way pylance 12.0.0 splits them.
 
-pylance's rule, measured on its files (docs/tasks/SPEC_GAPS.md, "Measured for W1q"): a chunk takes the largest power
+pylance's rule, measured on its files (notes/tasks/SPEC_GAPS.md, "Measured for W1q"): a chunk takes the largest power
 of two up to 4,096 rows whose encoding is at most 8,192 bytes (an 8-byte header plus one value and one length per
 run piece, padded to 8). Pylance's 2.1 files carry u16 control words; nanolance's 2.2 files carry u32 words (the
 form stock Lance's 2.2 validator accepts), so the chunks are the same and only the word width differs. The tests

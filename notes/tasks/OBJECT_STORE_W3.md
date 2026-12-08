@@ -2,7 +2,7 @@
 
 Status: **delegated** (implementer: Claude Haiku 5.5, reviewer: Claude Opus 5.5). Design:
 `docs/OBJECT_STORE_WRITES.md` (sections 2, 3, 5). W1 (create / append / overwrite, `io::ByteSink`) and W2
-(`docs/tasks/OBJECT_STORE_W2.md`: mutations, schema changes, compaction) are done. Two sessions: **W3a**
+(`notes/tasks/OBJECT_STORE_W2.md`: mutations, schema changes, compaction) are done. Two sessions: **W3a**
 (index builds and maintenance), **W3b** (fragment-level writes and hand-built commits). Do only the phase
 you are given. W4 (cleanup, drop, branches, clones, migrate) comes later: keep refusing those by name.
 
@@ -43,7 +43,7 @@ pytest (add `-o addopts=`).
 
 ## 3. Measuring and testing
 
-As in `docs/tasks/OBJECT_STORE_W2.md` section 3 (moto on **your own port**, not 5077; stop only the
+As in `notes/tasks/OBJECT_STORE_W2.md` section 3 (moto on **your own port**, not 5077; stop only the
 process you start, by PID). Extend `bindings/python/tests/test_object_store_commits.py`: per operation,
 the s3 result against a local copy (queries: `nearest`, `full_text_query`, filters using the scalar index,
 with the same rows and distances / scores), pylance searching nanolance's S3 index and the reverse; remove

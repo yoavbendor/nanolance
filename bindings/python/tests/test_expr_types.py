@@ -615,7 +615,7 @@ def test_decimal_pairs_that_fit_are_not_refused(tmp_path, flt):
 # 5. Result types and values of integer and float projections (EXPR_TYPES phase C1). Each
 #    projection is typed as DataFusion types it: the same schema type and values as pylance, or
 #    both refuse and nanolance's message is part of pylance's. The rows are the integer and float
-#    rows of the C0 table (docs/tasks/data/expr_types_c0_table.txt) plus the cases the table lacks.
+#    rows of the C0 table (notes/tasks/data/expr_types_c0_table.txt) plus the cases the table lacks.
 #    Filters keep their own semantics (section 5b).
 C1_PROJECTIONS = [
     "i8 + 3", "i8 - 3", "i8 * 3",

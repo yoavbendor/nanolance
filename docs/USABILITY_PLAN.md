@@ -67,7 +67,7 @@ measured. Here the baseline comes first.
   - Give nanom's `tools/metrics.py` a root argument (or copy it), and run it on `include/` + `src/`.
   - Record today's 334 over-limit functions in `tools/metrics_budget.json`; that list may only shrink.
   - Add a CI step: no new function over 60 lines or complexity 15.
-- [ ] **AI first-try eval** (`eval/`, the same harness as nanom). About 10 tasks, each with a
+- [x] **AI first-try eval** (`eval/`, the same harness as nanom). About 10 tasks, each with a
   reference solution and a checking test:
   - write a table with external-blob rows;
   - read it back with a filter and a projection;
@@ -82,19 +82,24 @@ measured. Here the baseline comes first.
 
   One fresh agent per task gets the repository without `eval/` and `.git`, and no compiler for
   attempt 1.
-- [ ] **Publish the baseline score** under `eval/runs/<date>-baseline/`, before any Phase 1 change.
+
+  **Done** 2026-12-08: 15 tasks, checks and reference solutions; `python3 eval/run.py`; CI runs the references (`hygiene.yml`).
+- [x] **Publish the baseline score** under `eval/runs/<date>-baseline/`, before any Phase 1 change.
+  Done 2026-12-08: `eval/runs/2026-12-08-baseline/`: 15/15 pass on attempt 1, 13/15 use the intended API, 7.5 tool calls per task; the gaps are in its `NOTES.md`.
 
 ## Phase 1: docs people and agents can trust
 
 - [x] Fix the site build first (done 2026-12-08, links now point at GitHub): make the `LAYERS.md` links to `src/*/README.md` point at GitHub
   URLs, or copy those READMEs in at build time the way `pages.yml` copies `AGENTS.md`.
-- [ ] Move working notes out of the published docs (to `docs/archive/` or `notes/`, kept out of
+- [x] Move working notes out of the published docs (to `docs/archive/` or `notes/`, kept out of
   `llms.txt`):
   - `NEXT_WEEK.md`, `STATUS_*.md`, `PROGRESS.md`
   - `tasks/`
   - `*_plan.md` and `*_notes.md`, except the ones the site links to on purpose
 
   Fold anything still true into the current pages.
+
+  Done 2026-12-08: moved to `notes/` (not `docs/archive/`, so `docs/` is all user-facing); every path that cited them was rewritten.
 - [ ] Split `AGENTS.md`:
   - **`AGENTS.md`** becomes the contributor guide: what is where, how to build and test, the rules,
     adding an encoding (today's §7), and CI. Add `CLAUDE.md` containing `@AGENTS.md`.
@@ -160,7 +165,8 @@ There are 4 example programs today (`fuselance`, `layers`, `ndjson2lance`, `pcap
 - [ ] Turn every failure into a docs fix, or a library fix if the API invited the mistake (as
   `NANOM_DESCRIBE` in a namespace did in nanom).
 - [ ] Publish the baseline and final scores in `eval/README.md` and the README.
-- [ ] Add 5 harder tasks so the score is not at its ceiling.
+- [x] Add 5 harder tasks so the score is not at its ceiling.
+  Done 2026-12-08: tasks 11–15 (upsert, compact, vector index, computed column, restore). The baseline still passed them all, so the plan now judges docs changes by intended-API use and tool calls (`eval/README.md`).
 - [ ] One human check: a C++ developer new to nanolance gets the README and one task. Time it and
   note where they get stuck.
 

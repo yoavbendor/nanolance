@@ -944,7 +944,7 @@ void append_item_validity(ColumnValues& out, const std::uint8_t* src, std::uint6
 /// column: every page carries its own descriptor, and with it its own FSST symbol table and its own
 /// nullability, so the first page's values are not the second page's.
 ///
-/// Byte layout (verified against page buffer sizes; see docs/ROADMAP.md, B1): each row is a control
+/// Byte layout (verified against page buffer sizes; see notes/ROADMAP.md, B1): each row is a control
 /// word of 0/1/2/4 bytes holding its definition level, then either a fixed-width value slot -- present
 /// even for a null row -- or, for a valid variable-width row only, a length prefix and the bytes.
 ///

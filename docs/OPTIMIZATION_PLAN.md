@@ -18,7 +18,7 @@ The problem is that almost none of that is reachable by either audience we want.
 For a **rust-lance user**, the deciding question is "can it read my data?" Today: no. A plain
 5000-row `int64` column written by `lance` 12.0.0 fails to decode. So does a string column, a
 nullable column, a timestamp, a list, a dictionary, a struct. The reader is explicitly scoped
-"writer parity only" (`docs/lance_table_reader_plan.md`). That is a defensible engineering choice
+"writer parity only" (`notes/lance_table_reader_plan.md`). That is a defensible engineering choice
 and a fatal adoption choice: it means nanolance is not a Lance reader, it is a reader of nanolance's
 own output. There is nothing to switch *to*.
 
@@ -588,7 +588,7 @@ failures, the largest of which made a 200-to-1000-row nullable string column unr
 | multi-block levels | `covers more than one FastLanes block` | a `bool` chunk holds 1025 values, so its levels span two blocks |
 
 All 250 cells now match pylance. The details, including the on-disk grammar for each, are in
-`docs/PROGRESS.md`; `bindings/python/tests/test_lance_nullable_matrix.py` is the sweep.
+`notes/PROGRESS.md`; `bindings/python/tests/test_lance_nullable_matrix.py` is the sweep.
 
 The general lesson is the one worth keeping: **a format reader cannot be spot-checked.** Each of
 these was a shape stock Lance picks on its own, for ordinary data, that no test happened to land on.

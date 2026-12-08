@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Yoav Bendor
-"""The pylance surface nanolance adds in docs/tasks/PY_SURFACE.md: ``lance.log`` and Lance's native log.
+"""The pylance surface nanolance adds in notes/tasks/PY_SURFACE.md: ``lance.log`` and Lance's native log.
 
 Each test runs the same code under real pylance and under nanolance (``install_as_lance``), in a
 subprocess, and compares what they log. Timestamps are dropped; uri and file-name values are
@@ -421,7 +421,7 @@ def test_image_types_match_pylance(tmp_path):
 
 
 # ---------------------------------------------------------------------------------------------
-# lance.sampler and lance._dataset.sharded_batch_iterator (docs/tasks/PY_SURFACE.md, P3)
+# lance.sampler and lance._dataset.sharded_batch_iterator (notes/tasks/PY_SURFACE.md, P3)
 
 SAMPLER_DATA_SCRIPT = """
 import sys
@@ -709,7 +709,7 @@ def test_tokenize_result_is_fts_tokens_with_pylance_repr():
 
 # ---------------------------------------------------------------------------------------------
 # lance.Session: budgets, sizes, sharing and errors (tests/test_session.py of pylance)
-# nanolance's caches are process-wide, so its sizes are per-session estimates (docs/tasks/PY_SURFACE_2.md)
+# nanolance's caches are process-wide, so its sizes are per-session estimates (notes/tasks/PY_SURFACE_2.md)
 # ---------------------------------------------------------------------------------------------
 SESSION_ERROR_SCRIPT = r"""
 import json, re, sys

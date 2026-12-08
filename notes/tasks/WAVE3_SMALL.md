@@ -63,7 +63,7 @@ int64, `meta` struct<title: string, body: struct<text: string>> with a null `met
 
 - INVERTED build / search: `src/index/fts/fts_index_build.cpp`, `src/index/fts/fts_search.cpp`; the nested refusal:
   `grep -rn "nested column is not supported" src bindings/python/nanolance`.
-- FTS on list columns (ROADMAP Wave 1 item 1, `docs/tasks/FTS_LISTS.md`) changed how a document's text
+- FTS on list columns (ROADMAP Wave 1 item 1, `notes/tasks/FTS_LISTS.md`) changed how a document's text
   is collected from a column: the nested case is another source of text, not a new index format.
 - Nested path resolution for scalar indexes: `grep -n "resolve.*path\|case-insensitive" src/*.cpp`.
 - Transactions: `read_transaction` in `dataset.py` ~2011; manifest reading in `src/dataset/dataset.cpp`;
