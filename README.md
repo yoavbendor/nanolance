@@ -147,7 +147,7 @@ datasets does not carry the index code or the S3 client. Measured, stripped, x86
 about 0.9 MB, a writer to S3 about 1.2 MB, everything about 3.6 MB. A reader that must not link the index code
 calls `lance_dataset_scan_core` instead of `lance_dataset_scan` ([src/scan](src/scan/README.md)).
 
-Embedding in another CMake project: `add_subdirectory` with `NANOLANCE_BUILD_TESTS` off, then link `nanolance`
+Embedding in another CMake project: `add_subdirectory` with `NANOLANCE_BUILD_TESTS` off and `NANOLANCE_FETCH_DEPS` on (unless the parent already provides nanoarrow and zstd; without either, nanolance skips itself), then link `nanolance`
 (`nanolance::nanolance`); `nanolance_reader` alone is enough to fetch external payloads.
 
 ## Examples
@@ -207,7 +207,7 @@ test exists and that every module has a test of its own.
 | **all** | **214** | **56** | **35** | **6** | |
 <!-- spec-summary:end -->
 
-What the tables mark missing is the roadmap's raw material ([docs/ROADMAP.md](docs/ROADMAP.md)).
+What the tables mark missing is the roadmap's raw material ([notes/ROADMAP.md](notes/ROADMAP.md)).
 
 ## Types
 

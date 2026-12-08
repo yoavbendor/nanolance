@@ -34,3 +34,16 @@ jobs:
           cp bench/linux-ci-results.md docs/bench-write-read.md
           cp bench/read_parity_results.md docs/bench-trusted-parity.md
           mkdocs build --strict
+
+  eval-reference:
+    name: AI benchmark reference solutions (eval/README.md)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake ninja-build g++-13
+      # Builds nanolance once as a subproject (NANOLANCE_FETCH_DEPS=ON), then each task's checker.
+      - run: CXX=g++-13 CC=gcc-13 python3 eval/run.py --work "$RUNNER_TEMP/nl_eval"

@@ -1,0 +1,3 @@
+Relied on: README.md (C++ snippet with LanceScanRequest/lance_dataset_scan), include/nanolance/lance_table_reader.hpp (struct docs), include/nanolance/expr.hpp (filter dialect), tests/scan/test_lance_table_reader.cpp (how to read result batches/release).
+Unclear: docs/getting-started.md points to the reader only via lance_table_read_dataset; the filtered scan is only in README. No doc says results are struct batches with children[] by schema order (learned from test).
+Unclear: whether a null id/score or a double literal like "1e+20" parses in the filter; I assumed so. Ownership on failure ("schema left released") is documented only in another function's comment.

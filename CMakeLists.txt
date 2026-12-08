@@ -126,9 +126,15 @@ include(FetchContent)
 # NANOLANCE_GIT_BASE and NANOLANCE_GIT_URL_*: where the dependencies below are cloned from (GitHub, or a mirror).
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/NanolanceDeps.cmake")
 
+# Fetch nanoarrow, zstd and CLI11 when they are missing. A standalone build always does. Embedded with
+# add_subdirectory, nanolance skips itself when its parent does not provide them, unless the parent sets
+# NANOLANCE_FETCH_DEPS=ON.
+option(NANOLANCE_FETCH_DEPS "Fetch nanoarrow, zstd and CLI11 when the parent project does not provide them"
+       ${NANOLANCE_STANDALONE})
+
 # --- nanoarrow ---
 if(NOT TARGET nanoarrow_static OR NOT DEFINED nanoarrow_SOURCE_DIR)
-    if(NOT NANOLANCE_STANDALONE)
+    if(NOT NANOLANCE_FETCH_DEPS)
         message(STATUS "nanolance: skipped (nanoarrow IPC targets missing)")
         return()
     endif()
@@ -176,7 +182,7 @@ else()
     endif()
 endif()
 
-if(NOT NANOLANCE_ZSTD_TARGET AND NANOLANCE_STANDALONE)
+if(NOT NANOLANCE_ZSTD_TARGET AND NANOLANCE_FETCH_DEPS)
     set(ZSTD_BUILD_PROGRAMS OFF CACHE BOOL "" FORCE)
     set(ZSTD_BUILD_TESTS OFF CACHE BOOL "" FORCE)
     FetchContent_Declare(_nanolance_zstd
@@ -206,7 +212,7 @@ endif()
 # --- CLI11 (tools only) ---
 if(NANOLANCE_BUILD_TOOLS)
     if(NOT TARGET CLI11::CLI11)
-        if(NOT NANOLANCE_STANDALONE)
+        if(NOT NANOLANCE_FETCH_DEPS)
             message(FATAL_ERROR "nanolance: CLI11::CLI11 missing; set NANOLANCE_BUILD_TOOLS=OFF or add CLI11 to parent")
         endif()
         FetchContent_Declare(_nanolance_cli11
