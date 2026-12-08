@@ -71,6 +71,7 @@ nav:
       - Write/read vs Parquet & Rust lance: bench-write-read.md
       - Safety-parity (trusted vs default): bench-trusted-parity.md
   - Roadmap & review: OPTIMIZATION_PLAN.md
+  - Usability plan: USABILITY_PLAN.md
   - Implementation progress: PROGRESS.md
   - Internals:
       - Layers: LAYERS.md

@@ -1,0 +1,170 @@
+# Plan: make nanolance easier for people and AI agents to use, read and extend
+
+Status: **proposed, not started.** Written 2026-12-08, after the same program in nanom
+(yoavbendor/nanom PR #41). This plan uses what worked there. Every phase keeps all functions and
+speed: byte-identical output files, the pylance interop checks, and the existing benchmark gate
+must stay as they are.
+
+## Where nanolance stands (measured 2026-12-08, commit 670af4f)
+
+The counts come from nanom's function scanner (`tools/metrics.py` in nanom). The scanner is
+heuristic, so treat them as close, not exact.
+
+| | nanolance | nanom, for comparison |
+|---|---|---|
+| library code (`include/` + `src/`) | ~75k code lines | ~19k |
+| functions over 60 lines or complexity 15 | **334 of 2,433 (13.7%)** | 45 of 1,233 (3.6%) |
+| functions over 200 lines / complexity over 50 | **32 / 53** | 0 / 0 |
+| largest function | `create_vector_index`, 1,023 lines, complexity 288 | 103 lines |
+| C/C++ code blocks in README and docs that are compiled or tested | **0 of 12**; CI only builds and runs ctest on the README's build commands | all |
+| CI check against new long functions | no | yes |
+| public API pinned by a test | no; 66 headers in `include/nanolance/`, including `writer_internal.hpp` | yes |
+| AI first-try eval | no | yes |
+| docs pages published on the site | 13 of 31; the rest are plans and dated status notes | all |
+
+The largest functions, besides `create_vector_index`, each 300–465 lines with complexity 85–170:
+
+- `fts_search.cpp` `match`
+- `lance_table_reader.cpp` `build_batch_from_schema` and `open_read_plan_from_manifest`
+- `expr.cpp` `eval`
+- `write_session.cpp` `commit_pending`
+- `vector_search.cpp` `dataset_nearest`
+- `scalar_index.cpp` `create_scalar_index`
+- `dataset_transaction.cpp` `apply_operation`
+- `index_optimize.cpp` `optimize_one`
+- `lance_column_decoder.cpp` `classify_from_descriptor`
+- `dataset_refs.cpp` `cleanup_old_versions`
+
+By directory, the functions over the limits are in `src/index` (81), `src/encoding` (69),
+`src/expr` (37), `src/table` (37), `src/file` (29) and `src/dataset` (24).
+
+**Docs.**
+
+- `docs/` mixes current guides with working notes: `NEXT_WEEK.md` ("written 2026-10-17"),
+  `STATUS_2026-10-21.md`, `STATUS_2026-10-22.md`, `PROGRESS.md`, `tasks/`, and several `*_plan` and
+  `*_notes` files. Agents read all of `docs/` and cannot tell which pages are current.
+- `AGENTS.md` (350 lines) is a guide for *users*: the C API flow, compression, data model. It opens
+  with "What changed (breaking)". Nothing tells a contributor how to work on nanolance.
+- There is no `CLAUDE.md`.
+- **The docs site did not build** (fixed 2026-12-08). `mkdocs build --strict` (`pages.yml`) has failed on `main` for at
+  least its last 3 runs. The cause is 11 links in `LAYERS.md` to `../src/*/README.md`, which are not
+  doc pages.
+
+**What is already good.** Keep all of this:
+
+- 176 tests run in about 22 s, with `smoke` and per-layer labels (`ctest -L layer:<layer>`).
+- `quickstart.yml` runs the README's build commands exactly as written.
+- ASan, UBSan and LSan run in CI, with libFuzzer over the whole decode chain.
+- Files nanolance writes are checked to read in stock pylance, in CI.
+- `docs/SAFETY.md` is a detailed threat model.
+
+## Phase 0: measure before changing anything
+
+In nanom, the AI baseline was taken after the first docs changes, so their effect was never
+measured. Here the baseline comes first.
+
+- [ ] **Metrics ratchet.**
+  - Give nanom's `tools/metrics.py` a root argument (or copy it), and run it on `include/` + `src/`.
+  - Record today's 334 over-limit functions in `tools/metrics_budget.json`; that list may only shrink.
+  - Add a CI step: no new function over 60 lines or complexity 15.
+- [ ] **AI first-try eval** (`eval/`, the same harness as nanom). About 10 tasks, each with a
+  reference solution and a checking test:
+  - write a table with external-blob rows;
+  - read it back with a filter and a projection;
+  - append, then read a version;
+  - vector search;
+  - a scalar index;
+  - the Python round trip;
+  - choose the compression for a column type;
+  - stream a dataset larger than memory;
+  - add a simple encoding behind a round-trip test;
+  - one task that must refuse bad input.
+
+  One fresh agent per task gets the repository without `eval/` and `.git`, and no compiler for
+  attempt 1.
+- [ ] **Publish the baseline score** under `eval/runs/<date>-baseline/`, before any Phase 1 change.
+
+## Phase 1: docs people and agents can trust
+
+- [x] Fix the site build first (done 2026-12-08, links now point at GitHub): make the `LAYERS.md` links to `src/*/README.md` point at GitHub
+  URLs, or copy those READMEs in at build time the way `pages.yml` copies `AGENTS.md`.
+- [ ] Move working notes out of the published docs (to `docs/archive/` or `notes/`, kept out of
+  `llms.txt`):
+  - `NEXT_WEEK.md`, `STATUS_*.md`, `PROGRESS.md`
+  - `tasks/`
+  - `*_plan.md` and `*_notes.md`, except the ones the site links to on purpose
+
+  Fold anything still true into the current pages.
+- [ ] Split `AGENTS.md`:
+  - **`AGENTS.md`** becomes the contributor guide: what is where, how to build and test, the rules,
+    adding an encoding (today's §7), and CI. Add `CLAUDE.md` containing `@AGENTS.md`.
+  - **`docs/USING.md`** (or `getting-started.md`) gets the user content: API lifecycle, compression
+    table, data model, interop check. The "what changed" list moves to a changelog.
+- [ ] Compiled snippets:
+  - Every C, C++ and Python block in the README, `docs/` and the user guide becomes a region of a
+    source file that is compiled and run (`tests/recipes.cpp`, `tests/recipes.py`).
+  - A `check_snippets.py` CI step (nanom has one) fails when a block drifts from its source.
+- [ ] Shorten the README (363 lines) to what nanolance is, one quick start per language, where to
+  go next, and the safety and interop claims with links.
+- [ ] Add `GOTCHAS.md` and `RECIPES.md`, task-shaped and built from the eval tasks and the "Things
+  to know" section.
+- [ ] Have `tools/gen_llms.py` generate `llms-full.txt`, as nanom does.
+
+## Phase 2: a clear public API
+
+- [ ] Decide which of the 66 headers in `include/nanolance/` are public.
+  - Public: the C ABI (`nano_lance_writer.h`, `nano_lance_reader.h`), `lance_table_reader.hpp`,
+    `writer.hpp`, `dataset.hpp`, and whatever else examples and bindings need.
+  - Internal (`writer_internal.hpp`, encoders, kernels, caches): move to `src/` or
+    `include/nanolance/detail/`. Leave a forwarding header wherever a downstream project includes
+    the old path.
+- [ ] Add `docs/HEADERS.md`, one row per public header.
+- [ ] Add `tests/api/api_surface.cpp` to pin the public names and signatures. It must fail to
+  compile when one changes.
+
+## Phase 3: split the largest functions
+
+Order: the 12 listed above, then the rest of the over-200-line group. Split each into named steps
+(one function per stage, kind or case), as nanom did for its layout compiler and Arrow export.
+
+Each split must show:
+
+- **Same output:** byte-identical files from the writer (old vs new, on the test corpus and
+  `REAL_DATASETS.md` data), and identical results from readers and searches.
+- **Interop unchanged:** the pylance read checks still pass.
+- **No slowdown:** benchmark numbers within noise (`PERFORMANCE_GATE.md`), plus callgrind
+  instruction counts for hot paths.
+- **Budget shrinks:** `metrics_budget.json` gets smaller (`--update-budget`).
+
+A function that is long on purpose (a dispatch table, a state machine) can stay, with a one-line
+reason in the budget file.
+
+## Phase 4: examples that check themselves
+
+There are 4 example programs today (`fuselance`, `layers`, `ndjson2lance`, `pcapng2lance`).
+
+- [ ] Add about 8 small, task-shaped examples. Each must check its own result and be run by ctest:
+  - external blobs;
+  - filtered read;
+  - append and time travel;
+  - vector search;
+  - FTS;
+  - a scalar index;
+  - Arrow C stream in and out;
+  - reading untrusted files safely.
+- [ ] Add `examples/README.md` with one line per example, linked from the README and the recipes.
+
+## Phase 5: rerun the eval and publish
+
+- [ ] Rerun the Phase 0 tasks on the new docs. Use the same model, then a second model family.
+- [ ] Turn every failure into a docs fix, or a library fix if the API invited the mistake (as
+  `NANOM_DESCRIBE` in a namespace did in nanom).
+- [ ] Publish the baseline and final scores in `eval/README.md` and the README.
+- [ ] Add 5 harder tasks so the score is not at its ceiling.
+- [ ] One human check: a C++ developer new to nanolance gets the README and one task. Time it and
+  note where they get stuck.
+
+## Order and size
+
+Phase 0 and Phase 1 give the fastest return (a day or two). Phase 2 is mostly moving files.
+Phase 3 is the long one; do it a few functions per PR. Phase 4 can run alongside Phase 3.
