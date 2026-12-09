@@ -894,7 +894,7 @@
    "cc": 40
   },
   "src/index/fts/fts_search.cpp::dataset_full_text_search": {
-   "lines": 204,
+   "lines": 199,
    "cc": 59
   },
   "src/index/fts/fts_search.cpp::load": {
@@ -1040,10 +1040,6 @@
   "src/index/vector/vector_index_build.cpp::assign": {
    "lines": 62,
    "cc": 15
-  },
-  "src/index/vector/vector_index_build.cpp::create_vector_index": {
-   "lines": 1023,
-   "cc": 288
   },
   "src/index/vector/vector_index_build.cpp::for_each": {
    "lines": 71,

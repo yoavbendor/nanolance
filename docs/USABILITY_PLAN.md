@@ -237,6 +237,21 @@ Progress:
   Found on the way: a phrase query over an INVERTED index of several segments failed with an empty
   error (the gathered index lost the segments' positions layout); fixed in the next commit, with
   `test_fts_phrase.py::test_phrase_over_index_segments` (fails without the fix).
+- [x] 2026-12-09 `create_vector_index` (`src/index/vector/vector_index_build.cpp`, 1023 lines,
+  cc 288): a `VectorIndexBuild` whose `run` is four steps -- prepare (the type's checks, the version
+  and the column, the vectors read, the partition count), train and assign (IVF centroids, the PQ
+  codebook, every vector's partition), encode (PQ and SQ codes, HNSW graphs), write (auxiliary.idx,
+  index.idx, the manifest entry) -- over about 45 named members, none over the limits. Same output,
+  the random default seed pinned in both builds: 83 build cases (every type and metric, float16, float64,
+  uint8 and multivector columns, a nested column, given centroids and codebooks, distributed
+  segments merged and committed), optimize after appends (4 types x 4 modes: delta, merge, retrain,
+  two segments; and a skewed append that splits partitions) and training alone give byte-identical index files, manifest entries and progress events, and the same 38
+  error texts. Each step shown to be reached by breaking it (53 mutations, 49 changing 1 to 87
+  results; two of them first showed the corpus lacked a nested column with two fields and SQ values
+  just under the top code, which it now has; four cannot be seen from any caller today, which all pass
+  the model's bit width and coverage as the options do). Cost: those builds, 15.634 G → 15.628 G
+  instructions. Full pytest 5408 passed, 24 skipped (optional dependencies).
+  Budget 328 → 327.
 
 ## Phase 4: examples that check themselves
 

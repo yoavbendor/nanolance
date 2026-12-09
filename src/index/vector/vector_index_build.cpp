@@ -1437,64 +1437,220 @@ bool write_rq_auxiliary(const Rows& data, const std::vector<float>& centroids, c
     return write_file(dir, "auxiliary.idx", schema.s, batch.a, extras, files, error);
 }
 
-bool create_vector_index(const std::filesystem::path& dataset_path, const std::string& column,
-                         const VectorIndexOptions& given, const index_build::SegmentTarget* target,
-                         const index_build::VectorSegmentInputs& inputs, std::uint64_t& new_version,
-                         std::string& error) {
-    error.clear();
-    const index_build::VectorModel* model = inputs.model;
-    VectorIndexOptions options = given;
-    if (model != nullptr) {
-        // An existing segment's model: its type, metric and PQ settings, its partitions.
-        options.type = model->type;
-        options.metric = model->metric;
-        options.num_bits = model->nbits;
-        options.num_sub_vectors = static_cast<std::uint32_t>(model->m);
-        options.num_partitions = static_cast<std::uint32_t>(model->partitions);
-        options.hnsw_m = model->hnsw_m;
-        options.hnsw_ef_construction = model->hnsw_ef_construction;
-        options.hnsw_max_level = model->hnsw_max_level;
+/// The storage (PQ codes, SQ codes, RaBitQ codes or floats) and the sub-index (FLAT, or an HNSW graph per
+/// partition) an index type names.
+struct VectorKind {
+    bool pq = false;
+    bool sq = false;
+    bool flat = false;
+    bool hnsw = false;
+    bool rq = false;
+    /// A Hamming index (over uint8 vectors, as pylance builds it): IVF_FLAT over byte centroids and rows.
+    bool binary = false;
+};
+
+/// An existing segment's model: its type, metric and PQ settings, its partitions.
+void adopt_model(const index_build::VectorModel& model, VectorIndexOptions& options) {
+    options.type = model.type;
+    options.metric = model.metric;
+    options.num_bits = model.nbits;
+    options.num_sub_vectors = static_cast<std::uint32_t>(model.m);
+    options.num_partitions = static_cast<std::uint32_t>(model.partitions);
+    options.hnsw_m = model.hnsw_m;
+    options.hnsw_ef_construction = model.hnsw_ef_construction;
+    options.hnsw_max_level = model.hnsw_max_level;
+}
+
+/// lance-index HnswBuildParams::validate.
+bool check_hnsw_params(const VectorIndexOptions& options, std::string& error) {
+    if (options.hnsw_max_level == 0U || options.hnsw_max_level > 65535U) {
+        error = "HnswBuildParams::max_level must be greater than 0, got " + std::to_string(options.hnsw_max_level);
+        return false;
     }
-    // The storage (PQ codes, SQ codes or floats) and the sub-index (FLAT, or an HNSW graph per partition).
-    const bool pq = options.type == "IVF_PQ" || options.type == "IVF_HNSW_PQ";
-    const bool sq_storage = options.type == "IVF_SQ" || options.type == "IVF_HNSW_SQ";
-    const bool flat_storage = options.type == "IVF_FLAT" || options.type == "IVF_HNSW_FLAT";
-    const bool hnsw = options.type.rfind("IVF_HNSW_", 0) == 0;
-    const bool rq = options.type == "IVF_RQ";
-    if (!pq && !sq_storage && !flat_storage && !rq) {
+    if (options.hnsw_m < 4U) {
+        error = "HnswBuildParams::m must be at least 4 to avoid severely fragmented graphs, got " +
+                std::to_string(options.hnsw_m);
+        return false;
+    }
+    if (options.hnsw_ef_construction < options.hnsw_m) {
+        error = "HnswBuildParams::ef_construction must be at least m (" + std::to_string(options.hnsw_m) +
+                "), got " + std::to_string(options.hnsw_ef_construction);
+        return false;
+    }
+    return true;
+}
+
+bool vector_kind_of(const VectorIndexOptions& options, VectorKind& k, std::string& error) {
+    k.pq = options.type == "IVF_PQ" || options.type == "IVF_HNSW_PQ";
+    k.sq = options.type == "IVF_SQ" || options.type == "IVF_HNSW_SQ";
+    k.flat = options.type == "IVF_FLAT" || options.type == "IVF_HNSW_FLAT";
+    k.hnsw = options.type.rfind("IVF_HNSW_", 0) == 0;
+    k.rq = options.type == "IVF_RQ";
+    if (!k.pq && !k.sq && !k.flat && !k.rq) {
         error = "vector index type '" + options.type +
                 "' is not supported (IVF_FLAT, IVF_SQ, IVF_PQ, IVF_RQ, IVF_HNSW_FLAT, IVF_HNSW_SQ and IVF_HNSW_PQ are)";
         return false;
     }
-    // A Hamming index (over uint8 vectors, as pylance builds it) is IVF_FLAT: byte centroids and rows.
-    const bool binary = options.metric == VectorMetric::Hamming;
-    if (binary && options.type != "IVF_FLAT") {
+    k.binary = options.metric == VectorMetric::Hamming;
+    if (k.binary && options.type != "IVF_FLAT") {
         error = "vector index: a Hamming index must be IVF_FLAT";
         return false;
     }
-    if (hnsw) {
-        // lance-index HnswBuildParams::validate.
-        if (options.hnsw_max_level == 0U || options.hnsw_max_level > 65535U) {
-            error = "HnswBuildParams::max_level must be greater than 0, got " + std::to_string(options.hnsw_max_level);
-            return false;
-        }
-        if (options.hnsw_m < 4U) {
-            error = "HnswBuildParams::m must be at least 4 to avoid severely fragmented graphs, got " +
-                    std::to_string(options.hnsw_m);
-            return false;
-        }
-        if (options.hnsw_ef_construction < options.hnsw_m) {
-            error = "HnswBuildParams::ef_construction must be at least m (" + std::to_string(options.hnsw_m) +
-                    "), got " + std::to_string(options.hnsw_ef_construction);
-            return false;
-        }
+    if (k.hnsw && !check_hnsw_params(options, error)) {
+        return false;
     }
-    if (pq && options.num_bits != 8U && options.num_bits != 4U) {
+    if (k.pq && options.num_bits != 8U && options.num_bits != 4U) {
         error = "ProductQuantization: num_bits " + std::to_string(options.num_bits) + " not supported";
         return false;
     }
+    return true;
+}
+
+/// The child of `type` named `name`, or null.
+const ArrowSchema* child_named(const ArrowSchema* type, const std::string& name) {
+    const ArrowSchema* found = nullptr;
+    for (std::int64_t c = 0; c < type->n_children; ++c) {
+        if (type->children[c]->name != nullptr && name == type->children[c]->name) {
+            found = type->children[c];
+        }
+    }
+    return found;
+}
+
+/// The vector column's index files: IVF centroids, every vector's partition, the storage of each and,
+/// for HNSW, each partition's graph. A step per member, run in order by `run`; their state is shared
+/// here as one function's locals were.
+struct VectorIndexBuild {
+    VectorIndexBuild(const std::filesystem::path& path, const std::string& col, const VectorIndexOptions& given,
+                     const index_build::SegmentTarget* segment, const index_build::VectorSegmentInputs& in)
+        : dataset_path(path), column(col), options(given), target(segment), inputs(in), model(in.model),
+          progress(segment != nullptr ? segment->progress : nullptr), trained(in.trained) {
+        if (model != nullptr) {
+            adopt_model(*model, options);
+        }
+    }
+
+    bool run(std::uint64_t& new_version, std::string& error);
+
+    const std::filesystem::path& dataset_path;
+    const std::string& column;
+    VectorIndexOptions options;
+    const index_build::SegmentTarget* target;
+    const index_build::VectorSegmentInputs& inputs;
+    const index_build::VectorModel* model;
+    const index_build::Progress* progress;
+    index_build::VectorModel* trained;
+    VectorKind k;
+
+    // The dataset and the column.
     pb::Manifest manifest;
     std::uint64_t version = 0;
+    bool commit = false;
+    AddressToRowId to_row_id;  // stable row ids go into the index, row addresses otherwise
+    std::vector<std::string> parts;
+    const pb::Field* field = nullptr;
+    std::string name;
+    bool name_taken = false;
+    OwnedSchema scanned;
+    OwnedBatches batches;
+    bool multi = false;
+    std::string item;
+    bool half_storage = false;
+    std::size_t dim = 0;
+
+    // The vectors.
+    Rows data;
+    ByteRows binary_rows;  // a Hamming index: the vectors' bytes
+    std::vector<std::uint64_t> ids;  // one per vector: a multivector row's id repeats for each of its vectors
+    std::vector<std::size_t> row_starts;  // multivector: the first vector of each row that has vectors (+ the end)
+    bool widen = false;
+    std::vector<float> widened;
+
+    // IVF.
+    std::size_t partitions = 0;
+    std::mt19937_64 rng;
+    std::vector<std::uint8_t> rq_signs;
+    bool dot_metric = false;
+    double loss = 0;
+    std::vector<float> centroids;
+    std::vector<std::uint8_t> binary_centroids;  // Hamming: [partitions][dim] bytes; `centroids` stays empty
+    bool rebalance = false;
+    std::vector<std::uint32_t> label;
+    bool labelled = false;  // the codebook's sample covered every row: the labels are complete already
+    std::vector<std::uint64_t> lengths;
+    std::vector<std::uint64_t> offsets;
+    std::vector<std::size_t> order;  // rows grouped by partition, ascending address within
+    std::vector<std::uint64_t> sorted_ids;
+
+    // The storage.
+    std::size_t nc = 0;
+    std::size_t m = 0;
+    std::size_t w = 0;
+    std::size_t code_bytes = 0;
+    std::vector<float> codebook;      // [m][nc][w]
+    std::vector<std::uint8_t> codes;  // per partition: [code_bytes][n_p], partitions in order
+    std::vector<std::uint8_t> pq_rows;  // HNSW over PQ codes: [row][code_bytes], rows in `order`
+    std::vector<float> pq_table;        // HNSW over PQ codes: Lance's pairwise table
+    double sq_start = 0;
+    double sq_end = 0;
+    std::vector<std::uint8_t> sq;  // [row][dim], rows in `order`
+    std::vector<float> flat_rows;  // HNSW_FLAT: [row][dim], rows in `order`
+    std::vector<hnsw_build::Graph> graphs;
+
+    // The files.
+    std::array<std::uint8_t, 16> uuid{};
+    std::filesystem::path dir;
+    std::string metric_name;
+    std::vector<WrittenFile> files;
+
+    bool load_dataset(std::string& error);
+    bool scan_column(const ArrowSchema*& type, std::string& error);
+    bool unwrap_multivector(const ArrowSchema*& type, std::string& error);
+    bool check_column_type(const ArrowSchema* type, std::string& error);
+    bool check_item_metric(std::string& error) const;
+    bool check_model_shape(std::string& error) const;
+    bool check_quantizer_shape(std::string& error) const;
+    const float* vector_at(const ArrowArrayView* items, std::int64_t at);
+    bool add_vector(const ArrowArrayView* fsl, std::int64_t at);
+    const ArrowArrayView* nested_list(const ArrowArrayView& view) const;
+    void add_batch_rows(const ArrowArrayView& view, std::int64_t length);
+    bool collect_vectors(std::string& error);
+    bool choose_partitions(std::string& error);
+    bool make_rq_signs(std::string& error);
+    std::vector<std::size_t> training_sample(std::size_t hint);
+    void train_centroids();
+    void record_trained() const;
+    void shuffle();
+    void residual(std::size_t r, float* out) const;
+    void train_codebook();
+    void train_sub_codebooks(const std::vector<std::size_t>& picked);
+    bool delta_plan_only() const;
+    void group_by_partition();
+    void encode_pq();
+    void encode_sq();
+    hnsw_build::Codes graph_codes(std::size_t p) const;
+    void build_graphs();
+    bool fail(const std::string& why, std::string& error) const;
+    bool storage_schema(std::vector<ArrowSchema>& children, OwnedSchema& schema) const;
+    bool flat_values(ArrowArray& values) const;
+    std::string storage_metadata() const;
+    bool write_storage(std::string& error);
+    bool write_files(std::string& error);
+    bool write_graph_file(std::string& error);
+    bool write_centroid_file(std::string& error);
+    void put_quantizer_details(std::vector<std::uint8_t>& details) const;
+    void put_hints(std::vector<std::uint8_t>& details) const;
+    std::vector<std::uint8_t> details_message() const;
+    std::vector<std::uint32_t> covered_fragments() const;
+    void report_written() const;
+    bool commit_entry(std::uint64_t& new_version, std::string& error);
+    bool prepare(std::string& error);
+    bool train_and_assign();
+    void encode_storage();
+};
+
+/// The version to index, whether the build commits, the column's field and the index's name.
+bool VectorIndexBuild::load_dataset(std::string& error) {
     if (target != nullptr && target->manifest != nullptr) {
         manifest = *target->manifest;
         version = target->version;
@@ -1502,26 +1658,27 @@ bool create_vector_index(const std::filesystem::path& dataset_path, const std::s
         return false;
     }
     // Training alone (inputs.trained) commits nothing either.
-    const bool commit = target == nullptr || (target->out == nullptr && inputs.trained == nullptr);
-    AddressToRowId to_row_id;  // stable row ids go into the index, row addresses otherwise
+    commit = target == nullptr || (target->out == nullptr && inputs.trained == nullptr);
     if (!AddressToRowId::build(manifest, to_row_id, error)) {
         return false;
     }
-    std::vector<std::string> parts;
-    const auto* field = find_field(manifest, column, parts);
+    field = find_field(manifest, column, parts);
     if (field == nullptr) {
         error = "column '" + column + "' not found";
         return false;
     }
-    const std::string name = options.name.empty() ? column + "_idx" : options.name;
-    const auto existing = std::find_if(manifest.indices.begin(), manifest.indices.end(),
-                                       [&](const pb::IndexMetadata& i) { return i.name == name; });
-    if (commit && existing != manifest.indices.end() && !options.replace) {
+    name = options.name.empty() ? column + "_idx" : options.name;
+    name_taken = std::any_of(manifest.indices.begin(), manifest.indices.end(),
+                             [&](const pb::IndexMetadata& i) { return i.name == name; });
+    if (commit && name_taken && !options.replace) {
         error = "Index name '" + name + "' already exists, please specify a different name or use replace=True";
         return false;
     }
+    return true;
+}
 
-    // The vectors, with their row addresses: null vectors and vectors with NaN / infinite values out.
+/// The vectors, with their row addresses; `type` the vector column's type (a nested one walked down to).
+bool VectorIndexBuild::scan_column(const ArrowSchema*& type, std::string& error) {
     LanceScanRequest request;
     request.has_version = true;
     request.version = version;
@@ -1529,53 +1686,48 @@ bool create_vector_index(const std::filesystem::path& dataset_path, const std::s
     request.columns = &columns;
     request.with_row_address = true;
     request.fragment_ids = target != nullptr ? target->fragments : nullptr;
-    OwnedSchema scanned;
-    OwnedBatches batches;
     if (!lance_dataset_scan_core(dataset_path, request, scanned.s, batches.v, error)) {
         return false;
     }
-    const ArrowSchema* type = scanned.s.children[0];
+    type = scanned.s.children[0];
     for (std::size_t p = 1; p < parts.size(); ++p) {
-        const ArrowSchema* next = nullptr;
-        for (std::int64_t c = 0; c < type->n_children; ++c) {
-            if (type->children[c]->name != nullptr && parts[p] == type->children[c]->name) {
-                next = type->children[c];
-            }
-        }
-        if (next == nullptr) {
+        type = child_named(type, parts[p]);
+        if (type == nullptr) {
             error = "column '" + column + "' not found";
             return false;
         }
-        type = next;
     }
-    // A multivector column (a list of fixed-size lists): its vectors are the list's items, and Lance
-    // builds these with cosine only (its message, lance-12 index/vector.rs).
-    const bool multi = type->format != nullptr && std::string(type->format) == "+l";
-    if (multi) {
-        if (options.metric != VectorMetric::Cosine) {
-            error = "Build Vector Index: multivector type supports only cosine distance";
-            return false;
-        }
-        if (type->n_children != 1 || type->children[0] == nullptr) {
-            error = "Vector column " + column + " must be a list of fixed-size lists of float32";
-            return false;
-        }
-        type = type->children[0];
+    return true;
+}
+
+/// A multivector column (a list of fixed-size lists): its vectors are the list's items, and Lance
+/// builds these with cosine only (its message, lance-12 index/vector.rs).
+bool VectorIndexBuild::unwrap_multivector(const ArrowSchema*& type, std::string& error) {
+    multi = type->format != nullptr && std::string(type->format) == "+l";
+    if (!multi) {
+        return true;
     }
-    const std::string format = type->format == nullptr ? "" : type->format;
-    const std::string item = type->n_children == 1 && type->children[0]->format != nullptr ? type->children[0]->format : "";
-    // Training alone (IndicesBuilder) takes float16 and float64 vectors too, as Lance's does; the
-    // index files nanolance writes hold float32. A multivector index over float16 vectors stores
-    // float16, as pylance's does (auxiliary.idx "flat" is halffloat).
-    const bool trains_only = inputs.trained != nullptr;
-    const bool half_storage = multi && item == "e";
-    if (binary && item != "C") {
-        error = "Distance type hamming does not support Float32 vectors, use l2, cosine or dot";
+    if (options.metric != VectorMetric::Cosine) {
+        error = "Build Vector Index: multivector type supports only cosine distance";
         return false;
     }
-    if (!binary && item == "C") {
-        error = std::string("Distance type ") + vector_metric_name(options.metric) +
-                " does not support UInt8 vectors, use hamming";
+    if (type->n_children != 1 || type->children[0] == nullptr) {
+        error = "Vector column " + column + " must be a list of fixed-size lists of float32";
+        return false;
+    }
+    type = type->children[0];
+    return true;
+}
+
+/// The vectors' item type and dimension. Training alone (IndicesBuilder) takes float16 and float64
+/// vectors too, as Lance's does; the index files nanolance writes hold float32. A multivector index over
+/// float16 vectors stores float16, as pylance's does (auxiliary.idx "flat" is halffloat).
+bool VectorIndexBuild::check_column_type(const ArrowSchema* type, std::string& error) {
+    const std::string format = type->format == nullptr ? "" : type->format;
+    item = type->n_children == 1 && type->children[0]->format != nullptr ? type->children[0]->format : "";
+    const bool trains_only = inputs.trained != nullptr;
+    half_storage = multi && item == "e";
+    if (!check_item_metric(error)) {
         return false;
     }
     if (format.rfind("+w:", 0) != 0 ||
@@ -1584,96 +1736,167 @@ bool create_vector_index(const std::filesystem::path& dataset_path, const std::s
                 "')";
         return false;
     }
-    const std::size_t dim = static_cast<std::size_t>(std::strtoull(format.c_str() + 3, nullptr, 10));
+    dim = static_cast<std::size_t>(std::strtoull(format.c_str() + 3, nullptr, 10));
     if (dim == 0U) {
         error = "Vector column " + column + " has dimension 0";
         return false;
     }
+    return true;
+}
+
+/// uint8 vectors take Hamming, and Hamming takes only them.
+bool VectorIndexBuild::check_item_metric(std::string& error) const {
+    if (k.binary && item != "C") {
+        error = "Distance type hamming does not support Float32 vectors, use l2, cosine or dot";
+        return false;
+    }
+    if (!k.binary && item == "C") {
+        error = std::string("Distance type ") + vector_metric_name(options.metric) +
+                " does not support UInt8 vectors, use hamming";
+        return false;
+    }
+    return true;
+}
+
+bool VectorIndexBuild::check_model_shape(std::string& error) const {
     if (model != nullptr &&
         (model->dim != dim ||
-         (binary ? model->binary_centroids.size() : model->centroids.size()) != model->partitions * dim ||
-         (pq && model->has_codebook && model->codebook.size() != (std::size_t{1} << model->nbits) * dim))) {
+         (k.binary ? model->binary_centroids.size() : model->centroids.size()) != model->partitions * dim ||
+         (k.pq && model->has_codebook && model->codebook.size() != (std::size_t{1} << model->nbits) * dim))) {
         error = "vector index on " + column + ": its model does not match the column's dimension " +
                 std::to_string(dim);
         return false;
     }
-    if (rq && dim % 8U != 0U) {
+    return true;
+}
+
+bool VectorIndexBuild::check_quantizer_shape(std::string& error) const {
+    if (k.rq && dim % 8U != 0U) {
         error = "vector dimension must be divisible by 8 for IVF_RQ";
         return false;
     }
-    if (rq && (options.num_bits < 1U || options.num_bits > 9U)) {
+    if (k.rq && (options.num_bits < 1U || options.num_bits > 9U)) {
         error = "Invalid user input: IVF_RQ num_bits must be in 1..=9, got " + std::to_string(options.num_bits);
         return false;
     }
-    if (pq && (options.num_sub_vectors == 0U)) {
+    if (k.pq && (options.num_sub_vectors == 0U)) {
         error = "num_partitions and num_sub_vectors are required for IVF_PQ";
         return false;
     }
-    if (pq && dim % options.num_sub_vectors != 0U) {
+    if (k.pq && dim % options.num_sub_vectors != 0U) {
         error = "dimension (" + std::to_string(dim) + ") must be divisible by num_sub_vectors (" +
                 std::to_string(options.num_sub_vectors) + ")";
         return false;
     }
-    if (pq && options.num_bits == 4U && options.num_sub_vectors % 2U != 0U) {
+    if (k.pq && options.num_bits == 4U && options.num_sub_vectors % 2U != 0U) {
         error = "4-bit PQ needs an even num_sub_vectors (got " + std::to_string(options.num_sub_vectors) + ")";
         return false;
     }
+    return true;
+}
 
-    Rows data;
-    data.d = dim;
-    std::vector<std::uint64_t> ids;  // one per vector: a multivector row's id repeats for each of its vectors
-    std::vector<std::size_t> row_starts;  // multivector: the first vector of each row that has vectors (+ the end)
-    const bool widen = item != "f" && !binary;
+/// The float values of the vector at `at` of `items`: float16 and float64 vectors widened to float32.
+const float* VectorIndexBuild::vector_at(const ArrowArrayView* items, std::int64_t at) {
+    if (!widen) {
+        return items->buffer_views[1].data.as_float + items->offset + at * static_cast<std::int64_t>(dim);
+    }
     const bool half = item == "e";
-    std::vector<float> widened(widen ? dim : 0U);
-    ByteRows binary_rows;  // a Hamming index: the vectors' bytes
-    binary_rows.d = dim;
-    // Appends the vector at `at` (its index in `fsl`, offset applied) unless it holds NaN or infinite
-    // values; for cosine it is normalized first. False when it is left out.
-    const auto add_vector = [&](const ArrowArrayView* fsl, std::int64_t at) {
-        const ArrowArrayView* items = fsl->children[0];
-        if (binary) {
-            const std::uint8_t* src =
-                items->buffer_views[1].data.as_uint8 + items->offset + at * static_cast<std::int64_t>(dim);
-            binary_rows.v.insert(binary_rows.v.end(), src, src + dim);
-            return true;
+    const std::int64_t first = items->offset + at * static_cast<std::int64_t>(dim);
+    for (std::size_t j = 0; j < dim; ++j) {
+        widened[j] = half ? ArrowHalfFloatToFloat(items->buffer_views[1].data.as_uint16[first + j])
+                          : static_cast<float>(items->buffer_views[1].data.as_double[first + j]);
+    }
+    return widened.data();
+}
+
+/// Appends the vector at `at` (its index in `fsl`, offset applied) unless it holds NaN or infinite
+/// values; for cosine it is normalized first. False when it is left out.
+bool VectorIndexBuild::add_vector(const ArrowArrayView* fsl, std::int64_t at) {
+    const ArrowArrayView* items = fsl->children[0];
+    if (k.binary) {
+        const std::uint8_t* src = items->buffer_views[1].data.as_uint8 + items->offset + at * static_cast<std::int64_t>(dim);
+        binary_rows.v.insert(binary_rows.v.end(), src, src + dim);
+        return true;
+    }
+    const float* v = vector_at(items, at);
+    if (!std::all_of(v, v + dim, [](float x) { return std::isfinite(x); })) {
+        return false;
+    }
+    if (options.metric == VectorMetric::Cosine) {
+        float norm = 0;
+        for (std::size_t j = 0; j < dim; ++j) {
+            norm += v[j] * v[j];
         }
-        const float* v = nullptr;
-        if (widen) {
-            const std::int64_t first = items->offset + at * static_cast<std::int64_t>(dim);
-            for (std::size_t j = 0; j < dim; ++j) {
-                widened[j] = half ? ArrowHalfFloatToFloat(items->buffer_views[1].data.as_uint16[first + j])
-                                  : static_cast<float>(items->buffer_views[1].data.as_double[first + j]);
-            }
-            v = widened.data();
-        } else {
-            v = items->buffer_views[1].data.as_float + items->offset + at * static_cast<std::int64_t>(dim);
-        }
-        if (!std::all_of(v, v + dim, [](float x) { return std::isfinite(x); })) {
+        norm = std::sqrt(norm);
+        if (!(norm > 0.0F)) {
             return false;
         }
-        if (options.metric == VectorMetric::Cosine) {
-            float norm = 0;
-            for (std::size_t j = 0; j < dim; ++j) {
-                norm += v[j] * v[j];
-            }
-            norm = std::sqrt(norm);
-            if (!(norm > 0.0F)) {
-                return false;
-            }
-            for (std::size_t j = 0; j < dim; ++j) {
-                data.v.push_back(v[j] / norm);
-            }
-        } else {
-            data.v.insert(data.v.end(), v, v + dim);
+        for (std::size_t j = 0; j < dim; ++j) {
+            data.v.push_back(v[j] / norm);
         }
-        if (half_storage) {  // the index stores float16: the vector is rounded as it is stored
-            for (std::size_t j = data.v.size() - dim; j < data.v.size(); ++j) {
-                data.v[j] = ArrowHalfFloatToFloat(float16_bits(data.v[j]));
+    } else {
+        data.v.insert(data.v.end(), v, v + dim);
+    }
+    if (half_storage) {  // the index stores float16: the vector is rounded as it is stored
+        for (std::size_t j = data.v.size() - dim; j < data.v.size(); ++j) {
+            data.v[j] = ArrowHalfFloatToFloat(float16_bits(data.v[j]));
+        }
+    }
+    return true;
+}
+
+/// Nested vector columns: walk down the struct children by name.
+const ArrowArrayView* VectorIndexBuild::nested_list(const ArrowArrayView& view) const {
+    const ArrowArrayView* list = view.children[0];
+    const ArrowSchema* level = scanned.s.children[0];
+    for (std::size_t p = 1; p < parts.size(); ++p) {
+        for (std::int64_t c = 0; c < level->n_children; ++c) {
+            if (level->children[c]->name != nullptr && parts[p] == level->children[c]->name) {
+                list = list->children[c];
+                level = level->children[c];
+                break;
             }
         }
-        return true;
-    };
+    }
+    return list;
+}
+
+void VectorIndexBuild::add_batch_rows(const ArrowArrayView& view, std::int64_t length) {
+    const ArrowArrayView* list = nested_list(view);
+    const ArrowArrayView* addrs = view.children[view.n_children - 1];
+    // A multivector column: `list` holds the rows' vector lists, `fsl` the vectors themselves.
+    const ArrowArrayView* fsl = multi ? list->children[0] : list;
+    for (std::int64_t r = 0; r < length; ++r) {
+        const std::int64_t row = view.offset + r;
+        if (ArrowArrayViewIsNull(list, row)) {
+            continue;
+        }
+        const std::uint64_t id = to_row_id(ArrowArrayViewGetUIntUnsafe(addrs, row));
+        if (!multi) {
+            if (add_vector(fsl, fsl->offset + row)) {
+                ids.push_back(id);
+            }
+            continue;
+        }
+        const std::size_t first = ids.size();
+        const std::int32_t* list_offsets = list->buffer_views[1].data.as_int32;
+        for (std::int32_t e = list_offsets[list->offset + row]; e < list_offsets[list->offset + row + 1]; ++e) {
+            if (!ArrowArrayViewIsNull(fsl, e) && add_vector(fsl, fsl->offset + e)) {
+                ids.push_back(id);
+            }
+        }
+        if (ids.size() > first) {
+            row_starts.push_back(first);
+        }
+    }
+}
+
+/// The vectors with their row ids: null vectors and vectors with NaN / infinite values out.
+bool VectorIndexBuild::collect_vectors(std::string& error) {
+    data.d = dim;
+    widen = item != "f" && !k.binary;
+    widened.assign(widen ? dim : 0U, 0.0F);
+    binary_rows.d = dim;
     for (const auto& batch : batches.v) {
         ArrowArrayView view;
         ArrowError e{};
@@ -1683,56 +1906,21 @@ bool create_vector_index(const std::filesystem::path& dataset_path, const std::s
             error = e.message;
             return false;
         }
-        const ArrowArrayView* list = view.children[0];
-        // Nested vector columns: walk down the struct children by name.
-        const ArrowSchema* level = scanned.s.children[0];
-        for (std::size_t p = 1; p < parts.size(); ++p) {
-            for (std::int64_t c = 0; c < level->n_children; ++c) {
-                if (level->children[c]->name != nullptr && parts[p] == level->children[c]->name) {
-                    list = list->children[c];
-                    level = level->children[c];
-                    break;
-                }
-            }
-        }
-        const ArrowArrayView* addrs = view.children[view.n_children - 1];
-        // A multivector column: `list` holds the rows' vector lists, `fsl` the vectors themselves.
-        const ArrowArrayView* fsl = multi ? list->children[0] : list;
-        for (std::int64_t r = 0; r < batch.length; ++r) {
-            const std::int64_t row = view.offset + r;
-            if (ArrowArrayViewIsNull(list, row)) {
-                continue;
-            }
-            const std::uint64_t id = to_row_id(ArrowArrayViewGetUIntUnsafe(addrs, row));
-            if (!multi) {
-                if (add_vector(fsl, fsl->offset + row)) {
-                    ids.push_back(id);
-                }
-                continue;
-            }
-            const std::size_t first = ids.size();
-            const std::int32_t* offsets = list->buffer_views[1].data.as_int32;
-            for (std::int32_t e = offsets[list->offset + row]; e < offsets[list->offset + row + 1]; ++e) {
-                if (!ArrowArrayViewIsNull(fsl, e) && add_vector(fsl, fsl->offset + e)) {
-                    ids.push_back(id);
-                }
-            }
-            if (ids.size() > first) {
-                row_starts.push_back(first);
-            }
-        }
+        add_batch_rows(view, batch.length);
         ArrowArrayViewReset(&view);
     }
     data.n = ids.size();
     binary_rows.n = ids.size();
     row_starts.push_back(data.n);  // the end of the last row
+    return true;
+}
 
-    std::size_t partitions = 0;
+bool VectorIndexBuild::choose_partitions(std::string& error) {
     if (options.num_partitions) {
         partitions = *options.num_partitions;
     } else {
-        const std::size_t target = options.target_partition_size.value_or(default_partition_size(options.type));
-        partitions = std::clamp<std::size_t>(data.n / std::max<std::size_t>(target, 1U), 1U, kMaxPartitions);
+        const std::size_t size = options.target_partition_size.value_or(default_partition_size(options.type));
+        partitions = std::clamp<std::size_t>(data.n / std::max<std::size_t>(size, 1U), 1U, kMaxPartitions);
     }
     if (partitions == 0U) {
         error = "num_partitions must be at least 1";
@@ -1743,179 +1931,190 @@ bool create_vector_index(const std::filesystem::path& dataset_path, const std::s
                 " vectors; choose a smaller K (< " + std::to_string(data.n) + ")";
         return false;
     }
-    const std::size_t nc = std::size_t{1} << options.num_bits;
-    if ((model == nullptr || !model->has_codebook) && pq && data.n < nc) {
+    nc = std::size_t{1} << options.num_bits;
+    if ((model == nullptr || !model->has_codebook) && k.pq && data.n < nc) {
         error = "Not enough rows to train PQ. Requires " + std::to_string(nc) + " rows but only " +
                 std::to_string(data.n) + " available";
         return false;
     }
-    std::mt19937_64 rng(options.seed.value_or(std::random_device{}() ^
-                                              static_cast<std::uint64_t>(
-                                                  std::chrono::steady_clock::now().time_since_epoch().count())));
+    return true;
+}
 
-    // IVF_RQ: the fast rotation's sign bytes (4 rounds of dim / 8): the caller's (build_rq_model), the
-    // model's, else random from the seed.
-    std::vector<std::uint8_t> rq_signs;
-    if (rq) {
-        const std::size_t sign_bytes = 4U * (dim / 8U);
-        if (!options.rq_signs.empty()) {
-            rq_signs = options.rq_signs;
-        } else if (model != nullptr && !model->rq_signs.empty()) {
-            rq_signs = model->rq_signs;
-        } else {
-            rq_signs.resize(sign_bytes);
-            for (auto& b : rq_signs) {
-                b = static_cast<std::uint8_t>(rng());
-            }
-        }
-        if (rq_signs.size() != sign_bytes) {
-            error = "IVF_RQ rotation has " + std::to_string(rq_signs.size()) + " sign bytes, not " +
-                    std::to_string(sign_bytes) + " for dimension " + std::to_string(dim);
-            return false;
+/// IVF_RQ: the fast rotation's sign bytes (4 rounds of dim / 8): the caller's (build_rq_model), the
+/// model's, else random from the seed.
+bool VectorIndexBuild::make_rq_signs(std::string& error) {
+    if (!k.rq) {
+        return true;
+    }
+    const std::size_t sign_bytes = 4U * (dim / 8U);
+    if (!options.rq_signs.empty()) {
+        rq_signs = options.rq_signs;
+    } else if (model != nullptr && !model->rq_signs.empty()) {
+        rq_signs = model->rq_signs;
+    } else {
+        rq_signs.resize(sign_bytes);
+        for (auto& b : rq_signs) {
+            b = static_cast<std::uint8_t>(rng());
         }
     }
+    if (rq_signs.size() != sign_bytes) {
+        error = "IVF_RQ rotation has " + std::to_string(rq_signs.size()) + " sign bytes, not " +
+                std::to_string(sign_bytes) + " for dimension " + std::to_string(dim);
+        return false;
+    }
+    return true;
+}
 
-    // The training sample. A multivector column is sampled by rows, as Lance samples it (lance-12
-    // index/vector/utils.rs maybe_sample_training_data): about hint / (vectors per row) rows, at least
-    // 128, each with all its vectors. Vectors per row: the mean, rounded up. Other columns: the vectors.
-    const auto training_sample = [&](std::size_t hint) {
-        if (!multi) {
-            return sample_indices(data.n, hint, rng);
+/// The training sample. A multivector column is sampled by rows, as Lance samples it (lance-12
+/// index/vector/utils.rs maybe_sample_training_data): about hint / (vectors per row) rows, at least
+/// 128, each with all its vectors. Vectors per row: the mean, rounded up. Other columns: the vectors.
+std::vector<std::size_t> VectorIndexBuild::training_sample(std::size_t hint) {
+    if (!multi) {
+        return sample_indices(data.n, hint, rng);
+    }
+    const std::size_t rows_n = row_starts.size() - 1U;
+    std::vector<std::size_t> all(data.n);
+    std::iota(all.begin(), all.end(), std::size_t{0});
+    if (rows_n == 0U) {
+        return all;
+    }
+    const std::size_t per_row = (data.n + rows_n - 1U) / rows_n;
+    const std::size_t want = std::max<std::size_t>(128U, (hint + per_row - 1U) / per_row);
+    if (rows_n <= want) {
+        return all;
+    }
+    std::vector<std::size_t> out;
+    for (const auto s : sample_indices(rows_n, want, rng)) {
+        for (std::size_t v = row_starts[s]; v < row_starts[s + 1U]; ++v) {
+            out.push_back(v);
         }
-        const std::size_t rows_n = row_starts.size() - 1U;
-        std::vector<std::size_t> all(data.n);
-        std::iota(all.begin(), all.end(), std::size_t{0});
-        if (rows_n == 0U) {
-            return all;
-        }
-        const std::size_t per_row = (data.n + rows_n - 1U) / rows_n;
-        const std::size_t want = std::max<std::size_t>(128U, (hint + per_row - 1U) / per_row);
-        if (rows_n <= want) {
-            return all;
-        }
-        std::vector<std::size_t> out;
-        for (const auto s : sample_indices(rows_n, want, rng)) {
-            for (std::size_t v = row_starts[s]; v < row_starts[s + 1U]; ++v) {
-                out.push_back(v);
-            }
-        }
-        return out;
-    };
+    }
+    return out;
+}
 
-    // IVF: train on a sample, then every vector to its nearest centroid.
-    const bool dot_metric = options.metric == VectorMetric::Dot;
-    const index_build::Progress* progress = target != nullptr ? target->progress : nullptr;
-    index_build::VectorModel* trained = inputs.trained;
-    double loss = 0;
-    std::vector<float> centroids;
-    std::vector<std::uint8_t> binary_centroids;  // Hamming: [partitions][dim] bytes; `centroids` stays empty
-    index_build::stage(progress, "train_ivf", options.max_iters, "iterations", [&] {
-        if (binary) {
-            if (model != nullptr) {
-                binary_centroids = model->binary_centroids;
-            } else {
-                const auto train =
-                    gather_bytes(binary_rows, training_sample(std::size_t{options.sample_rate} * partitions));
-                // Several starts, the one of least loss kept: one start from k sampled rows lands in a poor
-                // local optimum often enough to cost recall (pylance's builds averaged 3 points more at
-                // nprobes=1). Training on binary rows is cheap, so a few starts cost little.
-                for (int start = 0; start < kKmodesStarts; ++start) {
-                    double start_loss = 0;
-                    auto candidate = kmodes(train, partitions, options.max_iters, rng, start_loss);
-                    if (start == 0 || start_loss < loss) {
-                        loss = start_loss;
-                        binary_centroids = std::move(candidate);
-                    }
-                }
-            }
-            return true;
-        }
+/// IVF: train on a sample (or take the model's centroids).
+void VectorIndexBuild::train_centroids() {
+    if (k.binary) {
         if (model != nullptr) {
-            centroids = model->centroids;
-        } else {
-            const auto train =
-                gather(data, training_sample(std::size_t{options.sample_rate} * partitions));
-            centroids = kmeans(train, partitions, dot_metric, options.max_iters, rng, loss);
+            binary_centroids = model->binary_centroids;
+            return;
         }
-        if (half_storage) {  // stored as float16: assigned against the rounded centroids
-            for (auto& c : centroids) {
-                c = ArrowHalfFloatToFloat(float16_bits(c));
+        const auto train = gather_bytes(binary_rows, training_sample(std::size_t{options.sample_rate} * partitions));
+        // Several starts, the one of least loss kept: one start from k sampled rows lands in a poor local
+        // optimum often enough to cost recall (pylance's builds averaged 3 points more at nprobes=1).
+        // Training on binary rows is cheap, so a few starts cost little.
+        for (int start = 0; start < kKmodesStarts; ++start) {
+            double start_loss = 0;
+            auto candidate = kmodes(train, partitions, options.max_iters, rng, start_loss);
+            if (start == 0 || start_loss < loss) {
+                loss = start_loss;
+                binary_centroids = std::move(candidate);
             }
+        }
+        return;
+    }
+    if (model != nullptr) {
+        centroids = model->centroids;
+    } else {
+        const auto train = gather(data, training_sample(std::size_t{options.sample_rate} * partitions));
+        centroids = kmeans(train, partitions, dot_metric, options.max_iters, rng, loss);
+    }
+    if (half_storage) {  // stored as float16: assigned against the rounded centroids
+        for (auto& c : centroids) {
+            c = ArrowHalfFloatToFloat(float16_bits(c));
+        }
+    }
+}
+
+void VectorIndexBuild::record_trained() const {
+    trained->type = options.type;
+    trained->metric = options.metric;
+    trained->dim = dim;
+    trained->partitions = partitions;
+    trained->centroids = centroids;
+    trained->binary_centroids = binary_centroids;
+    trained->nbits = options.num_bits;
+    trained->m = k.pq ? options.num_sub_vectors : 0U;
+    trained->has_codebook = false;
+    trained->has_sq = false;
+    trained->rq_signs = rq_signs;
+}
+
+/// Every vector to its nearest centroid; with `rebalance`, the partitions then split and joined.
+void VectorIndexBuild::shuffle() {
+    index_build::stage(progress, "shuffle", data.n, "rows", [&] {
+        if (!labelled) {
+            if (k.binary) {
+                hamming_assign(binary_rows, binary_centroids, partitions, label, nullptr);
+            } else {
+                assign(data, centroids, partitions, dot_metric, label, nullptr);
+            }
+        }
+        if (rebalance) {
+            adjust_partitions(data, centroids, partitions, label, inputs.rebalance_target, dot_metric,
+                              options.max_iters, inputs.plan_sizes);
+        }
+        if (progress != nullptr) {  // every row is labelled
+            (*progress)(1, "shuffle", data.n, "rows", data.n);
         }
         return true;
     });
-    if (trained != nullptr) {
-        trained->type = options.type;
-        trained->metric = options.metric;
-        trained->dim = dim;
-        trained->partitions = partitions;
-        trained->centroids = centroids;
-        trained->binary_centroids = binary_centroids;
-        trained->nbits = options.num_bits;
-        trained->m = pq ? options.num_sub_vectors : 0U;
-        trained->has_codebook = false;
-        trained->has_sq = false;
-        trained->rq_signs = rq_signs;
-        if (!pq) {
-            return true;
+}
+
+void VectorIndexBuild::residual(std::size_t r, float* out) const {
+    const float* v = data.row(r);
+    const float* c = centroids.data() + static_cast<std::size_t>(label[r]) * dim;
+    for (std::size_t j = 0; j < dim; ++j) {
+        out[j] = dot_metric ? v[j] : v[j] - c[j];
+    }
+}
+
+/// A codebook per sub-vector, from the residuals of `picked`. The sub-vectors train side by side, each
+/// on its own seed (so a build is reproducible whatever the thread count); L2 for every metric, as
+/// Lance's v3 builder trains its PQ (dot only scores the codes).
+void VectorIndexBuild::train_sub_codebooks(const std::vector<std::size_t>& picked) {
+    std::vector<float> res(dim);
+    std::vector<Rows> subs(m);
+    for (std::size_t s = 0; s < m; ++s) {
+        subs[s].d = w;
+        subs[s].n = picked.size();
+        subs[s].v.resize(picked.size() * w);
+    }
+    for (std::size_t i = 0; i < picked.size(); ++i) {
+        residual(picked[i], res.data());
+        for (std::size_t s = 0; s < m; ++s) {
+            std::memcpy(subs[s].v.data() + i * w, res.data() + s * w, w * sizeof(float));
         }
     }
-    // A Hamming index keeps its partitions as they are: Lance's split and join are float k-means.
-    // A delta_base build only plans (with rebalance_target as the target size); it never adjusts its own rows.
-    const bool rebalance = model != nullptr && inputs.rebalance_target != 0U && !binary && inputs.delta_base == nullptr;
-    const bool shuffle_first = rebalance;
-    std::vector<std::uint32_t> label;
-    bool labelled = false;  // the codebook's sample covered every row: the labels are complete already
-    const auto shuffle = [&] {
-        index_build::stage(progress, "shuffle", data.n, "rows", [&] {
-            if (!labelled) {
-                if (binary) {
-                    hamming_assign(binary_rows, binary_centroids, partitions, label, nullptr);
-                } else {
-                    assign(data, centroids, partitions, dot_metric, label, nullptr);
-                }
-            }
-            if (rebalance) {
-                adjust_partitions(data, centroids, partitions, label, inputs.rebalance_target, dot_metric,
-                                  options.max_iters, inputs.plan_sizes);
-            }
-            if (progress != nullptr) {  // every row is labelled
-                (*progress)(1, "shuffle", data.n, "rows", data.n);
-            }
-            return true;
-        });
-    };
-    if (shuffle_first) {
-        shuffle();
+    std::vector<std::uint64_t> seeds(m);
+    for (auto& seed : seeds) {
+        seed = rng();
     }
-    // PQ: a codebook per sub-vector from a sample of residuals; every row's codes.
-    const std::size_t m = pq ? options.num_sub_vectors : 0U;
-    const std::size_t w = pq ? dim / m : 0U;
-    const std::size_t code_bytes = pq ? (options.num_bits == 4U ? m / 2U : m) : 0U;
-    std::vector<float> codebook;           // [m][nc][w]
-    std::vector<std::uint8_t> codes;       // per partition: [code_bytes][n_p], partitions in order
-    std::vector<std::uint8_t> pq_rows;     // HNSW over PQ codes: [row][code_bytes], rows in `order`
-    std::vector<float> pq_table;           // HNSW over PQ codes: Lance's pairwise table
-    const auto residual = [&](std::size_t r, float* out) {
-        const float* v = data.row(r);
-        const float* c = centroids.data() + static_cast<std::size_t>(label[r]) * dim;
-        for (std::size_t j = 0; j < dim; ++j) {
-            out[j] = dot_metric ? v[j] : v[j] - c[j];
-        }
-    };
-    if (pq) {
-        codebook.resize(m * nc * w);
-        if (progress != nullptr) {
-            (*progress)(0, "train_quantizer", 0, "", 0);
-        }
-        if (model != nullptr && model->has_codebook) {
-            codebook = model->codebook;
-        } else {
-        if (!shuffle_first) {
+    parallel::for_each(m, [&](std::size_t s) {
+        std::mt19937_64 sub_rng(seeds[s]);
+        double sub_loss = 0;
+        const auto c = kmeans_flat(subs[s], nc, false, options.max_iters, sub_rng, sub_loss);
+        std::copy(c.begin(), c.end(), codebook.begin() + static_cast<std::ptrdiff_t>(s * nc * w));
+    });
+}
+
+/// PQ: a codebook per sub-vector from a sample of residuals (or the model's).
+void VectorIndexBuild::train_codebook() {
+    m = options.num_sub_vectors;
+    w = dim / m;
+    code_bytes = options.num_bits == 4U ? m / 2U : m;
+    codebook.resize(m * nc * w);
+    if (progress != nullptr) {
+        (*progress)(0, "train_quantizer", 0, "", 0);
+    }
+    if (model != nullptr && model->has_codebook) {
+        codebook = model->codebook;
+    } else {
+        if (!rebalance) {
             label.resize(data.n);  // the sample's rows are labelled below; the shuffle labels every row later
         }
         const auto picked = training_sample(std::size_t{options.sample_rate} * nc);
-        if (!shuffle_first) {
+        if (!rebalance) {
             std::vector<std::uint32_t> picked_label;
             assign(gather(data, picked), centroids, partitions, dot_metric, picked_label, nullptr);
             for (std::size_t i = 0; i < picked.size(); ++i) {
@@ -1923,441 +2122,447 @@ bool create_vector_index(const std::filesystem::path& dataset_path, const std::s
             }
             labelled = picked.size() == data.n;  // a sample of every row (k >= n) is the identity order
         }
-        std::vector<float> res(dim);
-        std::vector<Rows> subs(m);
-        for (std::size_t s = 0; s < m; ++s) {
-            subs[s].d = w;
-            subs[s].n = picked.size();
-            subs[s].v.resize(picked.size() * w);
-        }
-        for (std::size_t i = 0; i < picked.size(); ++i) {
-            residual(picked[i], res.data());
-            for (std::size_t s = 0; s < m; ++s) {
-                std::memcpy(subs[s].v.data() + i * w, res.data() + s * w, w * sizeof(float));
-            }
-        }
-        // The sub-vectors train side by side, each on its own seed (so a build is reproducible
-        // whatever the thread count); L2 for every metric, as Lance's v3 builder trains its PQ (dot
-        // only scores the codes).
-        std::vector<std::uint64_t> seeds(m);
-        for (auto& seed : seeds) {
-            seed = rng();
-        }
-        parallel::for_each(m, [&](std::size_t s) {
-            std::mt19937_64 sub_rng(seeds[s]);
-            double sub_loss = 0;
-            const auto c = kmeans_flat(subs[s], nc, false, options.max_iters, sub_rng, sub_loss);
-            std::copy(c.begin(), c.end(), codebook.begin() + static_cast<std::ptrdiff_t>(s * nc * w));
-        });
-        }
-        if (half_storage) {  // stored as float16: the codes are computed against the rounded codebook
-            for (auto& c : codebook) {
-                c = ArrowHalfFloatToFloat(float16_bits(c));
-            }
-        }
-        if (progress != nullptr) {
-            (*progress)(2, "train_quantizer", 0, "", 0);
+        train_sub_codebooks(picked);
+    }
+    if (half_storage) {  // stored as float16: the codes are computed against the rounded codebook
+        for (auto& c : codebook) {
+            c = ArrowHalfFloatToFloat(float16_bits(c));
         }
     }
-    if (!shuffle_first) {
-        shuffle();
+    if (progress != nullptr) {
+        (*progress)(2, "train_quantizer", 0, "", 0);
     }
-    // Lance's default optimize: plan on the old segments' stored sizes plus these rows; a split or a join means a
-    // merge of every segment instead, so this build writes nothing and hands the sums back (VectorSegmentInputs).
-    if (inputs.delta_base != nullptr && inputs.adjust_sizes != nullptr && !binary && inputs.rebalance_target != 0U &&
-        inputs.delta_base->size() == partitions) {
-        std::vector<std::uint64_t> sums = *inputs.delta_base;
-        for (const auto l : label) {
-            ++sums[l];
-        }
-        if (partition_adjustment_needed(sums, inputs.rebalance_target)) {
-            *inputs.adjust_sizes = std::move(sums);
-            return true;
-        }
+}
+
+/// Lance's default optimize: plan on the old segments' stored sizes plus these rows; a split or a join
+/// means a merge of every segment instead, so this build writes nothing and hands the sums back
+/// (VectorSegmentInputs). True when it does.
+bool VectorIndexBuild::delta_plan_only() const {
+    if (inputs.delta_base == nullptr || inputs.adjust_sizes == nullptr || k.binary || inputs.rebalance_target == 0U ||
+        inputs.delta_base->size() != partitions) {
+        return false;
     }
-    std::vector<std::uint64_t> lengths(partitions, 0);
+    std::vector<std::uint64_t> sums = *inputs.delta_base;
+    for (const auto l : label) {
+        ++sums[l];
+    }
+    if (!partition_adjustment_needed(sums, inputs.rebalance_target)) {
+        return false;
+    }
+    *inputs.adjust_sizes = std::move(sums);
+    return true;
+}
+
+void VectorIndexBuild::group_by_partition() {
+    lengths.assign(partitions, 0);
     for (const auto l : label) {
         ++lengths[l];
     }
-    std::vector<std::uint64_t> offsets(partitions, 0);
+    offsets.assign(partitions, 0);
     for (std::size_t p = 1; p < partitions; ++p) {
         offsets[p] = offsets[p - 1] + lengths[p - 1];
     }
-    std::vector<std::size_t> order(data.n);  // rows grouped by partition, ascending address within
-    {
-        auto at = offsets;
-        for (std::size_t r = 0; r < data.n; ++r) {
-            order[at[label[r]]++] = r;
-        }
+    order.resize(data.n);
+    auto at = offsets;
+    for (std::size_t r = 0; r < data.n; ++r) {
+        order[at[label[r]]++] = r;
     }
-    std::vector<std::uint64_t> sorted_ids(data.n);
+    sorted_ids.resize(data.n);
     for (std::size_t i = 0; i < data.n; ++i) {
         sorted_ids[i] = ids[order[i]];
     }
+}
 
-    if (pq) {
-        if (trained != nullptr) {
-            trained->codebook = codebook;
-            trained->has_codebook = true;
-            return true;
+/// Every row's PQ codes: each sub-vector's nearest codebook entry by L2, whatever the metric; transposed
+/// per partition ([code byte][row of the partition]; skip_transpose: [row][code byte]).
+void VectorIndexBuild::encode_pq() {
+    if (progress != nullptr) {
+        (*progress)(0, "merge_partitions", partitions, "partitions", 0);
+    }
+    if (k.hnsw) {
+        pq_table = pairwise_table(codebook, m, nc, w, options.metric);
+    }
+    std::vector<std::uint8_t> row_codes(data.n * m);  // [row][m], rows in `order`
+    parallel::for_each(m, [&](std::size_t s) {
+        std::vector<float> res(dim);
+        Rows sub;
+        sub.d = w;
+        sub.n = data.n;
+        sub.v.resize(data.n * w);
+        for (std::size_t i = 0; i < data.n; ++i) {
+            residual(order[i], res.data());
+            std::memcpy(sub.v.data() + i * w, res.data() + s * w, w * sizeof(float));
         }
-        if (progress != nullptr) {
-            (*progress)(0, "merge_partitions", partitions, "partitions", 0);
+        std::vector<std::uint32_t> nearest;
+        const std::vector<float> book(codebook.begin() + static_cast<std::ptrdiff_t>(s * nc * w),
+                                      codebook.begin() + static_cast<std::ptrdiff_t>((s + 1U) * nc * w));
+        assign(sub, book, nc, false, nearest, nullptr);
+        for (std::size_t i = 0; i < data.n; ++i) {
+            row_codes[i * m + s] = static_cast<std::uint8_t>(nearest[i]);
         }
-        if (hnsw) {
-            pq_table = pairwise_table(codebook, m, nc, w, options.metric);
-        }
-        // Codes: each sub-vector's nearest codebook entry by L2, whatever the metric.
-        std::vector<std::uint8_t> row_codes(data.n * m);  // [row][m], rows in `order`
-        parallel::for_each(m, [&](std::size_t s) {
-            std::vector<float> res(dim);
-            Rows sub;
-            sub.d = w;
-            sub.n = data.n;
-            sub.v.resize(data.n * w);
-            for (std::size_t i = 0; i < data.n; ++i) {
-                residual(order[i], res.data());
-                std::memcpy(sub.v.data() + i * w, res.data() + s * w, w * sizeof(float));
-            }
-            std::vector<std::uint32_t> nearest;
-            const std::vector<float> book(codebook.begin() + static_cast<std::ptrdiff_t>(s * nc * w),
-                                          codebook.begin() + static_cast<std::ptrdiff_t>((s + 1U) * nc * w));
-            assign(sub, book, nc, false, nearest, nullptr);
-            for (std::size_t i = 0; i < data.n; ++i) {
-                row_codes[i * m + s] = static_cast<std::uint8_t>(nearest[i]);
-            }
-        });
-        // Transposed per partition: [code byte][row of the partition]; skip_transpose: [row][code byte].
-        codes.resize(data.n * code_bytes);
-        if (hnsw) {
-            pq_rows.resize(data.n * code_bytes);
-        }
-        for (std::size_t p = 0; p < partitions; ++p) {
-            const std::size_t first = offsets[p];
-            const std::size_t n = lengths[p];
-            std::uint8_t* out = codes.data() + first * code_bytes;
-            for (std::size_t r = 0; r < n; ++r) {
-                const std::uint8_t* rc = row_codes.data() + (first + r) * m;
-                for (std::size_t b = 0; b < code_bytes; ++b) {
-                    const std::uint8_t code = options.num_bits == 4U
-                                                  ? static_cast<std::uint8_t>((rc[2U * b] & 0x0FU) | (rc[2U * b + 1U] << 4U))
-                                                  : rc[b];
-                    if (options.skip_transpose) {
-                        out[r * code_bytes + b] = code;
-                    } else {
-                        out[b * n + r] = code;
-                    }
-                    if (hnsw) {
-                        pq_rows[(first + r) * code_bytes + b] = code;
-                    }
+    });
+    codes.resize(data.n * code_bytes);
+    if (k.hnsw) {
+        pq_rows.resize(data.n * code_bytes);
+    }
+    for (std::size_t p = 0; p < partitions; ++p) {
+        const std::size_t first = offsets[p];
+        const std::size_t n = lengths[p];
+        std::uint8_t* out = codes.data() + first * code_bytes;
+        for (std::size_t r = 0; r < n; ++r) {
+            const std::uint8_t* rc = row_codes.data() + (first + r) * m;
+            for (std::size_t b = 0; b < code_bytes; ++b) {
+                const std::uint8_t code = options.num_bits == 4U
+                                              ? static_cast<std::uint8_t>((rc[2U * b] & 0x0FU) | (rc[2U * b + 1U] << 4U))
+                                              : rc[b];
+                if (options.skip_transpose) {
+                    out[r * code_bytes + b] = code;
+                } else {
+                    out[b * n + r] = code;
+                }
+                if (k.hnsw) {
+                    pq_rows[(first + r) * code_bytes + b] = code;
                 }
             }
         }
     }
+}
 
-    // SQ: the bounds of a sample's values (or the model's), every row's 8-bit codes (Lance's
-    // scale_to_u8). HNSW: each partition's graph over its storage: SQ codes, floats or PQ codes.
-    double sq_start = 0;
-    double sq_end = 0;
-    std::vector<std::uint8_t> sq;  // [row][dim], rows in `order`
-    std::vector<float> flat_rows;  // HNSW_FLAT: [row][dim], rows in `order`
-    std::vector<hnsw_build::Graph> graphs;
-    if (sq_storage) {
-        if (progress != nullptr) {
-            (*progress)(0, "train_quantizer", 0, "", 0);
-        }
-        if (model != nullptr && model->has_sq) {
-            sq_start = model->sq_start;
-            sq_end = model->sq_end;
-        } else {
-            sq_start = std::numeric_limits<double>::max();
-            sq_end = std::numeric_limits<double>::lowest();
-            for (const auto r : training_sample(std::size_t{options.sample_rate} * 256U)) {
-                const float* x = data.row(r);
-                for (std::size_t j = 0; j < dim; ++j) {
-                    sq_start = std::min(sq_start, static_cast<double>(x[j]));
-                    sq_end = std::max(sq_end, static_cast<double>(x[j]));
-                }
-            }
-        }
-        if (progress != nullptr) {
-            (*progress)(2, "train_quantizer", 0, "", 0);
-            (*progress)(0, "merge_partitions", partitions, "partitions", 0);
-        }
-        sq.resize(data.n * dim);
-        const double range = sq_end - sq_start;
-        parallel::for_each((data.n + 4095U) / 4096U, [&](std::size_t block) {
-            for (std::size_t i = block * 4096U; i < std::min(data.n, (block + 1U) * 4096U); ++i) {
-                const float* x = data.row(order[i]);
-                std::uint8_t* out = sq.data() + i * dim;
-                for (std::size_t j = 0; j < dim; ++j) {
-                    const double s = range == 0.0 ? 0.0 : (static_cast<double>(x[j]) - sq_start) * 255.0 / range;
-                    out[j] = !(s > 0.0) ? 0 : (s >= 255.0 ? 255 : static_cast<std::uint8_t>(s));
-                }
-            }
-        });
+/// SQ: the bounds of a sample's values (or the model's), every row's 8-bit codes (Lance's scale_to_u8).
+void VectorIndexBuild::encode_sq() {
+    if (progress != nullptr) {
+        (*progress)(0, "train_quantizer", 0, "", 0);
     }
-    if (hnsw) {
-        if (progress != nullptr && !sq_storage) {
-            (*progress)(0, "train_quantizer", 0, "", 0);
-            (*progress)(2, "train_quantizer", 0, "", 0);
-            (*progress)(0, "merge_partitions", partitions, "partitions", 0);
-        }
-        if (flat_storage) {
-            flat_rows.resize(data.n * dim);
-            for (std::size_t i = 0; i < data.n; ++i) {
-                std::memcpy(flat_rows.data() + i * dim, data.row(order[i]), dim * sizeof(float));
-            }
-        }
-        hnsw_build::Params params;
-        params.m = options.hnsw_m;
-        params.ef_construction = options.hnsw_ef_construction;
-        params.max_level = static_cast<std::uint16_t>(options.hnsw_max_level);
-        graphs.resize(partitions);
-        for (std::size_t p = 0; p < partitions; ++p) {
-            hnsw_build::Codes codes;
-            codes.n = lengths[p];
-            codes.dim = dim;
-            codes.dot = dot_metric;
-            if (flat_storage) {
-                codes.storage = hnsw_build::Storage::Flat;
-                codes.vectors = flat_rows.data() + offsets[p] * dim;
-            } else if (pq) {
-                codes.storage = hnsw_build::Storage::Pq;
-                codes.data = pq_rows.data() + offsets[p] * code_bytes;
-                codes.dim = code_bytes;
-                codes.pq_table = pq_table.data();
-                codes.m = m;
-                codes.nbits = options.num_bits;
-            } else {
-                codes.data = sq.data() + offsets[p] * dim;
-                codes.start = sq_start;
-                codes.end = sq_end;
-            }
-            graphs[p] = hnsw_build::build(codes, params);
-            if (progress != nullptr) {
-                (*progress)(1, "merge_partitions", 0, "", p + 1U);
+    if (model != nullptr && model->has_sq) {
+        sq_start = model->sq_start;
+        sq_end = model->sq_end;
+    } else {
+        sq_start = std::numeric_limits<double>::max();
+        sq_end = std::numeric_limits<double>::lowest();
+        for (const auto r : training_sample(std::size_t{options.sample_rate} * 256U)) {
+            const float* x = data.row(r);
+            for (std::size_t j = 0; j < dim; ++j) {
+                sq_start = std::min(sq_start, static_cast<double>(x[j]));
+                sq_end = std::max(sq_end, static_cast<double>(x[j]));
             }
         }
     }
-    if (!pq && !sq_storage && progress != nullptr) {
+    if (progress != nullptr) {
+        (*progress)(2, "train_quantizer", 0, "", 0);
+        (*progress)(0, "merge_partitions", partitions, "partitions", 0);
+    }
+    sq.resize(data.n * dim);
+    const double range = sq_end - sq_start;
+    parallel::for_each((data.n + 4095U) / 4096U, [&](std::size_t block) {
+        for (std::size_t i = block * 4096U; i < std::min(data.n, (block + 1U) * 4096U); ++i) {
+            const float* x = data.row(order[i]);
+            std::uint8_t* out = sq.data() + i * dim;
+            for (std::size_t j = 0; j < dim; ++j) {
+                const double s = range == 0.0 ? 0.0 : (static_cast<double>(x[j]) - sq_start) * 255.0 / range;
+                out[j] = !(s > 0.0) ? 0 : (s >= 255.0 ? 255 : static_cast<std::uint8_t>(s));
+            }
+        }
+    });
+}
+
+/// The storage partition `p`'s graph is built over: SQ codes, floats or PQ codes.
+hnsw_build::Codes VectorIndexBuild::graph_codes(std::size_t p) const {
+    hnsw_build::Codes c;
+    c.n = lengths[p];
+    c.dim = dim;
+    c.dot = dot_metric;
+    if (k.flat) {
+        c.storage = hnsw_build::Storage::Flat;
+        c.vectors = flat_rows.data() + offsets[p] * dim;
+    } else if (k.pq) {
+        c.storage = hnsw_build::Storage::Pq;
+        c.data = pq_rows.data() + offsets[p] * code_bytes;
+        c.dim = code_bytes;
+        c.pq_table = pq_table.data();
+        c.m = m;
+        c.nbits = options.num_bits;
+    } else {
+        c.data = sq.data() + offsets[p] * dim;
+        c.start = sq_start;
+        c.end = sq_end;
+    }
+    return c;
+}
+
+/// HNSW: each partition's graph over its storage.
+void VectorIndexBuild::build_graphs() {
+    if (progress != nullptr && !k.sq) {
         (*progress)(0, "train_quantizer", 0, "", 0);
         (*progress)(2, "train_quantizer", 0, "", 0);
         (*progress)(0, "merge_partitions", partitions, "partitions", 0);
     }
+    if (k.flat) {
+        flat_rows.resize(data.n * dim);
+        for (std::size_t i = 0; i < data.n; ++i) {
+            std::memcpy(flat_rows.data() + i * dim, data.row(order[i]), dim * sizeof(float));
+        }
+    }
+    hnsw_build::Params params;
+    params.m = options.hnsw_m;
+    params.ef_construction = options.hnsw_ef_construction;
+    params.max_level = static_cast<std::uint16_t>(options.hnsw_max_level);
+    graphs.resize(partitions);
+    for (std::size_t p = 0; p < partitions; ++p) {
+        graphs[p] = hnsw_build::build(graph_codes(p), params);
+        if (progress != nullptr) {
+            (*progress)(1, "merge_partitions", 0, "", p + 1U);
+        }
+    }
+}
 
-    // The files.
-    const auto uuid = target != nullptr && target->uuid != nullptr ? *target->uuid : new_uuid();
-    const auto dir = dataset_path / "_indices" / pb::uuid_string(uuid);
+bool VectorIndexBuild::fail(const std::string& why, std::string& error) const {
+    error = why;
+    index_location::remove_index_dir(dir);
+    return false;
+}
+
+/// auxiliary.idx's schema: the row ids and the storage (PQ codes, SQ codes, or the vectors).
+bool VectorIndexBuild::storage_schema(std::vector<ArrowSchema>& children, OwnedSchema& schema) const {
+    if (!scalar_schema("_rowid", NANOARROW_TYPE_UINT64, true, children[0])) {
+        return false;
+    }
+    bool ok = false;
+    if (k.pq) {
+        ok = fsl_schema("__pq_code", NANOARROW_TYPE_UINT8, static_cast<std::int64_t>(code_bytes), true, children[1]);
+    } else if (k.sq) {
+        ok = fsl_schema("__sq_code", NANOARROW_TYPE_UINT8, static_cast<std::int64_t>(dim), true, children[1]);
+    } else {
+        const ArrowType type = k.binary       ? NANOARROW_TYPE_UINT8
+                               : half_storage ? NANOARROW_TYPE_HALF_FLOAT
+                                              : NANOARROW_TYPE_FLOAT;
+        ok = fsl_schema("flat", type, static_cast<std::int64_t>(dim), false, children[1]);
+    }
+    return ok && table_schema(children, schema.s);
+}
+
+/// A flat index's vectors, grouped by partition: bytes (Hamming), float16 (a float16 multivector
+/// index) or float32.
+bool VectorIndexBuild::flat_values(ArrowArray& values) const {
+    const auto n = static_cast<std::int64_t>(data.n);
+    const auto width = static_cast<std::int64_t>(dim);
+    if (k.binary) {
+        std::vector<std::uint8_t> flat_bytes(data.n * dim);
+        for (std::size_t i = 0; i < data.n; ++i) {
+            std::memcpy(flat_bytes.data() + i * dim, binary_rows.row(order[i]), dim);
+        }
+        return fsl_array(NANOARROW_TYPE_UINT8, 1, flat_bytes.data(), n, width, values);
+    }
+    if (half_storage) {
+        std::vector<std::uint16_t> flat_half(data.n * dim);
+        for (std::size_t i = 0; i < data.n; ++i) {
+            for (std::size_t j = 0; j < dim; ++j) {
+                flat_half[i * dim + j] = float16_bits(data.row(order[i])[j]);
+            }
+        }
+        return fsl_array(NANOARROW_TYPE_HALF_FLOAT, 2, flat_half.data(), n, width, values);
+    }
+    std::vector<float> flat(data.n * dim);
+    for (std::size_t i = 0; i < data.n; ++i) {
+        std::memcpy(flat.data() + i * dim, data.row(order[i]), dim * sizeof(float));
+    }
+    return fsl_array(NANOARROW_TYPE_FLOAT, 4, flat.data(), n, width, values);
+}
+
+std::string VectorIndexBuild::storage_metadata() const {
+    if (k.pq) {
+        return "{\"codebook_position\":2,\"nbits\":" + std::to_string(options.num_bits) +
+               ",\"num_sub_vectors\":" + std::to_string(m) + ",\"dimension\":" + std::to_string(dim) +
+               ",\"codebook_tensor\":[],\"transposed\":" + (options.skip_transpose ? "false" : "true") + "}";
+    }
+    if (k.sq) {
+        return "{\"dim\":" + std::to_string(dim) + ",\"num_bits\":8,\"bounds\":{\"start\":" + json_double(sq_start) +
+               ",\"end\":" + json_double(sq_end) + "}}";
+    }
+    return "{\"dim\":" + std::to_string(dim) + "}";
+}
+
+/// auxiliary.idx: the rows, grouped by partition.
+bool VectorIndexBuild::write_storage(std::string& error) {
+    std::vector<ArrowSchema> children(2);
+    OwnedSchema schema;
+    if (!storage_schema(children, schema)) {
+        return fail("out of memory", error);
+    }
+    OwnedArray rowid;
+    OwnedArray values;
+    const auto n = static_cast<std::int64_t>(data.n);
+    bool ok = u64_array(sorted_ids, rowid.a);
+    if (ok && k.pq) {
+        ok = fsl_array(NANOARROW_TYPE_UINT8, 1, codes.data(), n, static_cast<std::int64_t>(code_bytes), values.a);
+    } else if (ok && k.sq) {
+        ok = fsl_array(NANOARROW_TYPE_UINT8, 1, sq.data(), n, static_cast<std::int64_t>(dim), values.a);
+    } else if (ok) {
+        ok = flat_values(values.a);
+    }
+    if (!ok) {
+        return fail("out of memory", error);
+    }
+    OwnedArray batch;
+    if (!struct_batch({&rowid.a, &values.a}, n, batch.a, error)) {
+        return fail(error, error);
+    }
+    LanceFileExtras extras;
+    extras.schema_metadata["lance:ivf"] = bytes_of("1");
+    extras.schema_metadata["distance_type"] = bytes_of(metric_name);
+    extras.schema_metadata["storage_metadata"] = bytes_of("[" + json_string(storage_metadata()) + "]");
+    extras.global_buffers.push_back(ivf_message(offsets, lengths, nullptr, nullptr));
+    if (k.pq) {
+        extras.global_buffers.push_back(half_storage ? tensor_message_half({nc, dim}, codebook)
+                                                     : tensor_message({nc, dim}, codebook));
+    }
+    if (!write_file(dir, "auxiliary.idx", schema.s, batch.a, extras, files, error)) {
+        return fail(error, error);
+    }
+    return true;
+}
+
+/// The files, under _indices/<uuid>/: auxiliary.idx (the rows' storage) and index.idx (the centroids,
+/// and HNSW's graphs).
+bool VectorIndexBuild::write_files(std::string& error) {
+    uuid = target != nullptr && target->uuid != nullptr ? *target->uuid : new_uuid();
+    dir = dataset_path / "_indices" / pb::uuid_string(uuid);
     if (!index_location::create_index_dir(dir, error)) {
         return false;
     }
-    const auto fail = [&](const std::string& why) {
-        error = why;
-        index_location::remove_index_dir(dir);
-        return false;
-    };
-    const std::string metric_name = vector_metric_name(options.metric);
-    std::vector<WrittenFile> files;
-    if (rq) {
+    metric_name = vector_metric_name(options.metric);
+    if (k.rq) {
         if (!write_rq_auxiliary(data, centroids, order, offsets, lengths, sorted_ids, rq_signs, options.num_bits,
                                 dot_metric, options.skip_transpose, metric_name, dir, files, error)) {
-            return fail(error);
+            return fail(error, error);
         }
-    } else {
-        // auxiliary.idx: the rows, grouped by partition.
-        std::vector<ArrowSchema> children(2);
-        OwnedSchema schema;
-        if (!scalar_schema("_rowid", NANOARROW_TYPE_UINT64, true, children[0]) ||
-            !(pq     ? fsl_schema("__pq_code", NANOARROW_TYPE_UINT8, static_cast<std::int64_t>(code_bytes), true,
-                                  children[1])
-              : sq_storage ? fsl_schema("__sq_code", NANOARROW_TYPE_UINT8, static_cast<std::int64_t>(dim), true, children[1])
-                     : fsl_schema("flat",
-                                  binary ? NANOARROW_TYPE_UINT8
-                                         : half_storage ? NANOARROW_TYPE_HALF_FLOAT : NANOARROW_TYPE_FLOAT,
-                                  static_cast<std::int64_t>(dim), false, children[1])) ||
-            !table_schema(children, schema.s)) {
-            return fail("out of memory");
-        }
-        OwnedArray rowid;
-        OwnedArray values;
-        std::vector<float> flat;
-        std::vector<std::uint16_t> flat_half;  // a float16 multivector index: the same values, as halffloat
-        std::vector<std::uint8_t> flat_bytes;  // a Hamming index: the rows' bytes, grouped by partition
-        if (flat_storage && binary) {
-            flat_bytes.resize(data.n * dim);
-            for (std::size_t i = 0; i < data.n; ++i) {
-                std::memcpy(flat_bytes.data() + i * dim, binary_rows.row(order[i]), dim);
-            }
-        } else if (flat_storage && half_storage) {
-            flat_half.resize(data.n * dim);
-            for (std::size_t i = 0; i < data.n; ++i) {
-                for (std::size_t j = 0; j < dim; ++j) {
-                    flat_half[i * dim + j] = float16_bits(data.row(order[i])[j]);
-                }
-            }
-        } else if (flat_storage) {
-            flat.resize(data.n * dim);
-            for (std::size_t i = 0; i < data.n; ++i) {
-                std::memcpy(flat.data() + i * dim, data.row(order[i]), dim * sizeof(float));
-            }
-        }
-        if (!u64_array(sorted_ids, rowid.a) ||
-            !(pq     ? fsl_array(NANOARROW_TYPE_UINT8, 1, codes.data(), static_cast<std::int64_t>(data.n),
-                                 static_cast<std::int64_t>(code_bytes), values.a)
-              : sq_storage ? fsl_array(NANOARROW_TYPE_UINT8, 1, sq.data(), static_cast<std::int64_t>(data.n),
-                                 static_cast<std::int64_t>(dim), values.a)
-                     : binary ? fsl_array(NANOARROW_TYPE_UINT8, 1, flat_bytes.data(), static_cast<std::int64_t>(data.n),
-                                          static_cast<std::int64_t>(dim), values.a)
-                     : half_storage
-                         ? fsl_array(NANOARROW_TYPE_HALF_FLOAT, 2, flat_half.data(), static_cast<std::int64_t>(data.n),
-                                     static_cast<std::int64_t>(dim), values.a)
-                         : fsl_array(NANOARROW_TYPE_FLOAT, 4, flat.data(), static_cast<std::int64_t>(data.n),
-                                     static_cast<std::int64_t>(dim), values.a))) {
-            return fail("out of memory");
-        }
-        OwnedArray batch;
-        if (!struct_batch({&rowid.a, &values.a}, static_cast<std::int64_t>(data.n), batch.a, error)) {
-            return fail(error);
-        }
-        LanceFileExtras extras;
-        extras.schema_metadata["lance:ivf"] = bytes_of("1");
-        extras.schema_metadata["distance_type"] = bytes_of(metric_name);
-        std::string storage;
-        if (pq) {
-            storage = "{\"codebook_position\":2,\"nbits\":" + std::to_string(options.num_bits) +
-                      ",\"num_sub_vectors\":" + std::to_string(m) + ",\"dimension\":" + std::to_string(dim) +
-                      ",\"codebook_tensor\":[],\"transposed\":" + (options.skip_transpose ? "false" : "true") + "}";
-        } else if (sq_storage) {
-            storage = "{\"dim\":" + std::to_string(dim) + ",\"num_bits\":8,\"bounds\":{\"start\":" +
-                      json_double(sq_start) + ",\"end\":" + json_double(sq_end) + "}}";
-        } else {
-            storage = "{\"dim\":" + std::to_string(dim) + "}";
-        }
-        extras.schema_metadata["storage_metadata"] = bytes_of("[" + json_string(storage) + "]");
-        extras.global_buffers.push_back(ivf_message(offsets, lengths, nullptr, nullptr));
-        if (pq) {
-            extras.global_buffers.push_back(half_storage ? tensor_message_half({nc, dim}, codebook)
-                                                         : tensor_message({nc, dim}, codebook));
-        }
-        if (!write_file(dir, "auxiliary.idx", schema.s, batch.a, extras, files, error)) {
-            return fail(error);
-        }
+    } else if (!write_storage(error)) {
+        return false;
     }
-    if (hnsw) {
-        // index.idx: the graphs, partition after partition, each level after level (a row per node
-        // on the level: its id, neighbours and their distances); the centroids.
-        std::vector<std::uint32_t> vector_ids;
-        std::vector<std::int32_t> list_offsets{0};
-        std::vector<std::uint32_t> neighbor_ids;
-        std::vector<float> neighbor_dists;
-        std::vector<std::uint64_t> graph_offsets(partitions, 0);
-        std::vector<std::uint64_t> graph_lengths(partitions, 0);
-        std::string hnsw_list = "[";
-        for (std::size_t p = 0; p < partitions; ++p) {
-            const auto& g = graphs[p];
-            graph_offsets[p] = vector_ids.size();
-            std::string level_offsets = "[0";
-            std::uint64_t at = 0;
-            for (std::size_t level = 0; level < g.level_count.size(); ++level) {
-                for (std::size_t i = 0; i < g.nodes.size(); ++i) {
-                    if (level >= g.nodes[i].size()) {
-                        continue;
-                    }
-                    vector_ids.push_back(static_cast<std::uint32_t>(i));
-                    for (const auto& e : g.nodes[i][level]) {
-                        neighbor_ids.push_back(e.id);
-                        neighbor_dists.push_back(e.dist);
-                    }
-                    if (neighbor_ids.size() > static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max())) {
-                        return fail("vector index: an HNSW graph with more than 2^31 edges");
-                    }
-                    list_offsets.push_back(static_cast<std::int32_t>(neighbor_ids.size()));
-                }
-                at += g.level_count[level];
-                level_offsets += "," + std::to_string(at);
-            }
-            graph_lengths[p] = vector_ids.size() - graph_offsets[p];
-            const std::string meta = "{\"entry_point\":" + std::to_string(g.entry_point) +
-                                     ",\"params\":{\"max_level\":" + std::to_string(options.hnsw_max_level) +
-                                     ",\"m\":" + std::to_string(options.hnsw_m) +
-                                     ",\"ef_construction\":" + std::to_string(options.hnsw_ef_construction) +
-                                     ",\"prefetch_distance\":2},\"level_offsets\":" + level_offsets + "]}";
-            hnsw_list += (p == 0U ? "" : ",") + json_string(meta);
-        }
-        hnsw_list += "]";
-        std::vector<ArrowSchema> children(3);
-        OwnedSchema schema;
-        OwnedArray ids_array;
-        OwnedArray neighbors_array;
-        OwnedArray dists_array;
-        OwnedArray batch;
-        std::string ignored;
-        if (!scalar_schema("__vector_id", NANOARROW_TYPE_UINT32, true, children[0]) ||
-            !list_schema("__neighbors", NANOARROW_TYPE_UINT32, children[1]) ||
-            !list_schema("_distance", NANOARROW_TYPE_FLOAT, children[2]) || !table_schema(children, schema.s) ||
-            !arrow_owned::uint_array(NANOARROW_TYPE_UINT32, vector_ids.data(),
-                                     static_cast<std::int64_t>(vector_ids.size()), 4, ids_array.a, ignored) ||
-            !list_array(NANOARROW_TYPE_UINT32, 4, list_offsets, neighbor_ids.data(), neighbors_array.a) ||
-            !list_array(NANOARROW_TYPE_FLOAT, 4, list_offsets, neighbor_dists.data(), dists_array.a) ||
-            !struct_batch({&ids_array.a, &neighbors_array.a, &dists_array.a},
-                          static_cast<std::int64_t>(vector_ids.size()), batch.a, error)) {
-            return fail(error.empty() ? "out of memory" : error);
-        }
-        LanceFileExtras extras;
-        extras.schema_metadata["lance:hnsw"] = bytes_of(hnsw_list);
-        extras.schema_metadata["lance:index"] =
-            bytes_of("{\"type\":\"" + options.type + "\",\"distance_type\":\"" + metric_name + "\"}");
-        extras.schema_metadata["lance:ivf"] = bytes_of("1");
-        const auto tensor = half_storage ? tensor_message_half({partitions, dim}, centroids)
-                                         : tensor_message({partitions, dim}, centroids);
-        extras.global_buffers.push_back(ivf_message(graph_offsets, graph_lengths, &tensor, &loss));
-        if (!write_file(dir, "index.idx", schema.s, batch.a, extras, files, error)) {
-            return fail(error);
-        }
-    } else {
-        // index.idx: no rows; the centroids.
-        std::vector<ArrowSchema> children(1);
-        OwnedSchema schema;
-        OwnedArray marker;
-        OwnedArray batch;
-        if (!scalar_schema("__flat_marker", NANOARROW_TYPE_UINT64, false, children[0]) ||
-            !table_schema(children, schema.s) || !u64_array({}, marker.a) ||
-            !struct_batch({&marker.a}, 0, batch.a, error)) {
-            return fail(error.empty() ? "out of memory" : error);
-        }
-        LanceFileExtras extras;
-        std::string flat_list = "[";
-        for (std::size_t p = 0; p < partitions; ++p) {
-            flat_list += p == 0U ? "\"\"" : ",\"\"";
-        }
-        extras.schema_metadata["lance:flat"] = bytes_of(flat_list + "]");
-        extras.schema_metadata["lance:index"] =
-            bytes_of("{\"type\":\"" + options.type + "\",\"distance_type\":\"" + metric_name + "\"}");
-        extras.schema_metadata["lance:ivf"] = bytes_of("1");
-        const auto tensor = binary ? tensor_message_bytes({partitions, dim}, binary_centroids)
-                                   : half_storage ? tensor_message_half({partitions, dim}, centroids)
-                                                  : tensor_message({partitions, dim}, centroids);
-        const std::vector<std::uint64_t> zeros(partitions, 0);
-        extras.global_buffers.push_back(ivf_message(zeros, zeros, &tensor, &loss));
-        if (!write_file(dir, "index.idx", schema.s, batch.a, extras, files, error)) {
-            return fail(error);
-        }
-    }
+    return k.hnsw ? write_graph_file(error) : write_centroid_file(error);
+}
 
-    // The manifest entry: VectorIndexDetails { metric_type, target_partition_size, pq | flat, hints }.
-    std::vector<std::uint8_t> details;
-    if (options.metric != VectorMetric::L2) {
-        put_key(details, 1, 0);
-        put_varint(details, options.metric == VectorMetric::Cosine  ? 1U
-                            : options.metric == VectorMetric::Hamming ? 3U
-                                                                      : 2U);
+/// index.idx's rows: the graphs, partition after partition, each level after level (a row per node on
+/// the level: its id, neighbours and their distances); `lance:hnsw` the graphs' metadata.
+struct GraphRows {
+    std::vector<std::uint32_t> vector_ids;
+    std::vector<std::int32_t> list_offsets{0};
+    std::vector<std::uint32_t> neighbor_ids;
+    std::vector<float> neighbor_dists;
+    std::vector<std::uint64_t> offsets;
+    std::vector<std::uint64_t> lengths;
+    std::string hnsw_list = "[";
+};
+
+/// One graph's rows into `out`; its level offsets returned. False past 2^31 edges.
+bool add_graph_rows(const hnsw_build::Graph& g, GraphRows& out, std::string& level_offsets) {
+    level_offsets = "[0";
+    std::uint64_t at = 0;
+    for (std::size_t level = 0; level < g.level_count.size(); ++level) {
+        for (std::size_t i = 0; i < g.nodes.size(); ++i) {
+            if (level >= g.nodes[i].size()) {
+                continue;
+            }
+            out.vector_ids.push_back(static_cast<std::uint32_t>(i));
+            for (const auto& e : g.nodes[i][level]) {
+                out.neighbor_ids.push_back(e.id);
+                out.neighbor_dists.push_back(e.dist);
+            }
+            if (out.neighbor_ids.size() > static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max())) {
+                return false;
+            }
+            out.list_offsets.push_back(static_cast<std::int32_t>(out.neighbor_ids.size()));
+        }
+        at += g.level_count[level];
+        level_offsets += "," + std::to_string(at);
     }
-    if (!options.num_partitions) {
-        put_key(details, 2, 0);
-        put_varint(details, options.target_partition_size.value_or(default_partition_size(options.type)));
+    return true;
+}
+
+/// index.idx for HNSW: the graphs; the centroids.
+bool VectorIndexBuild::write_graph_file(std::string& error) {
+    GraphRows rows;
+    rows.offsets.assign(partitions, 0);
+    rows.lengths.assign(partitions, 0);
+    for (std::size_t p = 0; p < partitions; ++p) {
+        const auto& g = graphs[p];
+        rows.offsets[p] = rows.vector_ids.size();
+        std::string level_offsets;
+        if (!add_graph_rows(g, rows, level_offsets)) {
+            return fail("vector index: an HNSW graph with more than 2^31 edges", error);
+        }
+        rows.lengths[p] = rows.vector_ids.size() - rows.offsets[p];
+        const std::string meta = "{\"entry_point\":" + std::to_string(g.entry_point) +
+                                 ",\"params\":{\"max_level\":" + std::to_string(options.hnsw_max_level) +
+                                 ",\"m\":" + std::to_string(options.hnsw_m) +
+                                 ",\"ef_construction\":" + std::to_string(options.hnsw_ef_construction) +
+                                 ",\"prefetch_distance\":2},\"level_offsets\":" + level_offsets + "]}";
+        rows.hnsw_list += (p == 0U ? "" : ",") + json_string(meta);
     }
-    if (hnsw) {
+    rows.hnsw_list += "]";
+    std::vector<ArrowSchema> children(3);
+    OwnedSchema schema;
+    OwnedArray ids_array;
+    OwnedArray neighbors_array;
+    OwnedArray dists_array;
+    OwnedArray batch;
+    std::string ignored;
+    const auto count = static_cast<std::int64_t>(rows.vector_ids.size());
+    if (!scalar_schema("__vector_id", NANOARROW_TYPE_UINT32, true, children[0]) ||
+        !list_schema("__neighbors", NANOARROW_TYPE_UINT32, children[1]) ||
+        !list_schema("_distance", NANOARROW_TYPE_FLOAT, children[2]) || !table_schema(children, schema.s) ||
+        !arrow_owned::uint_array(NANOARROW_TYPE_UINT32, rows.vector_ids.data(), count, 4, ids_array.a, ignored) ||
+        !list_array(NANOARROW_TYPE_UINT32, 4, rows.list_offsets, rows.neighbor_ids.data(), neighbors_array.a) ||
+        !list_array(NANOARROW_TYPE_FLOAT, 4, rows.list_offsets, rows.neighbor_dists.data(), dists_array.a) ||
+        !struct_batch({&ids_array.a, &neighbors_array.a, &dists_array.a}, count, batch.a, error)) {
+        return fail(error.empty() ? "out of memory" : error, error);
+    }
+    LanceFileExtras extras;
+    extras.schema_metadata["lance:hnsw"] = bytes_of(rows.hnsw_list);
+    extras.schema_metadata["lance:index"] =
+        bytes_of("{\"type\":\"" + options.type + "\",\"distance_type\":\"" + metric_name + "\"}");
+    extras.schema_metadata["lance:ivf"] = bytes_of("1");
+    const auto tensor = half_storage ? tensor_message_half({partitions, dim}, centroids)
+                                     : tensor_message({partitions, dim}, centroids);
+    extras.global_buffers.push_back(ivf_message(rows.offsets, rows.lengths, &tensor, &loss));
+    if (!write_file(dir, "index.idx", schema.s, batch.a, extras, files, error)) {
+        return fail(error, error);
+    }
+    return true;
+}
+
+/// index.idx for a flat sub-index: no rows; the centroids.
+bool VectorIndexBuild::write_centroid_file(std::string& error) {
+    std::vector<ArrowSchema> children(1);
+    OwnedSchema schema;
+    OwnedArray marker;
+    OwnedArray batch;
+    if (!scalar_schema("__flat_marker", NANOARROW_TYPE_UINT64, false, children[0]) ||
+        !table_schema(children, schema.s) || !u64_array({}, marker.a) || !struct_batch({&marker.a}, 0, batch.a, error)) {
+        return fail(error.empty() ? "out of memory" : error, error);
+    }
+    LanceFileExtras extras;
+    std::string flat_list = "[";
+    for (std::size_t p = 0; p < partitions; ++p) {
+        flat_list += p == 0U ? "\"\"" : ",\"\"";
+    }
+    extras.schema_metadata["lance:flat"] = bytes_of(flat_list + "]");
+    extras.schema_metadata["lance:index"] =
+        bytes_of("{\"type\":\"" + options.type + "\",\"distance_type\":\"" + metric_name + "\"}");
+    extras.schema_metadata["lance:ivf"] = bytes_of("1");
+    const auto tensor = k.binary       ? tensor_message_bytes({partitions, dim}, binary_centroids)
+                        : half_storage ? tensor_message_half({partitions, dim}, centroids)
+                                       : tensor_message({partitions, dim}, centroids);
+    const std::vector<std::uint64_t> zeros(partitions, 0);
+    extras.global_buffers.push_back(ivf_message(zeros, zeros, &tensor, &loss));
+    if (!write_file(dir, "index.idx", schema.s, batch.a, extras, files, error)) {
+        return fail(error, error);
+    }
+    return true;
+}
+
+/// VectorIndexDetails' sub-index and storage: hnsw, then pq | sq | rq | flat.
+void VectorIndexBuild::put_quantizer_details(std::vector<std::uint8_t>& details) const {
+    if (k.hnsw) {
         std::vector<std::uint8_t> hnsw_details;  // HnswParameters { max_connections, construction_ef, max_level }
         put_key(hnsw_details, 1, 0);
         put_varint(hnsw_details, options.hnsw_m);
@@ -2367,52 +2572,75 @@ bool create_vector_index(const std::filesystem::path& dataset_path, const std::s
         put_varint(hnsw_details, options.hnsw_max_level);
         put_bytes(details, 3, hnsw_details.data(), hnsw_details.size());
     }
-    if (pq) {
-        std::vector<std::uint8_t> pq_details;
-        put_key(pq_details, 1, 0);
-        put_varint(pq_details, options.num_bits);
-        put_key(pq_details, 2, 0);
-        put_varint(pq_details, m);
-        put_bytes(details, 4, pq_details.data(), pq_details.size());
-    } else if (sq_storage) {
-        std::vector<std::uint8_t> sq_details;  // ScalarQuantization { num_bits }
-        put_key(sq_details, 1, 0);
-        put_varint(sq_details, 8U);
-        put_bytes(details, 5, sq_details.data(), sq_details.size());
-    } else if (rq) {
-        std::vector<std::uint8_t> rq_details;  // RabitQuantization { num_bits }
-        put_key(rq_details, 1, 0);
-        put_varint(rq_details, options.num_bits);
-        put_bytes(details, 6, rq_details.data(), rq_details.size());
+    std::vector<std::uint8_t> sub;
+    if (k.pq) {
+        put_key(sub, 1, 0);
+        put_varint(sub, options.num_bits);
+        put_key(sub, 2, 0);
+        put_varint(sub, m);
+        put_bytes(details, 4, sub.data(), sub.size());
+    } else if (k.sq) {
+        put_key(sub, 1, 0);  // ScalarQuantization { num_bits }
+        put_varint(sub, 8U);
+        put_bytes(details, 5, sub.data(), sub.size());
+    } else if (k.rq) {
+        put_key(sub, 1, 0);  // RabitQuantization { num_bits }
+        put_varint(sub, options.num_bits);
+        put_bytes(details, 6, sub.data(), sub.size());
     } else {
         put_bytes(details, 8, nullptr, 0);
     }
+}
+
+/// VectorIndexDetails' hints: the build parameters, as pylance stores them.
+void VectorIndexBuild::put_hints(std::vector<std::uint8_t>& details) const {
     const auto hint = [&](const std::string& key, const std::string& value) {
         std::vector<std::uint8_t> entry;
         put_bytes(entry, 1, key.data(), key.size());
         put_bytes(entry, 2, value.data(), value.size());
         put_bytes(details, 9, entry.data(), entry.size());
     };
-    if (hnsw) {
+    if (k.hnsw) {
         hint("lance.hnsw.prefetch_distance", "2");
     }
     hint("lance.ivf.max_iters", std::to_string(options.max_iters));
     hint("lance.ivf.sample_rate", std::to_string(options.sample_rate));
-    if (rq) {
+    if (k.rq) {
         hint("lance.skip_transpose", options.skip_transpose ? "true" : "false");
     }
-    if (pq) {
+    if (k.pq) {
         hint("lance.pq.max_iters", std::to_string(options.max_iters));
         hint("lance.pq.sample_rate", std::to_string(options.sample_rate));
         hint("lance.pq.kmeans_redos", "1");
     }
-    if (sq_storage) {
+    if (k.sq) {
         hint("lance.sq.sample_rate", std::to_string(options.sample_rate));
     }
     if (options.skip_transpose) {  // as pylance stores it; its default ("false") is not written here
         hint("lance.skip_transpose", "true");
     }
+}
 
+/// The manifest entry's VectorIndexDetails { metric_type, target_partition_size, pq | flat, hints }.
+std::vector<std::uint8_t> VectorIndexBuild::details_message() const {
+    std::vector<std::uint8_t> details;
+    if (options.metric != VectorMetric::L2) {
+        put_key(details, 1, 0);
+        put_varint(details, options.metric == VectorMetric::Cosine    ? 1U
+                            : options.metric == VectorMetric::Hamming ? 3U
+                                                                      : 2U);
+    }
+    if (!options.num_partitions) {
+        put_key(details, 2, 0);
+        put_varint(details, options.target_partition_size.value_or(default_partition_size(options.type)));
+    }
+    put_quantizer_details(details);
+    put_hints(details);
+    return details;
+}
+
+/// The fragments the entry claims: the segment's, else every fragment of the version.
+std::vector<std::uint32_t> VectorIndexBuild::covered_fragments() const {
     std::vector<std::uint32_t> fragment_ids;
     if (target != nullptr && (target->coverage != nullptr || target->fragments != nullptr)) {
         for (const auto id : target->coverage != nullptr ? *target->coverage : *target->fragments) {
@@ -2424,6 +2652,28 @@ bool create_vector_index(const std::filesystem::path& dataset_path, const std::s
         }
     }
     std::sort(fragment_ids.begin(), fragment_ids.end());
+    return fragment_ids;
+}
+
+void VectorIndexBuild::report_written() const {
+    if (progress == nullptr) {
+        return;
+    }
+    if (!k.hnsw) {  // the files hold every partition: each is reported once they are written
+        for (std::size_t p = 1; p <= partitions; ++p) {
+            (*progress)(1, "merge_partitions", partitions, "partitions", p);
+        }
+        (*progress)(2, "merge_partitions", partitions, "partitions", partitions);
+    } else {
+        (*progress)(2, "merge_partitions", 0, "", 0);
+    }
+}
+
+/// The manifest entry: returned for a segment, else committed in a new version (an index of the same
+/// name replaced).
+bool VectorIndexBuild::commit_entry(std::uint64_t& new_version, std::string& error) {
+    std::vector<std::uint8_t> details = details_message();
+    const std::vector<std::uint32_t> fragment_ids = covered_fragments();
     std::vector<pb::IndexMetadata::File> index_files;
     for (const auto& f : files) {
         index_files.push_back({f.name, f.size});
@@ -2434,16 +2684,7 @@ bool create_vector_index(const std::filesystem::path& dataset_path, const std::s
     if (inputs.details != nullptr) {
         details = *inputs.details;
     }
-    if (progress != nullptr) {
-        if (!hnsw) {  // the files hold every partition: each is reported once they are written
-            for (std::size_t p = 1; p <= partitions; ++p) {
-                (*progress)(1, "merge_partitions", partitions, "partitions", p);
-            }
-            (*progress)(2, "merge_partitions", partitions, "partitions", partitions);
-        } else {
-            (*progress)(2, "merge_partitions", 0, "", 0);
-        }
-    }
+    report_written();
     auto entry = pb::make_index_metadata(uuid, {field->id}, name, version, fragment_ids,
                                          "/lance.index.pb.VectorIndexDetails", 1, static_cast<std::uint64_t>(now),
                                          index_files, details);
@@ -2451,7 +2692,7 @@ bool create_vector_index(const std::filesystem::path& dataset_path, const std::s
         *target->out = std::move(entry);
         return true;
     }
-    if (existing != manifest.indices.end()) {
+    if (name_taken) {
         manifest.indices.erase(std::remove_if(manifest.indices.begin(), manifest.indices.end(),
                                               [&](const pb::IndexMetadata& i) { return i.name == name; }),
                                manifest.indices.end());
@@ -2462,6 +2703,98 @@ bool create_vector_index(const std::filesystem::path& dataset_path, const std::s
         return false;
     }
     return true;
+}
+
+/// The options and the column checked, the vectors read, the partition count chosen, the generator seeded.
+bool VectorIndexBuild::prepare(std::string& error) {
+    const ArrowSchema* type = nullptr;
+    if (!vector_kind_of(options, k, error) || !load_dataset(error) || !scan_column(type, error) ||
+        !unwrap_multivector(type, error) || !check_column_type(type, error) || !check_model_shape(error) ||
+        !check_quantizer_shape(error) || !collect_vectors(error) || !choose_partitions(error)) {
+        return false;
+    }
+    rng.seed(options.seed.value_or(std::random_device{}() ^
+                                   static_cast<std::uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count())));
+    if (!make_rq_signs(error)) {
+        return false;
+    }
+    dot_metric = options.metric == VectorMetric::Dot;
+    return true;
+}
+
+/// The IVF centroids (and PQ codebook) trained, every vector labelled with its partition and the rows
+/// grouped by partition. False when the build ends here: training alone, or a delta that only plans.
+bool VectorIndexBuild::train_and_assign() {
+    index_build::stage(progress, "train_ivf", options.max_iters, "iterations", [&] {
+        train_centroids();
+        return true;
+    });
+    if (trained != nullptr) {
+        record_trained();
+        if (!k.pq) {
+            return false;
+        }
+    }
+    // A Hamming index keeps its partitions as they are: Lance's split and join are float k-means.
+    // A delta_base build only plans (with rebalance_target as the target size); it never adjusts its own rows.
+    rebalance = model != nullptr && inputs.rebalance_target != 0U && !k.binary && inputs.delta_base == nullptr;
+    if (rebalance) {
+        shuffle();
+    }
+    if (k.pq) {
+        train_codebook();
+    }
+    if (!rebalance) {
+        shuffle();
+    }
+    if (delta_plan_only()) {
+        return false;
+    }
+    group_by_partition();
+    if (k.pq && trained != nullptr) {
+        trained->codebook = codebook;
+        trained->has_codebook = true;
+        return false;
+    }
+    return true;
+}
+
+/// Each row's storage (PQ or SQ codes) and each partition's HNSW graph.
+void VectorIndexBuild::encode_storage() {
+    if (k.pq) {
+        encode_pq();
+    }
+    if (k.sq) {
+        encode_sq();
+    }
+    if (k.hnsw) {
+        build_graphs();
+    }
+    if (!k.pq && !k.sq && progress != nullptr) {
+        (*progress)(0, "train_quantizer", 0, "", 0);
+        (*progress)(2, "train_quantizer", 0, "", 0);
+        (*progress)(0, "merge_partitions", partitions, "partitions", 0);
+    }
+}
+
+bool VectorIndexBuild::run(std::uint64_t& new_version, std::string& error) {
+    if (!prepare(error)) {
+        return false;
+    }
+    if (!train_and_assign()) {
+        return true;
+    }
+    encode_storage();
+    return write_files(error) && commit_entry(new_version, error);
+}
+
+bool create_vector_index(const std::filesystem::path& dataset_path, const std::string& column,
+                         const VectorIndexOptions& given, const index_build::SegmentTarget* target,
+                         const index_build::VectorSegmentInputs& inputs, std::uint64_t& new_version,
+                         std::string& error) {
+    error.clear();
+    VectorIndexBuild build(dataset_path, column, given, target, inputs);
+    return build.run(new_version, error);
 }
 
 }  // namespace
