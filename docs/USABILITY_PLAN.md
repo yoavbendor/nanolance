@@ -252,6 +252,26 @@ Progress:
   the model's bit width and coverage as the options do). Cost: those builds, 15.634 G → 15.628 G
   instructions. Full pytest 5408 passed, 24 skipped (optional dependencies).
   Budget 328 → 327.
+- [x] 2026-12-09 `dataset_nearest` (`src/index/vector/vector_search.cpp`, 363 lines, cc 121): a
+  `NearestSearch` whose `run` is the steps of a search -- open (manifest, the column's type through a
+  dotted path, multivector or binary), check the key, gather the column's segments and the chosen
+  ones, load them (or say why the index is not used), then the exact search or the index search
+  (each segment's row mask, the multivector XTR or per-segment search with refine, the unindexed
+  fragments), then the post-filter. Same results: 1,325 searches (every index type and metric,
+  binary, multivector and nested columns, appended, deleted and overlaid fragments, delta indexes,
+  chosen and broken segments, pre- and post-filters, refine, fast_search, use_index=False, distance
+  bounds, row-address allow lists, the error cases) with 1 and 8 threads; 1,872 more (float16 indexes
+  pylance built, PQ deltas, two named indexes on one column, two broken segments, a segment whose
+  every fragment is overlaid, index-cache counts); and 56 direct C++ calls with the inputs Python
+  refuses first (empty key, several keys, wrong sizes, k=0, non-float lists) -- row ids, distances,
+  plan lines and error texts identical. Breaking steps: 53 mutations, 40 change results (7 of them
+  seen only by the direct calls). Not yet shown: 6 whose first form did not compile, rewritten and to
+  be rerun; 4 the larger corpus was built for and not yet rerun (a second segment's load failure,
+  dropping the failed segments, an empty segment limit, the merged-candidate cut); and 3 with no
+  visible effect today (a one-row-longer mask; the binary/hamming index check, which no writer can
+  reach; the nested-path walk, which gives the same type when the nested and top-level columns have
+  the same shape). Cost: the direct calls, 52.76 M → 52.65 M instructions. ctest 187/187; full
+  pytest 5408 passed, 24 skipped (optional dependencies), S3 included. Budget 327 → 326.
 
 ## Phase 4: examples that check themselves
 
