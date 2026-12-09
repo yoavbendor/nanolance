@@ -199,6 +199,28 @@ Progress:
   bss-zstd skip 9, incompressible integers 12, RLE 23, encoding knobs 30, own codec with nulls 4,
   constant 6, float bitpacking 1, dictionary+RLE 4, FSST 8). Full pytest 5407 passed, 24 skipped
   (optional dependencies); ctest 187 normally and under the stress settings. Budget 331 → 330.
+- [x] 2026-12-09 `build_batch_from_schema` (`src/scan/lance_table_reader.cpp`, 465 lines, cc 127): a
+  30-line function over a `PlanCollector` (list, struct, leaf, fixed_size_list of structs, each leaf's
+  kind) and two fill paths, bulk (per leaf: fixed_size_list layers, nested nodes, validity, values) and
+  row by row. Same reads: 250 datasets, every Arrow IPC hash and error text identical. Each step shown
+  to be reached by breaking it (nested fixed_size_list validity: 5 reads changed, 27 pytest failures;
+  fixed_size_list element validity 10 and 24; dictionary columns 5 and 31; fixed_size_list-of-struct
+  layers 10 failures; blob locations 31 failures). Full pytest 5407 passed; under 8 threads and 1 KiB
+  morsels 5401 passed; ctest 187 both ways. Cost: the whole read call over 150 datasets, 644.10 M →
+  644.12 M instructions. Budget 330 → 329.
+  Found on the way: no test reaches the row-by-row path at all (making it fail outright fails no C++
+  or Python test), so its null handling and its two refusals are unchecked; the split moved that code
+  unchanged.
+- [x] 2026-12-09 `eval` (`src/expr/expr.cpp`, 332 lines, cc 168): now a 39-line dispatch over the
+  operator, one helper per kind (AND, OR, NOT, comparisons, IS TRUE/FALSE, IN, BETWEEN, LIKE,
+  negation, concatenation, CAST) and per function family (regexp, coalesce, and_/or_/equal, the
+  array_has family, abs, the string functions). The dispatch stays on the budget list (cc 35: one per
+  `case`), as a dispatch table may. Same results: 250 filters and projections over every operator and
+  function, error texts included, identical before and after; each helper shown to be reached by
+  breaking it (21 mutations, each changing 1 to 10 results; three first changed nothing and showed
+  the corpus lacked a case -- nulls on different rows, a case-sensitive NOT ILIKE -- which it now
+  has). Cost: row-wise evaluation over that set, 101.40 M → 100.91 M instructions (projections) and
+  45.99 M → 45.49 M (filters).
 
 ## Phase 4: examples that check themselves
 

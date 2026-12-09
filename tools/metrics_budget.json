@@ -582,8 +582,8 @@
    "cc": 64
   },
   "src/expr/expr.cpp::eval": {
-   "lines": 332,
-   "cc": 168
+   "lines": 39,
+   "cc": 35
   },
   "src/expr/expr.cpp::eval_json": {
    "lines": 185,
@@ -1136,10 +1136,6 @@
   "src/scan/lance_table_reader.cpp::apply_fragment_overlays": {
    "lines": 70,
    "cc": 21
-  },
-  "src/scan/lance_table_reader.cpp::build_batch_from_schema": {
-   "lines": 465,
-   "cc": 127
   },
   "src/scan/lance_table_reader.cpp::fill_dictionary_column": {
    "lines": 130,
