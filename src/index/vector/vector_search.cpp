@@ -3084,17 +3084,106 @@ bool xtr_search(const NearestQuery& q, const std::vector<std::shared_ptr<const I
     return true;
 }
 
-bool dataset_nearest(const std::filesystem::path& dataset_path, const NearestQuery& query, NearestResult& out,
-                     std::string& error) {
-    out = NearestResult{};
-    error.clear();
-    NearestQuery q = query;  // f16_column is set below, from the column's type
+namespace {
+
+// The schema child at a dotted path ("a.b.c"), or nullptr.
+const ArrowSchema* column_at(const ArrowSchema& schema, const std::string& path) {
+    const ArrowSchema* column = nullptr;
+    const ArrowSchema* level = &schema;
+    std::size_t at = 0;
+    while (level != nullptr) {
+        const auto dot_at = path.find('.', at);
+        const auto name = path.substr(at, dot_at == std::string::npos ? std::string::npos : dot_at - at);
+        const int i = child_index(*level, name);
+        if (i < 0) {
+            return nullptr;
+        }
+        column = level->children[i];
+        if (dot_at == std::string::npos) {
+            break;
+        }
+        level = column;
+        at = dot_at + 1U;
+    }
+    return column;
+}
+
+// A multivector column is a list of fixed-size lists: the vectors are the inner lists'.
+bool is_multivector(const ArrowSchema* column) {
+    return column != nullptr && column->format != nullptr && std::string(column->format) == "+l" &&
+           column->n_children == 1 && column->children[0]->format != nullptr &&
+           std::string(column->children[0]->format).rfind("+w:", 0) == 0;
+}
+
+// The format of the vectors' lists and of their items ("" where there is none).
+std::pair<std::string, std::string> list_formats(const ArrowSchema* vectors) {
+    std::string format = vectors == nullptr || vectors->format == nullptr ? "" : vectors->format;
+    std::string item = vectors == nullptr || vectors->n_children != 1 || vectors->children[0]->format == nullptr
+                           ? ""
+                           : vectors->children[0]->format;
+    return {format, item};
+}
+
+// One nearest-neighbour search, step by step: the column, the query key, the index segments, then an
+// exact search or a search of the segments, then the post-filter.
+struct NearestSearch {
+    const std::filesystem::path& dataset_path;
+    NearestQuery q;  // f16_column is set from the column's type
+    NearestResult& out;
+    std::string& error;
+
+    pb::Manifest manifest;
+    std::uint64_t version = 0;
+    std::size_t dim = 0;
+    bool f32_column = false;
+    bool binary = false;  // a uint8 column: binary vectors, searched by Hamming distance
+    bool multi = false;   // a list of fixed-size lists: a multivector column (multivec_distance)
+    std::vector<std::uint8_t> binary_key;
+    std::int32_t fid = 0;
+    std::vector<const pb::IndexMetadata*> segments;  // the column's vector index segments
+    std::string index_name;
+    bool chosen = false;  // segments named by the query (with_index_segments)
+    std::vector<std::shared_ptr<const IvfIndex>> loaded;
+    std::string not_used;  // why the index was not used
+    VectorMetric metric = VectorMetric::L2;
+    const char* metric_name = "";
+    RowIdToAddress resolver;  // stable row ids: what the index holds are ids
+    std::vector<Candidate> hits;
+
+    NearestSearch(const std::filesystem::path& path, const NearestQuery& query, NearestResult& result,
+                  std::string& err)
+        : dataset_path(path), q(query), out(result), error(err) {}
+
+    const std::vector<std::uint8_t>* binary_query() const { return binary ? &binary_key : nullptr; }
+
+    bool open();
+    bool resolve_column(ArrowSchema& schema);
+    bool check_key();
+    bool read_binary_key();
+    void gather_segments();
+    bool check_chosen();
+    std::string missing_segments(const std::set<std::array<std::uint8_t, 16>>& wanted) const;
+    bool load_segment(const pb::IndexMetadata& s);
+    bool load_segments();
+    bool exact_search();
+    bool build_mask(const pb::IndexMetadata& segment, RowMask& mask, std::set<std::uint32_t>& covered);
+    bool mask_rows(const std::vector<std::uint64_t>& frags, bool explicit_filter, RowMask& mask);
+    std::vector<std::uint64_t> unindexed_fragments(const std::set<std::uint32_t>& covered) const;
+    bool search_multivector(const std::vector<RowMask>& masks, std::size_t kk, bool has_unindexed,
+                            std::vector<Candidate>& ann, CacheCount& counts);
+    bool search_segments(const std::vector<RowMask>& masks, std::size_t kk, bool has_unindexed,
+                         std::vector<Candidate>& ann, CacheCount& counts);
+    bool index_search();
+    bool finish();
+    bool run();
+};
+
+bool NearestSearch::open() {
     if (q.key.empty()) {
         error = "the query vector is empty";
         return false;
     }
-    pb::Manifest manifest;
-    std::uint64_t version = q.version;
+    version = q.version;
     if (q.has_version ? !load_manifest_version(dataset_path, q.version, manifest, error)
                       : !load_latest_manifest(dataset_path, manifest, version, error)) {
         return false;
@@ -3107,57 +3196,36 @@ bool dataset_nearest(const std::filesystem::path& dataset_path, const NearestQue
     if (!lance_dataset_schema(dataset_path, schema_request, schema, error)) {
         return false;
     }
-    std::size_t dim = 0;
-    bool f32_column = false;
-    bool binary = false;  // a uint8 column: binary vectors, searched by Hamming distance
-    bool multi = false;   // a list of fixed-size lists: a multivector column (multivec_distance)
-    {
-        const ArrowSchema* column = nullptr;
-        const ArrowSchema* level = &schema;
-        std::size_t at = 0;
-        while (level != nullptr) {
-            const auto dot_at = q.column.find('.', at);
-            const auto name = q.column.substr(at, dot_at == std::string::npos ? std::string::npos : dot_at - at);
-            const int i = child_index(*level, name);
-            if (i < 0) {
-                column = nullptr;
-                break;
-            }
-            column = level->children[i];
-            if (dot_at == std::string::npos) {
-                break;
-            }
-            level = column;
-            at = dot_at + 1U;
-        }
-        // A multivector column is a list of fixed-size lists: the vectors are the inner lists'.
-        const ArrowSchema* vectors = column;
-        if (column != nullptr && column->format != nullptr && std::string(column->format) == "+l" &&
-            column->n_children == 1 && column->children[0]->format != nullptr &&
-            std::string(column->children[0]->format).rfind("+w:", 0) == 0) {
-            vectors = column->children[0];
-            multi = true;
-        }
-        std::string format = vectors == nullptr || vectors->format == nullptr ? "" : vectors->format;
-        std::string item = vectors == nullptr || vectors->n_children != 1 || vectors->children[0]->format == nullptr
-                               ? ""
-                               : vectors->children[0]->format;
-        if (vectors != nullptr && format.rfind("+w:", 0) == 0) {
-            dim = static_cast<std::size_t>(std::strtoull(format.c_str() + 3, nullptr, 10));
-            f32_column = item == "f";
-            q.f16_column = item == "e";
-            binary = item == "C";
-        }
-        schema.release(&schema);
-        if (column == nullptr) {
-            error = "Embedding column " + q.column + " is not in the dataset";
-            return false;
-        }
-        if (dim == 0U || (item != "f" && item != "e" && item != "g" && !binary)) {
-            error = "Query column " + q.column + " must be a vector of floats";
-            return false;
-        }
+    return resolve_column(schema);
+}
+
+bool NearestSearch::resolve_column(ArrowSchema& schema) {
+    const ArrowSchema* column = column_at(schema, q.column);
+    const ArrowSchema* vectors = column;
+    if (is_multivector(column)) {
+        vectors = column->children[0];
+        multi = true;
     }
+    const auto [format, item] = list_formats(vectors);
+    if (vectors != nullptr && format.rfind("+w:", 0) == 0) {
+        dim = static_cast<std::size_t>(std::strtoull(format.c_str() + 3, nullptr, 10));
+        f32_column = item == "f";
+        q.f16_column = item == "e";
+        binary = item == "C";
+    }
+    schema.release(&schema);
+    if (column == nullptr) {
+        error = "Embedding column " + q.column + " is not in the dataset";
+        return false;
+    }
+    if (dim == 0U || (item != "f" && item != "e" && item != "g" && !binary)) {
+        error = "Query column " + q.column + " must be a vector of floats";
+        return false;
+    }
+    return true;
+}
+
+bool NearestSearch::check_key() {
     if (!multi && q.key_vectors != 1U) {
         error = "Query column " + q.column + " must be a multivector to take several query vectors";
         return false;
@@ -3167,33 +3235,35 @@ bool dataset_nearest(const std::filesystem::path& dataset_path, const NearestQue
                 " does not match index column size " + std::to_string(dim);
         return false;
     }
-    // Binary vectors: Hamming distance only, exact (no index), the query's values are bytes.
-    std::vector<std::uint8_t> binary_key;
     if (binary) {
-        if (q.metric) {
-            error = std::string("Distance type ") + vector_metric_name(*q.metric) +
-                    " does not support UInt8 vectors, use hamming";
-            return false;
-        }
-        for (const float v : q.key) {
-            if (!(v >= 0.0F && v <= 255.0F && v == std::floor(v))) {
-                error = "the query for a UInt8 vector must hold whole numbers from 0 to 255";
-                return false;
-            }
-            binary_key.push_back(static_cast<std::uint8_t>(v));
-        }
-    } else if (q.hamming) {
+        return read_binary_key();
+    }
+    if (q.hamming) {
         error = "Distance type hamming does not support Float32 vectors, use l2, cosine or dot";
         return false;
     }
-    if (q.k == 0U) {
-        return true;
-    }
+    return true;
+}
 
-    // The column's vector index segments.
-    const std::int32_t fid = field_id(manifest, q.column);
-    std::vector<const pb::IndexMetadata*> segments;
-    std::string index_name;
+// Binary vectors: Hamming distance only, exact (no index), the query's values are bytes.
+bool NearestSearch::read_binary_key() {
+    if (q.metric) {
+        error = std::string("Distance type ") + vector_metric_name(*q.metric) +
+                " does not support UInt8 vectors, use hamming";
+        return false;
+    }
+    for (const float v : q.key) {
+        if (!(v >= 0.0F && v <= 255.0F && v == std::floor(v))) {
+            error = "the query for a UInt8 vector must hold whole numbers from 0 to 255";
+            return false;
+        }
+        binary_key.push_back(static_cast<std::uint8_t>(v));
+    }
+    return true;
+}
+
+void NearestSearch::gather_segments() {
+    fid = field_id(manifest, q.column);
     for (const auto& index : manifest.indices) {
         if (index.fields.size() == 1U && index.fields[0] == fid && is_vector_index_url(index.details_type_url)) {
             if (index_name.empty()) {
@@ -3204,236 +3274,275 @@ bool dataset_nearest(const std::filesystem::path& dataset_path, const NearestQue
             }
         }
     }
-    const bool chosen = q.use_index && !q.segments.empty();
-    if (chosen) {
-        // The segments asked for, in manifest order (Lance's with_index_segments).
-        const std::set<std::array<std::uint8_t, 16>> wanted(q.segments.begin(), q.segments.end());
-        segments.clear();
-        for (const auto& index : manifest.indices) {
-            if (wanted.count(index.uuid) != 0U) {
-                segments.push_back(&index);
-            }
-        }
-        if (segments.size() != wanted.size()) {
-            std::string missing;
-            for (const auto& uuid : wanted) {
-                if (std::none_of(segments.begin(), segments.end(),
-                                 [&](const pb::IndexMetadata* s) { return s->uuid == uuid; })) {
-                    missing += (missing.empty() ? "\"" : ", \"") + pb::uuid_string(uuid) + "\"";
-                }
-            }
-            error = "with_index_segments referenced unknown index segments: [" + missing + "]";
-            return false;
-        }
-        if (std::any_of(segments.begin(), segments.end(),
-                        [&](const pb::IndexMetadata* s) { return s->fields.empty() || s->fields.front() != fid; })) {
-            error = "with_index_segments contained a segment that does not belong to vector column '" + q.column + "'";
-            return false;
-        }
-        index_name = segments.front()->name;
-        if (std::any_of(segments.begin(), segments.end(),
-                        [&](const pb::IndexMetadata* s) { return s->name != index_name; })) {
-            error = "with_index_segments must reference segments from a single logical index";
-            return false;
+    chosen = q.use_index && !q.segments.empty();
+}
+
+std::string NearestSearch::missing_segments(const std::set<std::array<std::uint8_t, 16>>& wanted) const {
+    std::string missing;
+    for (const auto& uuid : wanted) {
+        if (std::none_of(segments.begin(), segments.end(),
+                         [&](const pb::IndexMetadata* s) { return s->uuid == uuid; })) {
+            missing += (missing.empty() ? "\"" : ", \"") + pb::uuid_string(uuid) + "\"";
         }
     }
-    std::vector<std::shared_ptr<const IvfIndex>> loaded;
-    std::string not_used;  // why the index was not used
+    return missing;
+}
+
+// The segments asked for, in manifest order (Lance's with_index_segments).
+bool NearestSearch::check_chosen() {
+    const std::set<std::array<std::uint8_t, 16>> wanted(q.segments.begin(), q.segments.end());
+    segments.clear();
+    for (const auto& index : manifest.indices) {
+        if (wanted.count(index.uuid) != 0U) {
+            segments.push_back(&index);
+        }
+    }
+    if (segments.size() != wanted.size()) {
+        error = "with_index_segments referenced unknown index segments: [" + missing_segments(wanted) + "]";
+        return false;
+    }
+    if (std::any_of(segments.begin(), segments.end(),
+                    [&](const pb::IndexMetadata* s) { return s->fields.empty() || s->fields.front() != fid; })) {
+        error = "with_index_segments contained a segment that does not belong to vector column '" + q.column + "'";
+        return false;
+    }
+    index_name = segments.front()->name;
+    if (std::any_of(segments.begin(), segments.end(),
+                    [&](const pb::IndexMetadata* s) { return s->name != index_name; })) {
+        error = "with_index_segments must reference segments from a single logical index";
+        return false;
+    }
+    return true;
+}
+
+// Loads one segment, or says in not_used why the index cannot be used; false on an error.
+bool NearestSearch::load_segment(const pb::IndexMetadata& s) {
+    std::shared_ptr<const IvfIndex> index;
+    std::string why;
+    std::filesystem::path seg_dir;
+    if (!index_dir_of(dataset_path, manifest, s, seg_dir, why) || !load_ivf(seg_dir, index, why, q.index_cache)) {
+        not_used = why;
+    } else if (binary != (index->metric == VectorMetric::Hamming)) {
+        if (chosen) {
+            error = "with_index_segments: the selected index segments cannot be searched: metric " +
+                    std::string(vector_metric_name(index->metric)) + " for this column";
+            return false;
+        }
+        not_used = binary ? std::string("the index's metric is ") + vector_metric_name(index->metric) + ", not hamming"
+                          : std::string("the index's metric is hamming");
+    } else if (q.metric && *q.metric != index->metric) {
+        if (chosen) {
+            error = std::string("with_index_segments requested metric ") + vector_metric_name(*q.metric) +
+                    " but the selected index segments use " + vector_metric_name(index->metric);
+            return false;
+        }
+        not_used = std::string("the index's metric is ") + vector_metric_name(index->metric);
+    } else {
+        loaded.push_back(index);
+    }
+    return true;
+}
+
+bool NearestSearch::load_segments() {
     if (!q.use_index) {
         not_used = "use_index=False";
-    } else if (!segments.empty()) {
-        for (const auto* s : segments) {
-            if (!not_used.empty()) {
-                break;
-            }
-            std::shared_ptr<const IvfIndex> index;
-            std::string why;
-            std::filesystem::path seg_dir;
-            if (!index_dir_of(dataset_path, manifest, *s, seg_dir, why) ||
-                !load_ivf(seg_dir, index, why, q.index_cache)) {
-                not_used = why;
-            } else if (binary != (index->metric == VectorMetric::Hamming)) {
-                if (chosen) {
-                    error = "with_index_segments: the selected index segments cannot be searched: metric " +
-                            std::string(vector_metric_name(index->metric)) + " for this column";
-                    return false;
-                }
-                not_used = binary ? std::string("the index's metric is ") + vector_metric_name(index->metric) +
-                                        ", not hamming"
-                                  : std::string("the index's metric is hamming");
-            } else if (q.metric && *q.metric != index->metric) {
-                if (chosen) {
-                    error = std::string("with_index_segments requested metric ") + vector_metric_name(*q.metric) +
-                            " but the selected index segments use " + vector_metric_name(index->metric);
-                    return false;
-                }
-                not_used = std::string("the index's metric is ") + vector_metric_name(index->metric);
-            } else {
-                loaded.push_back(index);
-            }
-        }
+        return true;
+    }
+    for (const auto* s : segments) {
         if (!not_used.empty()) {
-            if (chosen) {
-                error = "with_index_segments: the selected index segments cannot be searched: " + not_used;
-                return false;
-            }
-            loaded.clear();
+            break;
+        }
+        if (!load_segment(*s)) {
+            return false;
         }
     }
-    const VectorMetric metric = !loaded.empty() ? loaded.front()->metric : q.metric.value_or(VectorMetric::L2);
-    const char* metric_name = binary ? "hamming" : vector_metric_name(metric);
+    if (!not_used.empty()) {
+        if (chosen) {
+            error = "with_index_segments: the selected index segments cannot be searched: " + not_used;
+            return false;
+        }
+        loaded.clear();
+    }
+    return true;
+}
 
+// No index to use: every fragment searched exactly.
+bool NearestSearch::exact_search() {
+    if (!segments.empty() && !not_used.empty()) {
+        out.plan.push_back("index " + index_name + " not used: " + not_used);
+    }
+    if (q.fast_search) {  // as pylance: fast_search skips the unindexed rows, so without an index, none
+        out.plan.push_back(std::string("KNNVectorDistance: metric=") + metric_name +
+                           " (fast_search, no index: no rows)");
+        return true;
+    }
     std::vector<std::uint64_t> all_fragments;
     for (const auto& f : manifest.fragments) {
         all_fragments.push_back(f.id);
     }
-    RowIdToAddress resolver;  // stable row ids: what the index holds are ids
-    if (!loaded.empty() && !RowIdToAddress::build(dataset_path, manifest, resolver, error)) {
+    out.plan.push_back(std::string("KNNVectorDistance: metric=") + metric_name + " (exact, " +
+                       std::to_string(all_fragments.size()) + " fragments)");
+    return flat_search(dataset_path, q, metric, dim, all_fragments, hits, error, binary_query(), multi);
+}
+
+// A segment's row mask: the fragments it covers, deletions, the prefilter.
+bool NearestSearch::build_mask(const pb::IndexMetadata& segment, RowMask& mask, std::set<std::uint32_t>& covered) {
+    mask.resolver = &resolver;
+    mask.caller = q.row_mask;
+    for (const auto& f : manifest.fragments) {
+        mask.physical[static_cast<std::uint32_t>(f.id)] = f.physical_rows;
+    }
+    mask.limit.insert(segment.fragment_ids.begin(), segment.fragment_ids.end());
+    for (const auto stale : fragments_stale_for_index(manifest, segment.fields, segment.dataset_version)) {
+        mask.limit.erase(stale);  // overlaid since the index was built: searched exactly instead
+    }
+    covered.insert(mask.limit.begin(), mask.limit.end());
+    if (mask.limit.empty()) {
+        mask.limit.insert(UINT32_MAX);  // an empty limit means any fragment; this one has none left
+    }
+    std::vector<std::uint64_t> frags;
+    bool deletions = false;
+    for (const auto& f : manifest.fragments) {
+        if (mask.limit.count(static_cast<std::uint32_t>(f.id)) != 0U) {
+            frags.push_back(f.id);
+            deletions = deletions || f.deletion_file.present;
+        }
+    }
+    const bool explicit_filter = q.filter && q.prefilter;
+    if ((explicit_filter || deletions) && !mask_rows(frags, explicit_filter, mask)) {
         return false;
     }
-    std::vector<Candidate> hits;
-    if (loaded.empty()) {
-        if (!segments.empty() && !not_used.empty()) {
-            out.plan.push_back("index " + index_name + " not used: " + not_used);
+    mask.seal();
+    return true;
+}
+
+// The rows of the mask's fragments that survive deletions and the prefilter.
+bool NearestSearch::mask_rows(const std::vector<std::uint64_t>& frags, bool explicit_filter, RowMask& mask) {
+    std::vector<std::uint64_t> addrs;
+    if (!row_addresses(dataset_path, q, frags, explicit_filter ? &*q.filter : nullptr, addrs, error)) {
+        return false;
+    }
+    for (const auto f : frags) {
+        mask.rows[static_cast<std::uint32_t>(f)].assign(mask.physical[static_cast<std::uint32_t>(f)], 0);
+    }
+    for (const auto a : addrs) {
+        auto& rows = mask.rows[static_cast<std::uint32_t>(a >> 32U)];
+        const auto offset = static_cast<std::size_t>(a & 0xFFFFFFFFULL);
+        if (offset < rows.size()) {
+            rows[offset] = 1;
         }
-        if (q.fast_search) {  // as pylance: fast_search skips the unindexed rows, so without an index, none
-            out.plan.push_back(std::string("KNNVectorDistance: metric=") + metric_name +
-                               " (fast_search, no index: no rows)");
-        } else {
-            out.plan.push_back(std::string("KNNVectorDistance: metric=") + metric_name +
-                               " (exact, " + std::to_string(all_fragments.size()) + " fragments)");
-            if (!flat_search(dataset_path, q, metric, dim, all_fragments, hits, error, binary ? &binary_key : nullptr, multi)) {
-                return false;
-            }
-        }
-    } else {
-        const std::size_t refine = q.refine_factor.value_or(1U);
-        const std::size_t kk = static_cast<std::size_t>(q.k) * std::max<std::size_t>(refine, 1U);
-        std::set<std::uint32_t> covered;
-        std::vector<Candidate> ann;
-        CacheCount counts;
-        out.plan.push_back("ANNSubIndex: name=" + index_name + ", k=" + std::to_string(q.k) + ", deltas=" +
-                           std::to_string(loaded.size()) + ", metric=" + (binary ? "Hamming" : metric_name) + " (" +
-                           loaded.front()->type + ")");
-        // Each segment's row mask (the fragments it covers, deletions, the prefilter), built once.
-        std::vector<RowMask> masks;
-        masks.reserve(loaded.size());
-        for (std::size_t s = 0; s < loaded.size(); ++s) {
-            masks.emplace_back();
-            RowMask& mask = masks.back();
-            mask.resolver = &resolver;
-            mask.caller = q.row_mask;
-            for (const auto& f : manifest.fragments) {
-                mask.physical[static_cast<std::uint32_t>(f.id)] = f.physical_rows;
-            }
-            mask.limit.insert(segments[s]->fragment_ids.begin(), segments[s]->fragment_ids.end());
-            for (const auto stale : fragments_stale_for_index(manifest, segments[s]->fields,
-                                                              segments[s]->dataset_version)) {
-                mask.limit.erase(stale);  // overlaid since the index was built: searched exactly instead
-            }
-            covered.insert(mask.limit.begin(), mask.limit.end());
-            if (mask.limit.empty()) {
-                mask.limit.insert(UINT32_MAX);  // an empty limit means any fragment; this one has none left
-            }
-            std::vector<std::uint64_t> frags;
-            bool deletions = false;
-            for (const auto& f : manifest.fragments) {
-                if (mask.limit.count(static_cast<std::uint32_t>(f.id)) != 0U) {
-                    frags.push_back(f.id);
-                    deletions = deletions || f.deletion_file.present;
-                }
-            }
-            const bool explicit_filter = q.filter && q.prefilter;
-            if (explicit_filter || deletions) {
-                std::vector<std::uint64_t> addrs;
-                if (!row_addresses(dataset_path, q, frags, explicit_filter ? &*q.filter : nullptr, addrs, error)) {
-                    return false;
-                }
-                for (const auto f : frags) {
-                    mask.rows[static_cast<std::uint32_t>(f)].assign(mask.physical[static_cast<std::uint32_t>(f)], 0);
-                }
-                for (const auto a : addrs) {
-                    auto& rows = mask.rows[static_cast<std::uint32_t>(a >> 32U)];
-                    const auto offset = static_cast<std::size_t>(a & 0xFFFFFFFFULL);
-                    if (offset < rows.size()) {
-                        rows[offset] = 1;
-                    }
-                }
-                if (explicit_filter) {
-                    mask.has_count = true;
-                    mask.count = addrs.size();
-                }
-            }
-            mask.seal();
-        }
-        std::vector<std::uint64_t> unindexed;
-        if (!q.fast_search && !chosen) {
-            for (const auto& f : manifest.fragments) {
-                if (covered.count(static_cast<std::uint32_t>(f.id)) == 0U) {
-                    unindexed.push_back(f.id);
-                }
-            }
-        }
-        if (multi) {
-            // XTR over the index (xtr_search). Distance bounds are not written for several vectors per row
-            // yet: refused rather than answered from the wrong distances.
-            if (q.lower_bound || q.upper_bound) {
-                error = "distance bounds on a multivector index are not supported yet";
-                return false;
-            }
-            constexpr std::uint32_t kXtrOverfetch = 10;  // Lance's DEFAULT_XTR_OVERFETCH
-            // Lance's multivec_ann keeps k * refine_factor rows (1 without a refine_factor).
-            if (!xtr_search(q, loaded, masks, resolver, dim, f32_column, kXtrOverfetch, kk, ann, out.plan, error,
-                            counts)) {
-                return false;
-            }
-            out.plan.push_back(std::string("KNNVectorDistance: metric=") + metric_name + " (multivector XTR, " +
-                               std::to_string(q.key_vectors) + " query vectors)");
-            if (q.refine_factor || !unindexed.empty()) {
-                // Lance's scanner: with a refine_factor, the candidates are re-scored exactly and the top k
-                // kept; knn_combined does the same once unindexed fragments are merged in. The XTR
-                // distances are only for choosing the candidates.
-                if (!rescore(dataset_path, q, metric, dim, ann, error, true)) {
-                    return false;
-                }
-                keep_best(ann, q.k);
-                out.plan.push_back(std::string("KNNVectorDistance: metric=") + metric_name +
-                                   " (exact re-score of the XTR candidates)");
-            }
-        } else {
-            for (std::size_t s = 0; s < loaded.size(); ++s) {
-                std::string line;
-                if (!search_segment(*loaded[s], q, f32_column, masks[s], kk, ann, line, error, counts)) {
-                    return false;
-                }
-                out.plan.push_back("  " + line);
-            }
-            if (resolver.stable()) {  // from here on the candidates are addresses, as the exact search's are
-                for (auto& hit : ann) {
-                    resolver.find(hit.id, hit.id);
-                }
-            }
-            keep_best(ann, kk);
-            if (q.refine_factor || !unindexed.empty()) {
-                if (!rescore(dataset_path, q, metric, dim, ann, error, false, binary ? &binary_key : nullptr)) {
-                    return false;
-                }
-                keep_best(ann, q.k);
-                out.plan.push_back(std::string("KNNVectorDistance: metric=") + metric_name +
-                                   " (refine " + std::to_string(kk) + " candidates)");
-            }
-        }
-        out.index_cache_hits = counts.hits.load();
-        out.index_cache_misses = counts.misses.load();
-        hits = std::move(ann);
-        if (!unindexed.empty()) {
-            out.plan.push_back(std::string("KNNVectorDistance: metric=") + metric_name + " (exact, " +
-                               std::to_string(unindexed.size()) + " unindexed fragments)");
-            if (!flat_search(dataset_path, q, metric, dim, unindexed, hits, error, binary ? &binary_key : nullptr, multi)) {
-                return false;
+    }
+    if (explicit_filter) {
+        mask.has_count = true;
+        mask.count = addrs.size();
+    }
+    return true;
+}
+
+std::vector<std::uint64_t> NearestSearch::unindexed_fragments(const std::set<std::uint32_t>& covered) const {
+    std::vector<std::uint64_t> unindexed;
+    if (!q.fast_search && !chosen) {
+        for (const auto& f : manifest.fragments) {
+            if (covered.count(static_cast<std::uint32_t>(f.id)) == 0U) {
+                unindexed.push_back(f.id);
             }
         }
     }
+    return unindexed;
+}
+
+bool NearestSearch::search_multivector(const std::vector<RowMask>& masks, std::size_t kk, bool has_unindexed,
+                                       std::vector<Candidate>& ann, CacheCount& counts) {
+    // XTR over the index (xtr_search). Distance bounds are not written for several vectors per row
+    // yet: refused rather than answered from the wrong distances.
+    if (q.lower_bound || q.upper_bound) {
+        error = "distance bounds on a multivector index are not supported yet";
+        return false;
+    }
+    constexpr std::uint32_t kXtrOverfetch = 10;  // Lance's DEFAULT_XTR_OVERFETCH
+    // Lance's multivec_ann keeps k * refine_factor rows (1 without a refine_factor).
+    if (!xtr_search(q, loaded, masks, resolver, dim, f32_column, kXtrOverfetch, kk, ann, out.plan, error, counts)) {
+        return false;
+    }
+    out.plan.push_back(std::string("KNNVectorDistance: metric=") + metric_name + " (multivector XTR, " +
+                       std::to_string(q.key_vectors) + " query vectors)");
+    if (q.refine_factor || has_unindexed) {
+        // Lance's scanner: with a refine_factor, the candidates are re-scored exactly and the top k
+        // kept; knn_combined does the same once unindexed fragments are merged in. The XTR
+        // distances are only for choosing the candidates.
+        if (!rescore(dataset_path, q, metric, dim, ann, error, true)) {
+            return false;
+        }
+        keep_best(ann, q.k);
+        out.plan.push_back(std::string("KNNVectorDistance: metric=") + metric_name +
+                           " (exact re-score of the XTR candidates)");
+    }
+    return true;
+}
+
+bool NearestSearch::search_segments(const std::vector<RowMask>& masks, std::size_t kk, bool has_unindexed,
+                                    std::vector<Candidate>& ann, CacheCount& counts) {
+    for (std::size_t s = 0; s < loaded.size(); ++s) {
+        std::string line;
+        if (!search_segment(*loaded[s], q, f32_column, masks[s], kk, ann, line, error, counts)) {
+            return false;
+        }
+        out.plan.push_back("  " + line);
+    }
+    if (resolver.stable()) {  // from here on the candidates are addresses, as the exact search's are
+        for (auto& hit : ann) {
+            resolver.find(hit.id, hit.id);
+        }
+    }
+    keep_best(ann, kk);
+    if (q.refine_factor || has_unindexed) {
+        if (!rescore(dataset_path, q, metric, dim, ann, error, false, binary_query())) {
+            return false;
+        }
+        keep_best(ann, q.k);
+        out.plan.push_back(std::string("KNNVectorDistance: metric=") + metric_name + " (refine " +
+                           std::to_string(kk) + " candidates)");
+    }
+    return true;
+}
+
+// The loaded segments searched, then the fragments they do not cover, exactly.
+bool NearestSearch::index_search() {
+    const std::size_t refine = q.refine_factor.value_or(1U);
+    const std::size_t kk = static_cast<std::size_t>(q.k) * std::max<std::size_t>(refine, 1U);
+    std::set<std::uint32_t> covered;
+    std::vector<Candidate> ann;
+    CacheCount counts;
+    out.plan.push_back("ANNSubIndex: name=" + index_name + ", k=" + std::to_string(q.k) + ", deltas=" +
+                       std::to_string(loaded.size()) + ", metric=" + (binary ? "Hamming" : metric_name) + " (" +
+                       loaded.front()->type + ")");
+    // Each segment's row mask, built once.
+    std::vector<RowMask> masks;
+    masks.reserve(loaded.size());
+    for (std::size_t s = 0; s < loaded.size(); ++s) {
+        masks.emplace_back();
+        if (!build_mask(*segments[s], masks.back(), covered)) {
+            return false;
+        }
+    }
+    const std::vector<std::uint64_t> unindexed = unindexed_fragments(covered);
+    if (multi ? !search_multivector(masks, kk, !unindexed.empty(), ann, counts)
+              : !search_segments(masks, kk, !unindexed.empty(), ann, counts)) {
+        return false;
+    }
+    out.index_cache_hits = counts.hits.load();
+    out.index_cache_misses = counts.misses.load();
+    hits = std::move(ann);
+    if (unindexed.empty()) {
+        return true;
+    }
+    out.plan.push_back(std::string("KNNVectorDistance: metric=") + metric_name + " (exact, " +
+                       std::to_string(unindexed.size()) + " unindexed fragments)");
+    return flat_search(dataset_path, q, metric, dim, unindexed, hits, error, binary_query(), multi);
+}
+
+// The best k, the post-filter, the result.
+bool NearestSearch::finish() {
     keep_best(hits, q.k);
     if (q.filter && !q.prefilter) {
         out.plan.push_back("FilterExec: " + *q.filter + " (after the search)");
@@ -3447,6 +3556,38 @@ bool dataset_nearest(const std::filesystem::path& dataset_path, const NearestQue
     }
     (void)version;
     return true;
+}
+
+bool NearestSearch::run() {
+    if (!open() || !check_key()) {
+        return false;
+    }
+    if (q.k == 0U) {
+        return true;
+    }
+    gather_segments();
+    if ((chosen && !check_chosen()) || !load_segments()) {
+        return false;
+    }
+    metric = !loaded.empty() ? loaded.front()->metric : q.metric.value_or(VectorMetric::L2);
+    metric_name = binary ? "hamming" : vector_metric_name(metric);
+    if (!loaded.empty() && !RowIdToAddress::build(dataset_path, manifest, resolver, error)) {
+        return false;
+    }
+    if (loaded.empty() ? !exact_search() : !index_search()) {
+        return false;
+    }
+    return finish();
+}
+
+}  // namespace
+
+bool dataset_nearest(const std::filesystem::path& dataset_path, const NearestQuery& query, NearestResult& out,
+                     std::string& error) {
+    out = NearestResult{};
+    error.clear();
+    NearestSearch search(dataset_path, query, out, error);
+    return search.run();
 }
 
 bool read_vector_index_model(const std::filesystem::path& dir, VectorIndexModel& out, std::string& error) {

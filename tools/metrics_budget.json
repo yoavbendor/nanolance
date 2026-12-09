@@ -1057,10 +1057,6 @@
    "lines": 72,
    "cc": 23
   },
-  "src/index/vector/vector_search.cpp::dataset_nearest": {
-   "lines": 363,
-   "cc": 121
-  },
   "src/index/vector/vector_search.cpp::decode_ivf": {
    "lines": 50,
    "cc": 18
