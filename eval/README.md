@@ -34,6 +34,7 @@ headers and docs. `python3 eval/run.py` with no arguments checks them.
 | run | docs | attempt 1 compiles | attempt 1 passes | intended API | mean tool calls | notes |
 |---|---|---|---|---|---|---|
 | [2026-12-08-baseline](runs/2026-12-08-baseline/results.md) | `main` at 670af4f | 15 / 15 | 15 / 15 | 13 / 15 | 7.5 | solved from headers and tests, not docs; [gaps](runs/2026-12-08-baseline/NOTES.md) |
+| [2026-12-09-after](runs/2026-12-09-after/results.md) | branch at ca29c05 (phases 1, 2, 4) | 15 / 15 | 15 / 15 | **15 / 15** | **6.6** | 14 of 15 solved from `docs/RECIPES.md`; 08 no longer brute-forces, 04 no longer uses `ifstream` |
 
 The pass rate starts at the ceiling, so a docs change is judged by the other two columns: whether
 the answer uses the library's own call for the job (not a brute-force loop or a raw file read), and

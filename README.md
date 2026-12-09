@@ -135,6 +135,10 @@ nanoarrow and `int64_column` reads one column back ([docs/USING.md](docs/USING.m
 
 ## Where to go next
 
+An AI assistant given one task and this repository writes working code on the first try for all 15
+tasks in [`eval/`](eval/README.md), and uses the library's own call for the job in all 15 (13 before
+the current docs), mostly from [docs/RECIPES.md](docs/RECIPES.md).
+
 | | |
 |---|---|
 | [docs/USING.md](docs/USING.md) | the user guide: linking, the C++, C and Python APIs, ownership, compression, the data model |

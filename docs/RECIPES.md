@@ -55,6 +55,40 @@ std::string error;
 ok = ok && nano_lance::dataset_latest_version(path, latest, error);  // 2: create was version 1
 ```
 
+## Read one column out of the result
+
+A read fills one `ArrowSchema` and a vector of struct batches. The columns come in the dataset's
+schema order, not the order you asked for, so find one by name. The recipes below use this helper
+(for a string column, read it with `ArrowArrayViewGetStringUnsafe` instead):
+
+<!-- snippet: tests/recipes.cpp#read_column -->
+```cpp
+// A read returns one ArrowSchema and a vector of ArrowArray batches. Each batch is a struct array
+// whose children are the projected columns in the dataset's schema order (not the order of
+// `columns`), so find a column by name. The caller owns both and releases every batch and the schema.
+int child_index(const ArrowSchema& schema, const std::string& name) {
+    for (std::int64_t i = 0; i < schema.n_children; ++i)
+        if (name == schema.children[i]->name) return int(i);
+    return -1;
+}
+
+std::vector<std::int64_t> int64_column(ArrowSchema& schema, std::vector<ArrowArray>& batches, const std::string& name) {
+    std::vector<std::int64_t> out;
+    const int child = child_index(schema, name);
+    for (ArrowArray& batch : batches) {
+        ArrowArrayView view;
+        if (child >= 0 && ArrowArrayViewInitFromSchema(&view, schema.children[child], nullptr) == NANOARROW_OK &&
+            ArrowArrayViewSetArray(&view, batch.children[child], nullptr) == NANOARROW_OK)
+            for (std::int64_t i = 0; i < batch.length; ++i) out.push_back(ArrowArrayViewGetIntUnsafe(&view, i));
+        if (child >= 0) ArrowArrayViewReset(&view);
+        batch.release(&batch);
+    }
+    batches.clear();
+    if (schema.release) schema.release(&schema);
+    return out;
+}
+```
+
 ## Read some columns with a filter
 
 <!-- snippet: tests/recipes.cpp#scan -->
@@ -260,7 +294,9 @@ analyzer; phrase, fuzzy and boolean queries: [FTS_INDEX.md](FTS_INDEX.md).
 
 Rows hold `uri` (string), `position` and `size` (uint64) as plain columns, written like any other
 columns ([USING.md, data model](USING.md#data-model-small-files-of-references)). Fetch one payload
-through the reader, not with your own file read: it checks the path and the bounds.
+through the reader, not with your own file read: it checks the path and the bounds. The whole
+task, writing the payload file and the reference table, a filtered read of the references and the
+fetch, is [examples/tasks/external_payloads.cpp](https://github.com/yoavbendor/nanolance/blob/main/examples/tasks/external_payloads.cpp).
 
 <!-- snippet: tests/recipes.cpp#external -->
 ```cpp

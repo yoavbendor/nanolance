@@ -182,10 +182,16 @@ There are 4 example programs today (`fuselance`, `layers`, `ndjson2lance`, `pcap
 
 ## Phase 5: rerun the eval and publish
 
-- [ ] Rerun the Phase 0 tasks on the new docs. Use the same model, then a second model family.
-- [ ] Turn every failure into a docs fix, or a library fix if the API invited the mistake (as
+- [x] Rerun the Phase 0 tasks on the new docs. Use the same model, then a second model family.
+  Same model done 2026-12-09 ([eval/runs/2026-12-09-after](https://github.com/yoavbendor/nanolance/blob/main/eval/runs/2026-12-09-after/results.md)):
+  15/15 pass, intended API 15/15 (was 13/15), 6.6 tool calls (was 7.5), 14 of 15 answers from
+  RECIPES.md. A second model family is still to do.
+- [x] Turn every failure into a docs fix, or a library fix if the API invited the mistake (as
   `NANOM_DESCRIBE` in a namespace did in nanom).
-- [ ] Publish the baseline and final scores in `eval/README.md` and the README.
+  No answer failed; the gaps the agents named are fixed in the docs (RECIPES.md now defines the
+  column helper it uses and links the whole external-payloads task). Open: a public helper that reads
+  one column of a result by name, which every answer writes by hand.
+- [x] Publish the baseline and final scores in `eval/README.md` and the README.
 - [x] Add 5 harder tasks so the score is not at its ceiling.
   Done 2026-12-08: tasks 11–15 (upsert, compact, vector index, computed column, restore). The baseline still passed them all, so the plan now judges docs changes by intended-API use and tool calls (`eval/README.md`).
 - [ ] One human check: a C++ developer new to nanolance gets the README and one task. Time it and
