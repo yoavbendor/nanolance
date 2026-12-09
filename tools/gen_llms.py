@@ -28,6 +28,7 @@ PROSE = [  # (path, heading), in reading order
 HEADERS = [  # the entry points, most used first
     "writer.hpp",
     "lance_table_reader.hpp",
+    "read_result.hpp",
     "dataset.hpp",
     "dataset_ops.hpp",
     "expr.hpp",

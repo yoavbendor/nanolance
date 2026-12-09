@@ -32,9 +32,9 @@ static std::size_t rows_at(const std::filesystem::path& path, std::uint64_t vers
     nano_lance::LanceScanRequest request;
     request.has_version = version != 0;  // 0 here: the latest
     request.version = version;
-    example::Result r;
+    nano_lance::ReadResult r;
     std::string error;
-    return nano_lance::lance_dataset_scan(path, request, r.schema, r.batches, error) ? r.rows() : 0;
+    return nano_lance::lance_dataset_scan(path, request, r.schema, r.batches, error) ? r.num_rows() : 0;
 }
 
 int main() {

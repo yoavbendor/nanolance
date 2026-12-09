@@ -18,6 +18,9 @@ table and expr.
 - Everything is declared in `include/nanolance/lance_table_reader.hpp` and defined in
   `src/scan/lance_table_reader.cpp`, except `lance_dataset_scan` and `LanceTableStream::open_request`, which are
   defined by the dataset layer in `src/dataset/dataset_scan.cpp`.
+- **`ReadResult`** (`include/nanolance/read_result.hpp`, `src/scan/read_result.cpp`) owns what a read returns and
+  reads a top-level column by name as integers, doubles or strings, nulls refused unless the caller asks for a
+  null mask. Tested by `nano_lance_read_result`.
 - **`lance_dataset_scan` vs `lance_dataset_scan_core`.** A `LanceScanRequest` carries `index_candidates`, the
   function that answers a filter from the version's scalar indexes. `lance_dataset_scan` (and
   `LanceTableStream::open_request`) set it to the index layer's `index_candidates` (`index_search.hpp`) when the

@@ -18,9 +18,9 @@ using Rows = tw::schema<tw::column<std::int64_t, "id">, tw::column<double, "x">>
 
 // Read every page; false (with a message) on damage. trusted_input is false by default.
 static bool read_everything(const std::filesystem::path& path, std::size_t& rows, std::string& error) {
-    example::Result r;
+    nano_lance::ReadResult r;
     if (!nano_lance::lance_table_read_dataset(path, r.schema, r.batches, error)) return false;
-    rows = r.rows();
+    rows = r.num_rows();
     return true;
 }
 

@@ -197,8 +197,9 @@ There are 4 example programs today (`fuselance`, `layers`, `ndjson2lance`, `pcap
 - [x] Turn every failure into a docs fix, or a library fix if the API invited the mistake (as
   `NANOM_DESCRIBE` in a namespace did in nanom).
   No answer failed; the gaps the agents named are fixed in the docs (RECIPES.md now defines the
-  column helper it uses and links the whole external-payloads task). Open: a public helper that reads
-  one column of a result by name, which every answer writes by hand.
+  column helper it uses and links the whole external-payloads task). The library fix: every answer
+  wrote its own nanoarrow loop to read one column, so `nano_lance::ReadResult` (`read_result.hpp`)
+  now owns a read's result and reads a column by name; the recipes and examples use it.
 - [x] Publish the baseline and final scores in `eval/README.md` and the README.
 - [x] Add 5 harder tasks so the score is not at its ceiling.
   Done 2026-12-08: tasks 11–15 (upsert, compact, vector index, computed column, restore). The baseline still passed them all, so the plan now judges docs changes by intended-API use and tool calls (`eval/README.md`).

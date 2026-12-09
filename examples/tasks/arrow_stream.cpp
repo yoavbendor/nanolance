@@ -64,11 +64,11 @@ int main() {
     schema.release(&schema);
     if (!writer.commit()) return example::fail("commit copy", writer.error());
 
-    example::Result a, b;
+    nano_lance::ReadResult a, b;
     if (!nano_lance::lance_table_read_dataset(source, a.schema, a.batches, error) ||
         !nano_lance::lance_table_read_dataset(copy, b.schema, b.batches, error))
         return example::fail("read back", error);
-    if (a.rows() != 10000 || a.ints("seq") != b.ints("seq")) return example::fail("the copy differs from the source");
+    if (a.num_rows() != 10000 || example::ints(a, "seq") != example::ints(b, "seq")) return example::fail("the copy differs from the source");
     std::printf("streamed %zu batches, 10000 rows, copied row for row\n", batches);
     return 0;
 }

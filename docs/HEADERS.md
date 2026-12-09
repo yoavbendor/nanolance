@@ -19,6 +19,7 @@ public C++ API at once.
 | `writer.hpp` | public | `nano_lance::Writer`: open, write_batch, commit; `WriteOptions` |
 | `typed_writer.hpp` | public | a writer whose schema is a C++ struct type, checked at compile time |
 | `lance_table_reader.hpp` | public | scan (columns, filter, version, range), take, take_rows, counts, schema |
+| `read_result.hpp` | public | `ReadResult`: owns what a read returns; columns by name as integers, doubles or strings |
 | `dataset.hpp` | public | versions, fragments, restore, configuration and metadata |
 | `dataset_ops.hpp` | public | delete, update, merge-insert, add / drop / alter columns, compaction |
 | `dataset_refs.hpp` | public | tags, branches, cleanup of old versions, clones, drop |

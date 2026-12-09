@@ -105,15 +105,15 @@ nano_lance::LanceScanRequest request;
 request.columns = &columns;
 request.filter = &filter;
 
-ArrowSchema schema{};
-std::vector<ArrowArray> batches;
+nano_lance::ReadResult result;  // owns the schema and batches the scan fills
 std::string error;
-if (!nano_lance::lance_dataset_scan(path, request, schema, batches, error)) {
+std::vector<std::int64_t> ids;
+std::vector<std::string> names;
+if (!nano_lance::lance_dataset_scan(path, request, result.schema, result.batches, error) ||
+    !result.int64_column("id", ids, error) || !result.string_column("name", names, error)) {
     std::fprintf(stderr, "scan failed: %s\n", error.c_str());
     return;
 }
-const bool schema_order = std::string(schema.children[0]->name) == "id";  // not the order asked
-std::vector<std::int64_t> ids = int64_column(schema, batches, "id");  // releases batches and schema
 ```
 
 `make_people` and `int64_column` are short nanoarrow helpers shown in the [user guide](USING.md); every

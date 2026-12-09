@@ -91,6 +91,19 @@ using Columns = std::vector<std::pair<std::string, std::string>>;
 [[maybe_unused]] bool (nl::Writer::*writer_commit_as)(bool) = &nl::Writer::commit;
 [[maybe_unused]] const char* (nl::Writer::*writer_error)() const = &nl::Writer::error;
 
+// nano_lance::ReadResult.
+[[maybe_unused]] std::size_t (nl::ReadResult::*result_rows)() const = &nl::ReadResult::num_rows;
+[[maybe_unused]] int (nl::ReadResult::*result_index)(std::string_view) const = &nl::ReadResult::column_index;
+[[maybe_unused]] bool (nl::ReadResult::*result_ints)(std::string_view, std::vector<std::int64_t>&, std::string&,
+                                                     std::vector<bool>*) const = &nl::ReadResult::int64_column;
+[[maybe_unused]] bool (nl::ReadResult::*result_doubles)(std::string_view, std::vector<double>&, std::string&,
+                                                        std::vector<bool>*) const = &nl::ReadResult::double_column;
+[[maybe_unused]] bool (nl::ReadResult::*result_strings)(std::string_view, std::vector<std::string>&, std::string&,
+                                                        std::vector<bool>*) const = &nl::ReadResult::string_column;
+static_assert(std::is_same_v<decltype(nl::ReadResult::schema), ArrowSchema>);
+static_assert(std::is_same_v<decltype(nl::ReadResult::batches), std::vector<ArrowArray>>);
+static_assert(!std::is_copy_constructible_v<nl::ReadResult> && std::is_nothrow_move_constructible_v<nl::ReadResult>);
+
 // The option and result fields the docs use, by name and type.
 [[maybe_unused]] constexpr auto write_options = [] {
     nl::WriteOptions o{.compression_level = 3, .append = true, .compression = true};

@@ -44,16 +44,16 @@ int main() {
     nano_lance::LanceScanRequest request;
     request.columns = &columns;
     request.filter = &filter;
-    example::Result hot;
+    nano_lance::ReadResult hot;
     std::string error;
     if (!nano_lance::lance_dataset_scan(path, request, hot.schema, hot.batches, error))
         return example::fail("scan", error);
 
     std::map<std::string, int> got;
-    for (const auto& s : hot.strings("sensor")) ++got[s];
+    for (const auto& s : example::strings(hot, "sensor")) ++got[s];
     for (const auto& [name, n] : expected_hot) std::printf("want %s %d got %d\n", name.c_str(), n, got[name]);
     if (got != expected_hot) return example::fail("the filtered read does not match the data");
     for (const auto& [name, n] : got) std::printf("%-8s ran hot %d times\n", name.c_str(), n);
-    std::printf("%zu of 10000 rows matched\n", hot.rows());
+    std::printf("%zu of 10000 rows matched\n", hot.num_rows());
     return 0;
 }

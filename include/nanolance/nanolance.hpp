@@ -10,6 +10,7 @@
 #include "nanolance/expr.hpp"                // the SQL dialect of filters and computed values
 #include "nanolance/fts_search.hpp"          // full-text index and search
 #include "nanolance/lance_table_reader.hpp"  // scan, take, take_rows, counts, schema
+#include "nanolance/read_result.hpp"         // ReadResult: owns a read, columns by name
 #include "nanolance/nano_lance_reader.h"     // the C read API, external payload fetch
 #include "nanolance/nano_lance_writer.h"     // the C write API
 #include "nanolance/object_store.hpp"        // s3:// connection settings

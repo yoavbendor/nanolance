@@ -62,6 +62,7 @@ feed the answers.
   columns (04, the slowest task). Fixed after this run: the recipe links the whole task in
   `examples/tasks/external_payloads.cpp`.
 - **No public helper reads one column of a result by name**; every agent writes the nanoarrow loop
-  (07 for strings). A small public helper is the candidate library fix.
+  (07 for strings). Fixed after this run: `nano_lance::ReadResult` (`read_result.hpp`) owns a read's
+  result and reads a column by name; the recipes and examples use it.
 - Smaller: the upsert recipe is a fragment (11); the filter syntax for float literals and type
   promotion in SQL expressions are not documented (03, 14).

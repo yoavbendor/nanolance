@@ -20,7 +20,8 @@ Run them all with `ctest --test-dir build -L example --output-on-failure`.
 | [arrow_stream.cpp](tasks/arrow_stream.cpp) | copy a dataset without loading it | `ArrowArrayStream` out, streamed writes in |
 | [untrusted_read.cpp](tasks/untrusted_read.cpp) | read a damaged download | the hardened reader reports corruption as an error |
 
-`tasks/example.hpp` holds the few helpers they share: a scratch directory, `fail()`, and `Result`,
+`tasks/example.hpp` holds the few helpers they share: a scratch directory, `fail()`, and `ints` /
+`strings`, which print the error of `nano_lance::ReadResult`'s column calls; reads go into a `ReadResult`,
 which owns a read's schema and batches and gets a column by name.
 
 ## Larger programs

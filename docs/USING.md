@@ -91,46 +91,31 @@ nano_lance::LanceScanRequest request;
 request.columns = &columns;
 request.filter = &filter;
 
-ArrowSchema schema{};
-std::vector<ArrowArray> batches;
+nano_lance::ReadResult result;  // owns the schema and batches the scan fills
 std::string error;
-if (!nano_lance::lance_dataset_scan(path, request, schema, batches, error)) {
+std::vector<std::int64_t> ids;
+std::vector<std::string> names;
+if (!nano_lance::lance_dataset_scan(path, request, result.schema, result.batches, error) ||
+    !result.int64_column("id", ids, error) || !result.string_column("name", names, error)) {
     std::fprintf(stderr, "scan failed: %s\n", error.c_str());
     return;
 }
-const bool schema_order = std::string(schema.children[0]->name) == "id";  // not the order asked
-std::vector<std::int64_t> ids = int64_column(schema, batches, "id");  // releases batches and schema
 ```
 
 What a read returns: one `ArrowSchema` (a struct) and a `std::vector<ArrowArray>` of struct batches,
 one or more per fragment, whose children are the projected columns in the dataset's schema order
-(not the order of `columns`: find one by `schema.children[i]->name`). You own all of it. This helper reads one int64 column and releases everything:
+(not the order of `columns`). You own all of it. `nano_lance::ReadResult` (`read_result.hpp`) holds
+both, releases them, and reads a column by name as integers, doubles or strings:
 
 <!-- snippet: tests/recipes.cpp#read_column -->
 ```cpp
-// A read returns one ArrowSchema and a vector of ArrowArray batches. Each batch is a struct array
-// whose children are the projected columns in the dataset's schema order (not the order of
-// `columns`), so find a column by name. The caller owns both and releases every batch and the schema.
-int child_index(const ArrowSchema& schema, const std::string& name) {
-    for (std::int64_t i = 0; i < schema.n_children; ++i)
-        if (name == schema.children[i]->name) return int(i);
-    return -1;
-}
-
-std::vector<std::int64_t> int64_column(ArrowSchema& schema, std::vector<ArrowArray>& batches, const std::string& name) {
-    std::vector<std::int64_t> out;
-    const int child = child_index(schema, name);
-    for (ArrowArray& batch : batches) {
-        ArrowArrayView view;
-        if (child >= 0 && ArrowArrayViewInitFromSchema(&view, schema.children[child], nullptr) == NANOARROW_OK &&
-            ArrowArrayViewSetArray(&view, batch.children[child], nullptr) == NANOARROW_OK)
-            for (std::int64_t i = 0; i < batch.length; ++i) out.push_back(ArrowArrayViewGetIntUnsafe(&view, i));
-        if (child >= 0) ArrowArrayViewReset(&view);
-        batch.release(&batch);
-    }
-    batches.clear();
-    if (schema.release) schema.release(&schema);
-    return out;
+// A read fills one ArrowSchema and a vector of struct batches; nano_lance::ReadResult owns both
+// and releases them. Its columns are in the dataset's schema order (not the order a projection
+// names them), so get one by name: int64_column, double_column or string_column.
+bool read_ids(const std::filesystem::path& path, std::vector<std::int64_t>& ids, std::string& error) {
+    nano_lance::ReadResult result;
+    return nano_lance::lance_table_read_dataset(path, result.schema, result.batches, error) &&
+           result.int64_column("id", ids, error);  // a null fails unless you ask for a null mask
 }
 ```
 

@@ -23,10 +23,10 @@ static std::vector<std::string> lookup(const std::filesystem::path& path, std::i
     request.columns = &columns;
     request.filter = &filter;
     request.use_scalar_index = use_index;
-    example::Result r;
+    nano_lance::ReadResult r;
     std::string error;
     if (!nano_lance::lance_dataset_scan(path, request, r.schema, r.batches, error)) return {};
-    return r.strings("email");
+    return example::strings(r, "email");
 }
 
 int main() {

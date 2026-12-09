@@ -376,6 +376,7 @@ add_library(nanolance STATIC
     src/encoding/lance_v20_decoder.cpp
     src/encoding/blob_v2_layout.cpp
     src/scan/lance_table_reader.cpp
+    src/scan/read_result.cpp
     src/base/parallel.cpp
     src/encoding/repdef.cpp
     src/api/nano_lance_table_reader_c.cpp
@@ -1018,6 +1019,10 @@ add_executable(nano_lance_lance_table_reader_test tests/scan/test_lance_table_re
 target_compile_features(nano_lance_lance_table_reader_test PRIVATE cxx_std_20)
 target_link_libraries(nano_lance_lance_table_reader_test PRIVATE nanolance)
 
+add_executable(nano_lance_read_result_test tests/scan/test_read_result.cpp)
+target_compile_features(nano_lance_read_result_test PRIVATE cxx_std_20)
+target_link_libraries(nano_lance_read_result_test PRIVATE nanolance)
+
 add_executable(nano_lance_write_session_test tests/dataset/test_write_session.cpp)
 target_compile_features(nano_lance_write_session_test PRIVATE cxx_std_20)
 target_include_directories(nano_lance_write_session_test PRIVATE ${NANOLANCE_PRIVATE_INCLUDE})
@@ -1391,6 +1396,7 @@ set_tests_properties(nano_lance_mem_wal PROPERTIES LABELS "smoke")
 add_test(NAME nano_lance_frag_reuse COMMAND $<TARGET_FILE:nano_lance_frag_reuse_test>)
 set_tests_properties(nano_lance_frag_reuse PROPERTIES LABELS "smoke")
 add_test(NAME nano_lance_lance_table_reader COMMAND $<TARGET_FILE:nano_lance_lance_table_reader_test>)
+add_test(NAME nano_lance_read_result COMMAND $<TARGET_FILE:nano_lance_read_result_test>)
 set_tests_properties(nano_lance_lance_table_reader PROPERTIES LABELS "smoke")
 add_test(NAME nano_lance_write_session COMMAND $<TARGET_FILE:nano_lance_write_session_test>)
 set_tests_properties(nano_lance_write_session PROPERTIES LABELS "smoke")

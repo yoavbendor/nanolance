@@ -57,13 +57,13 @@ int main() {
     nano_lance::LanceScanRequest request;
     request.columns = &columns;
     request.filter = &filter;
-    example::Result hits;
+    nano_lance::ReadResult hits;
     std::string error;
     if (!nano_lance::lance_dataset_scan(table, request, hits.schema, hits.batches, error))
         return example::fail("scan", error);
-    const auto hit_uris = hits.strings("uri");
-    const auto hit_positions = hits.ints("position");
-    const auto hit_sizes = hits.ints("size");
+    const auto hit_uris = example::strings(hits, "uri");
+    const auto hit_positions = example::ints(hits, "position");
+    const auto hit_sizes = example::ints(hits, "size");
     if (hit_uris.size() != 50) return example::fail("expected 50 packets to port 53");
 
     // 4. Fetch each matching payload through the reader and check it.

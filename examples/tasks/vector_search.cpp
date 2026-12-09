@@ -51,10 +51,10 @@ static std::vector<std::int64_t> doc_ids(const std::filesystem::path& path, cons
     const std::vector<std::string> columns = {"doc_id"};
     nano_lance::LanceScanRequest request;
     request.columns = &columns;
-    example::Result r;
+    nano_lance::ReadResult r;
     std::string error;
     if (!nano_lance::lance_dataset_take_rows(path, request, sorted, r.schema, r.batches, error)) return {};
-    const auto ids = r.ints("doc_id");
+    const auto ids = example::ints(r, "doc_id");
     std::vector<std::int64_t> out;
     for (auto a : addresses)
         out.push_back(ids[std::size_t(std::lower_bound(sorted.begin(), sorted.end(), a) - sorted.begin())]);

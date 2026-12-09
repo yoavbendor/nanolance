@@ -51,10 +51,10 @@ int main() {
     const std::vector<std::string> columns = {"ticket"};
     nano_lance::LanceScanRequest take;
     take.columns = &columns;
-    example::Result rows;
+    nano_lance::ReadResult rows;
     if (!nano_lance::lance_dataset_take_rows(path, take, sorted, rows.schema, rows.batches, error))
         return example::fail("take_rows", error);
-    std::vector<std::int64_t> found = rows.ints("ticket");
+    std::vector<std::int64_t> found = example::ints(rows, "ticket");
     std::sort(found.begin(), found.end());
     if (found != std::vector<std::int64_t>{100, 102, 104}) return example::fail("expected tickets 100, 102 and 104");
     std::printf("\"crashes\" matched tickets 100, 102, 104; best score %.3f\n", result.scores[0]);

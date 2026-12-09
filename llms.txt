@@ -45,6 +45,7 @@ https://github.com/yoavbendor/nanolance.
 - [nano_lance_writer.h](https://raw.githubusercontent.com/yoavbendor/nanolance/main/include/nanolance/nano_lance_writer.h): the C ABI write API — init/set_*/write_batch/commit/close
 - [nano_lance_reader.h](https://raw.githubusercontent.com/yoavbendor/nanolance/main/include/nanolance/nano_lance_reader.h): the C ABI read API (table read, external blob fetch, S3 block cache), including the trusted_input variant
 - [lance_table_reader.hpp](https://raw.githubusercontent.com/yoavbendor/nanolance/main/include/nanolance/lance_table_reader.hpp): the C++ table-read entry points (`lance_dataset_scan` with columns / filter / version, `lance_dataset_take[_rows]`, `trusted_input`)
+- [read_result.hpp](https://raw.githubusercontent.com/yoavbendor/nanolance/main/include/nanolance/read_result.hpp): `ReadResult`, which owns what a read returns and reads a column by name (`int64_column`, `double_column`, `string_column`)
 - [read_safety.hpp](https://raw.githubusercontent.com/yoavbendor/nanolance/main/include/nanolance/read_safety.hpp): checked_add/checked_mul/range_in_bounds/load_le, ReadLimits, trusted-mode substrate
 - [path_safety.hpp](https://raw.githubusercontent.com/yoavbendor/nanolance/main/include/nanolance/path_safety.hpp): safe_join_under — confines untrusted manifest-derived paths under the dataset directory
 - [version.hpp](https://raw.githubusercontent.com/yoavbendor/nanolance/main/include/nanolance/version.hpp): library version macros

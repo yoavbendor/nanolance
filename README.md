@@ -119,15 +119,15 @@ nano_lance::LanceScanRequest request;
 request.columns = &columns;
 request.filter = &filter;
 
-ArrowSchema schema{};
-std::vector<ArrowArray> batches;
+nano_lance::ReadResult result;  // owns the schema and batches the scan fills
 std::string error;
-if (!nano_lance::lance_dataset_scan(path, request, schema, batches, error)) {
+std::vector<std::int64_t> ids;
+std::vector<std::string> names;
+if (!nano_lance::lance_dataset_scan(path, request, result.schema, result.batches, error) ||
+    !result.int64_column("id", ids, error) || !result.string_column("name", names, error)) {
     std::fprintf(stderr, "scan failed: %s\n", error.c_str());
     return;
 }
-const bool schema_order = std::string(schema.children[0]->name) == "id";  // not the order asked
-std::vector<std::int64_t> ids = int64_column(schema, batches, "id");  // releases batches and schema
 ```
 
 Both blocks are compiled and run by ctest (`tests/recipes.cpp`); `make_people` builds an Arrow batch with
@@ -217,10 +217,10 @@ test exists and that every module has a test of its own.
 | [file](src/file/README.md#spec-coverage) | 14 | 4 | 2 | 1 | 4/4 |
 | [table](src/table/README.md#spec-coverage) | 37 | 16 | 13 | 1 | 18/18 |
 | [expr](src/expr/README.md#spec-coverage) | 17 | 1 | 3 | 0 | 1/1 |
-| [scan](src/scan/README.md#spec-coverage) | 19 | 2 | 1 | 1 | 1/1 |
+| [scan](src/scan/README.md#spec-coverage) | 19 | 2 | 1 | 1 | 2/2 |
 | [index](src/index/README.md#spec-coverage) | 31 | 14 | 9 | 0 | 18/20 |
 | [dataset](src/dataset/README.md#spec-coverage) | 22 | 4 | 0 | 0 | 6/7 |
-| [api](src/api/README.md#spec-coverage) | 13 | 2 | 1 | 0 | 5/9 |
+| [api](src/api/README.md#spec-coverage) | 13 | 2 | 1 | 0 | 6/10 |
 | **all** | **214** | **56** | **35** | **6** | |
 <!-- spec-summary:end -->
 

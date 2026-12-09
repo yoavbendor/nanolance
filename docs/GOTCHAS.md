@@ -9,9 +9,11 @@ What trips people (and AI assistants) up, most common first. Each has the fix.
 `ArrowSchema` yourself afterwards, whether it succeeded or not. With `borrow_buffers = true` the
 buffers must also stay valid until `commit()`.
 
-**You own what a read returns.** Release every `ArrowArray` in the vector and the `ArrowSchema`. Each
-batch is a *struct* array: the columns are its `children`, in the dataset's schema order -- **not** the
-order of `LanceScanRequest::columns`. Find a column by `schema.children[i]->name`.
+**You own what a read returns.** Release every `ArrowArray` in the vector and the `ArrowSchema`, or
+read into a `nano_lance::ReadResult`, which does it for you. Each batch is a *struct* array: the
+columns are its `children`, in the dataset's schema order -- **not** the order of
+`LanceScanRequest::columns`. Get a column by name: `result.int64_column("id", ids, error)` (also
+`double_column`, `string_column`), or `schema.children[i]->name` by hand.
 
 **A dataset is not always one batch.** A read returns one or more batches per fragment.
 Loop over all of them.

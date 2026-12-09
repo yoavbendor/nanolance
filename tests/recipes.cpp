@@ -23,6 +23,7 @@
 #include "nanolance/fts_search.hpp"          // full-text index and search
 #include "nanolance/lance_table_reader.hpp"  // scan, take, take_rows
 #include "nanolance/nano_lance_reader.h"     // nano_lance_fetch_external_blob
+#include "nanolance/read_result.hpp"         // ReadResult: a read's result, columns by name
 #include "nanolance/scalar_index.hpp"        // BTREE / BITMAP / ... indexes
 #include "nanolance/vector_search.hpp"       // nearest, vector indexes
 #include "nanolance/writer.hpp"              // nano_lance::Writer
@@ -64,29 +65,13 @@ bool make_people(std::int64_t first, std::int64_t count, ArrowArray* batch, Arro
 // [/snippet:build_batch]
 
 // [snippet:read_column]
-// A read returns one ArrowSchema and a vector of ArrowArray batches. Each batch is a struct array
-// whose children are the projected columns in the dataset's schema order (not the order of
-// `columns`), so find a column by name. The caller owns both and releases every batch and the schema.
-int child_index(const ArrowSchema& schema, const std::string& name) {
-    for (std::int64_t i = 0; i < schema.n_children; ++i)
-        if (name == schema.children[i]->name) return int(i);
-    return -1;
-}
-
-std::vector<std::int64_t> int64_column(ArrowSchema& schema, std::vector<ArrowArray>& batches, const std::string& name) {
-    std::vector<std::int64_t> out;
-    const int child = child_index(schema, name);
-    for (ArrowArray& batch : batches) {
-        ArrowArrayView view;
-        if (child >= 0 && ArrowArrayViewInitFromSchema(&view, schema.children[child], nullptr) == NANOARROW_OK &&
-            ArrowArrayViewSetArray(&view, batch.children[child], nullptr) == NANOARROW_OK)
-            for (std::int64_t i = 0; i < batch.length; ++i) out.push_back(ArrowArrayViewGetIntUnsafe(&view, i));
-        if (child >= 0) ArrowArrayViewReset(&view);
-        batch.release(&batch);
-    }
-    batches.clear();
-    if (schema.release) schema.release(&schema);
-    return out;
+// A read fills one ArrowSchema and a vector of struct batches; nano_lance::ReadResult owns both
+// and releases them. Its columns are in the dataset's schema order (not the order a projection
+// names them), so get one by name: int64_column, double_column or string_column.
+bool read_ids(const std::filesystem::path& path, std::vector<std::int64_t>& ids, std::string& error) {
+    nano_lance::ReadResult result;
+    return nano_lance::lance_table_read_dataset(path, result.schema, result.batches, error) &&
+           result.int64_column("id", ids, error);  // a null fails unless you ask for a null mask
 }
 // [/snippet:read_column]
 
@@ -98,14 +83,15 @@ static std::vector<std::int64_t> scan_ids(const fs::path& path, const std::strin
     request.filter = filter;
     request.has_version = version != 0;
     request.version = version;
-    ArrowSchema schema{};
-    std::vector<ArrowArray> batches;
+    nano_lance::ReadResult result;
     std::string error;
-    if (!nano_lance::lance_dataset_scan(path, request, schema, batches, error)) {
+    std::vector<std::int64_t> ids;
+    if (!nano_lance::lance_dataset_scan(path, request, result.schema, result.batches, error) ||
+        !result.int64_column("id", ids, error)) {
         std::fprintf(stderr, "scan: %s\n", error.c_str());
         return {};
     }
-    return int64_column(schema, batches, "id");
+    return ids;
 }
 
 static bool write_people(const fs::path& path, std::int64_t first, std::int64_t count, bool append) {
@@ -138,6 +124,9 @@ static void recipe_write(const fs::path& dir) {
     // [/snippet:write]
     CHECK(ok);
     CHECK(scan_ids(path).size() == 1000);
+    std::vector<std::int64_t> ids;
+    std::string error;
+    CHECK(read_ids(path, ids, error) && ids.size() == 1000);
 }
 
 static void recipe_append(const fs::path& dir) {
@@ -171,18 +160,19 @@ static void recipe_scan(const fs::path& dir) {
     request.columns = &columns;
     request.filter = &filter;
 
-    ArrowSchema schema{};
-    std::vector<ArrowArray> batches;
+    nano_lance::ReadResult result;  // owns the schema and batches the scan fills
     std::string error;
-    if (!nano_lance::lance_dataset_scan(path, request, schema, batches, error)) {
+    std::vector<std::int64_t> ids;
+    std::vector<std::string> names;
+    if (!nano_lance::lance_dataset_scan(path, request, result.schema, result.batches, error) ||
+        !result.int64_column("id", ids, error) || !result.string_column("name", names, error)) {
         std::fprintf(stderr, "scan failed: %s\n", error.c_str());
         return;
     }
-    const bool schema_order = std::string(schema.children[0]->name) == "id";  // not the order asked
-    std::vector<std::int64_t> ids = int64_column(schema, batches, "id");  // releases batches and schema
     // [/snippet:scan]
+    CHECK(result.column_index("id") == 0);  // the dataset's schema order, not the order asked
+    CHECK(names.size() == ids.size());
     std::sort(ids.begin(), ids.end());
-    CHECK(schema_order);
     CHECK(ids.size() == 11);
     CHECK(!ids.empty() && ids.front() == 7);
 }
@@ -195,22 +185,15 @@ static void recipe_time_travel(const fs::path& dir) {
     nano_lance::LanceScanRequest request;
     request.has_version = true;  // without it, the latest version is read
     request.version = 1;
-    ArrowSchema schema{};
-    std::vector<ArrowArray> batches;
+    nano_lance::ReadResult result;
     std::string error;
-    bool ok = nano_lance::lance_dataset_scan(path, request, schema, batches, error);
+    bool ok = nano_lance::lance_dataset_scan(path, request, result.schema, result.batches, error);
 
     nano_lance::DatasetInfo info;  // metadata only: fragments, row counts, no data read
     ok = ok && nano_lance::dataset_info(path, /*has_version=*/true, /*version=*/1, info, error);
     // [/snippet:time_travel]
-    std::uint64_t rows = 0;
-    for (auto& b : batches) {
-        rows += std::uint64_t(b.length);
-        b.release(&b);
-    }
-    if (schema.release) schema.release(&schema);
     CHECK(ok);
-    CHECK(rows == 10);
+    CHECK(result.num_rows() == 10);
     CHECK(info.num_rows() == 10);
 }
 
@@ -360,12 +343,13 @@ std::map<std::uint64_t, std::int64_t> ids_at(const std::filesystem::path& path, 
     const std::vector<std::string> columns = {id_column};
     nano_lance::LanceScanRequest request;
     request.columns = &columns;
-    ArrowSchema schema{};
-    std::vector<ArrowArray> batches;
+    nano_lance::ReadResult result;
     std::string error;
+    std::vector<std::int64_t> ids;
     std::map<std::uint64_t, std::int64_t> id_of;
-    if (!nano_lance::lance_dataset_take_rows(path, request, addresses, schema, batches, error)) return id_of;
-    const std::vector<std::int64_t> ids = int64_column(schema, batches, "id");
+    if (!nano_lance::lance_dataset_take_rows(path, request, addresses, result.schema, result.batches, error) ||
+        !result.int64_column(id_column, ids, error))
+        return id_of;
     for (std::size_t i = 0; i < ids.size() && i < addresses.size(); ++i) id_of[addresses[i]] = ids[i];
     return id_of;
 }
@@ -475,22 +459,15 @@ static void recipe_untrusted(const fs::path& dir) {
     // The default reads are the hardened path (trusted_input = false): every size read from disk
     // is checked. Decoding every page is what finds damage; row counts from metadata
     // (lance_table_count_rows, dataset_info) do not read pages.
-    ArrowSchema schema{};
-    std::vector<ArrowArray> batches;
+    nano_lance::ReadResult result;
     std::string error;
-    std::uint64_t rows = 0;
-    if (nano_lance::lance_table_read_dataset(path, schema, batches, error)) {
-        for (auto& b : batches) {
-            rows += std::uint64_t(b.length);
-            b.release(&b);
-        }
-        schema.release(&schema);
-    } else {
+    if (!nano_lance::lance_table_read_dataset(path, result.schema, result.batches, error)) {
         std::fprintf(stderr, "damaged or unreadable: %s\n", error.c_str());
     }
     // [/snippet:untrusted]
-    CHECK(rows == 1000);
-    CHECK(!nano_lance::lance_table_read_dataset(dir / "missing.lance", schema, batches, error));
+    CHECK(result.num_rows() == 1000);
+    nano_lance::ReadResult missing;
+    CHECK(!nano_lance::lance_table_read_dataset(dir / "missing.lance", missing.schema, missing.batches, error));
 }
 
 int main(int argc, char** argv) {
