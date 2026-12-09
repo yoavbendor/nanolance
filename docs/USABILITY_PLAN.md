@@ -160,6 +160,14 @@ Each split must show:
 A function that is long on purpose (a dispatch table, a state machine) can stay, with a one-line
 reason in the budget file.
 
+Progress:
+
+- [x] 2026-12-09 `cleanup_old_versions` (`src/table/dataset_refs.cpp`, 308 lines, cc 90): now 50 lines
+  of named steps (policy check, branch and tags, fork protection, manifest walk, file listing per
+  store, removal). Off the read and write paths, so no benchmark applies; checked with every Python
+  test file that runs a cleanup, S3 included (moto, as in CI): 375 passed before and after, none
+  skipped. Budget 334 → 333.
+
 ## Phase 4: examples that check themselves
 
 There are 4 example programs today (`fuselance`, `layers`, `ndjson2lance`, `pcapng2lance`).

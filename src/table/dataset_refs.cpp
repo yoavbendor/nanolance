@@ -1611,16 +1611,367 @@ bool cleanup_retain_versions(const fs::path& dataset_path, std::uint64_t n, Clea
     return true;
 }
 
-bool cleanup_old_versions(const fs::path& dataset_path, std::uint64_t read_version, const CleanupPolicy& policy,
-                          bool execute, std::size_t max_candidates, CleanupResult& out, std::string& error) {
-    error.clear();
-    out = CleanupResult{};
+namespace {
+
+bool check_cleanup_policy(const CleanupPolicy& policy, std::string& error) {
     if (policy.delete_rate_limit && *policy.delete_rate_limit == 0) {
         error = "Cleanup error: delete_rate_limit must be greater than 0, got 0";
         return false;
     }
     if (policy.versions && policy.versions->empty()) {
         error = "Invalid user input: versions must not be empty when specified";
+        return false;
+    }
+    return true;
+}
+
+// Whether a version with commit time `ts` is one the policy removes.
+bool policy_selects(const CleanupPolicy& policy, std::uint64_t version, std::int64_t ts) {
+    bool should_clean = true;
+    if (policy.before_timestamp_ns) {
+        should_clean = should_clean && ts < *policy.before_timestamp_ns;
+    }
+    if (policy.before_version) {
+        should_clean = should_clean && version < *policy.before_version;
+    }
+    if (policy.versions) {
+        should_clean = should_clean && policy.versions->count(version) != 0;
+    }
+    return should_clean;
+}
+
+// The branch the manifest at `read_version` is on, and the versions tagged on it. Its tags are the ones on
+// that branch, and the root's branches and tags are the ones the other branches of the lineage keep (as
+// Lance's cleanup works on a branch).
+bool branch_and_tags(const fs::path& dataset_path, std::uint64_t read_version, BranchScope& scope,
+                     std::vector<TagInfo>& tags, std::set<std::uint64_t>& tagged, std::string& error) {
+    pb::Manifest current;
+    std::string branch;
+    if (!load_manifest_version(dataset_path, read_version, current, error) ||
+        !read_manifest_branch(current, branch, error) || !branch_scope_of(dataset_path, branch, scope, error) ||
+        !list_tags(scope.root, tags, error)) {
+        return false;
+    }
+    for (const auto& tag : tags) {
+        const bool on_this_branch = scope.branch.empty() ? !tag.branch : (tag.branch && *tag.branch == scope.branch);
+        if (on_this_branch) {
+            tagged.insert(tag.version);
+        }
+    }
+    return true;
+}
+
+// The versions a branch forks from are kept, with the files a branch's manifests name here. Only a fork the
+// policy would remove needs it (Lance's find_referenced_branches).
+bool protect_selected_forks(const fs::path& dataset_path, const BranchScope& scope, const CleanupPolicy& policy,
+                            ForkProtection& protection, std::string& error) {
+    std::vector<ForkedBranch> forks;
+    if (!forked_branches(scope, forks, error)) {
+        return false;
+    }
+    for (const auto& fork : forks) {
+        fs::path fork_manifest_path;
+        std::uint64_t fork_manifest_size = 0;
+        if (!manifest_file_of(dataset_path, fork.version, fork_manifest_path, fork_manifest_size)) {
+            continue;  // no such version here: nothing for the branch to hold
+        }
+        pb::Manifest fork_manifest;
+        if (!load_manifest_file(fork_manifest_path, fork_manifest, error)) {
+            return false;
+        }
+        if (policy_selects(policy, fork.version, manifest_timestamp_ns(fork_manifest)) &&
+            !protect_fork(dataset_path, fork, protection, error)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// What the walk over every manifest found: the ones kept say which files are in use; the ones removed vouch
+// for theirs.
+struct ManifestWalk {
+    ReferencedFiles referenced;
+    ReferencedFiles verified;
+    std::set<std::uint64_t> tagged_old;
+    std::vector<CleanupCandidate> old_manifests;
+    std::optional<std::int64_t> earliest_kept_ns;  // commit times, for Lance's listing cutoff
+    std::optional<std::int64_t> latest_removed_ns;
+};
+
+// Loads one manifest of the walk. `gone` when an attached version older than the one read vanished after the
+// listing (another cleanup removed it): not an error, nothing to account for.
+bool load_walked_manifest(const VersionFile& entry, bool may_be_gone, pb::Manifest& manifest, bool& gone,
+                          std::string& error) {
+    gone = false;
+    std::string read_error;
+    if (!load_manifest_file(entry.path, manifest, read_error)) {
+        if (may_be_gone && !path_exists(entry.path)) {
+            gone = true;
+            return true;
+        }
+        error = "cannot clean up: " + utf8::string_of(entry.path) + ": " + read_error;
+        return false;
+    }
+    if (!manifest.index_section_error.empty()) {
+        error = "cannot clean up: the indices of " + utf8::string_of(entry.path) +
+                " could not be read: " + manifest.index_section_error;
+        return false;
+    }
+    return true;
+}
+
+// An attached version: kept (its files are in use) or removed (it vouches for its files).
+void account_version(const pb::Manifest& manifest, const VersionFile& entry, std::uint64_t version,
+                     std::uint64_t read_version, const CleanupPolicy& policy, const std::set<std::uint64_t>& tagged,
+                     const ForkProtection& protection, ManifestWalk& walk) {
+    const std::int64_t ts = manifest_timestamp_ns(manifest);
+    const bool should_clean = policy_selects(policy, version, ts);
+    const bool is_latest = read_version <= version;
+    const bool is_tagged = tagged.count(version) != 0;
+    const bool is_forked = protection.versions.count(version) != 0;
+    if (is_tagged && !is_latest && should_clean) {
+        walk.tagged_old.insert(version);
+    }
+    const bool keep = is_latest || !should_clean || is_tagged || is_forked;
+    reference(manifest, keep ? walk.referenced : walk.verified);
+    auto& bound = keep ? walk.earliest_kept_ns : walk.latest_removed_ns;
+    if (!bound || (keep ? ts < *bound : ts > *bound)) {
+        bound = ts;
+    }
+    if (!keep) {
+        walk.old_manifests.push_back({"_versions/" + entry.name, "manifest", false, entry.size});
+    }
+}
+
+// One manifest file of the walk. False only on an error.
+bool walk_manifest(const VersionFile& entry, std::uint64_t read_version, const CleanupPolicy& policy,
+                   const std::set<std::uint64_t>& tagged, const ForkProtection& protection, ManifestWalk& walk,
+                   std::string& error) {
+    std::uint64_t version = 0;
+    const bool attached = parse_manifest_version(entry.name, version);
+    const bool detached = !attached && starts_with(entry.name, "d") && ends_with(entry.name, ".manifest");
+    if (!attached && !detached) {
+        return true;
+    }
+    pb::Manifest manifest;
+    bool gone = false;
+    if (!load_walked_manifest(entry, attached && version < read_version, manifest, gone, error)) {
+        return false;
+    }
+    if (gone) {
+        return true;
+    }
+    if (detached) {
+        reference(manifest, walk.referenced);  // never removed here; its files stay
+        return true;
+    }
+    account_version(manifest, entry, version, read_version, policy, tagged, protection, walk);
+    return true;
+}
+
+bool walk_manifests(const fs::path& dataset_path, std::uint64_t read_version, const CleanupPolicy& policy,
+                    const std::set<std::uint64_t>& tagged, const ForkProtection& protection, ManifestWalk& walk,
+                    std::string& error) {
+    walk.referenced.data_paths = protection.files.data_paths;
+    walk.referenced.delete_paths = protection.files.delete_paths;
+    walk.referenced.index_uuids = protection.files.index_uuids;
+    std::vector<VersionFile> version_entries;
+    if (!version_files(dataset_path / "_versions", version_entries, error)) {
+        return false;
+    }
+    for (const auto& entry : version_entries) {
+        if (!walk_manifest(entry, read_version, policy, tagged, protection, walk, error)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Every object under `dir` on an object store, by the store's LastModified. A store that does not report it
+// dates the object now: never removed as old, and protected as possibly in progress (unless delete_unverified).
+template <typename Consider>
+bool walk_store_dir(const fs::path& dataset_path, const char* dir, Consider&& consider, std::string& error) {
+    const auto now = now_ns();
+    std::vector<std::pair<std::string, io::DirEntry>> objects;
+    std::vector<std::string> pending{dir};
+    while (!pending.empty()) {
+        const auto rel_dir = pending.back();
+        pending.pop_back();
+        std::vector<io::DirEntry> entries;
+        if (!io::list_dir(utf8::string_of(dataset_path / rel_dir), entries, error, true)) {
+            error = "failed to list " + utf8::string_of(dataset_path / rel_dir) + ": " + error;
+            return false;
+        }
+        for (auto& entry : entries) {
+            const auto rel = rel_dir + "/" + entry.name;
+            if (entry.is_dir) {
+                pending.push_back(rel);
+            } else {
+                objects.emplace_back(rel, std::move(entry));
+            }
+        }
+    }
+    for (const auto& [rel, entry] : objects) {
+        const std::int64_t modified_ns = entry.modified_ns != 0 ? entry.modified_ns : now;
+        File file;
+        file.relative = rel;
+        file.size = entry.size;
+        consider(std::move(file), now - modified_ns, modified_ns);
+    }
+    return true;
+}
+
+// Every regular file under `dir` on a local disk.
+template <typename Consider>
+bool walk_local_dir(const fs::path& dataset_path, const char* dir, Consider&& consider, std::string& error) {
+    std::error_code walk_ec;
+    if (!fs::exists(dataset_path / dir, walk_ec)) {
+        return true;
+    }
+    const auto file_now = fs::file_time_type::clock::now();
+    for (auto it = fs::recursive_directory_iterator(dataset_path / dir, walk_ec);
+         !walk_ec && it != fs::recursive_directory_iterator(); it.increment(walk_ec)) {
+        std::error_code entry_ec;
+        if (!it->is_regular_file(entry_ec)) {
+            continue;
+        }
+        File file;
+        file.relative = utf8::generic_of(fs::relative(it->path(), dataset_path, entry_ec));
+        file.size = static_cast<std::uint64_t>(it->file_size(entry_ec));
+        const auto modified = it->last_write_time(entry_ec);
+        const auto age = std::chrono::duration_cast<std::chrono::nanoseconds>(file_now - modified).count();
+#ifdef _MSC_VER
+        // MSVC's file_clock has no to_sys; clock_cast is its spelling (libstdc++ before 13 lacks it).
+        const auto modified_sys = std::chrono::clock_cast<std::chrono::system_clock>(modified);
+#else
+        const auto modified_sys = fs::file_time_type::clock::to_sys(modified);
+#endif
+        const auto modified_ns =
+            std::chrono::duration_cast<std::chrono::nanoseconds>(modified_sys.time_since_epoch()).count();
+        if (!entry_ec) {
+            consider(std::move(file), age, modified_ns);
+        }
+    }
+    if (walk_ec) {
+        error = "failed to list " + utf8::string_of(dataset_path / dir) + ": " + walk_ec.message();
+        return false;
+    }
+    return true;
+}
+
+// The files the kept versions do not use, under the directories Lance manages. Lance lists only files no
+// newer than the earliest version kept (a newer file may belong to a write in progress), unless a removed
+// version is newer than a kept one (a tagged old version): then everything, so the removed version's files
+// are not orphaned. Index files: always all.
+bool removable_files(const fs::path& dataset_path, const CleanupPolicy& policy, const ManifestWalk& walk,
+                     bool object_store, std::vector<CleanupCandidate>& files, std::string& error) {
+    // A flag and a value rather than a copied std::optional: GCC's -O3 flow analysis flags the copy as
+    // maybe-uninitialized (-Werror in CI).
+    const bool has_cutoff = walk.earliest_kept_ns.has_value() &&
+                            !(walk.latest_removed_ns.has_value() && *walk.latest_removed_ns > *walk.earliest_kept_ns);
+    const std::int64_t cutoff_ns = has_cutoff ? *walk.earliest_kept_ns : 0;
+    for (const char* dir : {"_versions", "_transactions", "data", "_indices", "_deletions"}) {
+        const bool all = std::string_view(dir) == "_indices" || !has_cutoff;
+        // One file of the walk: its age (for the in-progress guard) and its modification time on the
+        // clock commit times are on (not now minus an age: two clocks read at different moments put a
+        // file written just after the earliest kept version before it whenever the walk is slow).
+        const auto consider = [&](File file, std::int64_t age, std::int64_t modified_ns) {
+            if (!all && modified_ns > cutoff_ns) {
+                return;  // modified after the earliest kept version
+            }
+            file.maybe_in_progress = !policy.delete_unverified && age < kUnverifiedThresholdNs;
+            bool unverified = false;
+            const auto kind = removable_kind(file, walk.referenced, walk.verified, unverified);
+            if (!kind.empty()) {
+                files.push_back({file.relative, kind, unverified, file.size});
+            }
+        };
+        const bool listed = object_store ? walk_store_dir(dataset_path, dir, consider, error)
+                                         : walk_local_dir(dataset_path, dir, consider, error);
+        if (!listed) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Removes the candidates, at most `delete_rate_limit` a second, then the index directories left empty.
+class CleanupRemover {
+public:
+    CleanupRemover(const fs::path& dataset_path, const CleanupPolicy& policy, bool object_store)
+        : dataset_path_(dataset_path),
+          object_store_(object_store),
+          pause_(policy.delete_rate_limit ? std::chrono::nanoseconds((1000000000ULL + *policy.delete_rate_limit - 1) /
+                                                                     *policy.delete_rate_limit)
+                                          : std::chrono::nanoseconds(0)),
+          next_(std::chrono::steady_clock::now()) {}
+
+    bool remove_all(const std::vector<CleanupCandidate>& candidates, std::string& error) {
+        for (const auto& candidate : candidates) {
+            if (!remove(candidate, error)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    // Index directories left empty, deepest first.
+    void remove_empty_index_dirs() {
+        for (auto it = index_dirs_.rbegin(); it != index_dirs_.rend(); ++it) {
+            std::error_code dir_ec;
+            if (fs::is_empty(*it, dir_ec) && !dir_ec) {
+                fs::remove(*it, dir_ec);
+            }
+        }
+    }
+
+private:
+    bool remove(const CleanupCandidate& file, std::string& error) {
+        if (pause_.count() > 0) {
+            std::this_thread::sleep_until(next_);
+            next_ = std::max(next_ + pause_, std::chrono::steady_clock::now());
+        }
+        const auto path = dataset_path_ / utf8::from_utf8(file.path);
+        if (object_store_) {
+            std::string remove_error;
+            if (!io::remove_output(utf8::string_of(path), remove_error)) {
+                error = "failed to remove " + utf8::string_of(path) + ": " + remove_error;
+                return false;
+            }
+            return true;  // no directories to tidy on a store
+        }
+        std::error_code remove_ec;
+        fs::remove(path, remove_ec);
+        close_data_files_under(utf8::string_of(path));
+        if (remove_ec) {
+            error = "failed to remove " + utf8::string_of(path) + ": " + remove_ec.message();
+            return false;
+        }
+        if (file.kind == "index") {
+            const auto indices = dataset_path_ / "_indices";
+            for (auto dir = path.parent_path();
+                 dir != indices && starts_with(utf8::generic_of(dir), utf8::generic_of(indices));
+                 dir = dir.parent_path()) {
+                index_dirs_.insert(dir);
+            }
+        }
+        return true;
+    }
+
+    const fs::path& dataset_path_;
+    bool object_store_;
+    std::chrono::nanoseconds pause_;
+    std::chrono::steady_clock::time_point next_;
+    std::set<fs::path> index_dirs_;
+};
+
+}  // namespace
+
+bool cleanup_old_versions(const fs::path& dataset_path, std::uint64_t read_version, const CleanupPolicy& policy,
+                          bool execute, std::size_t max_candidates, CleanupResult& out, std::string& error) {
+    error.clear();
+    out = CleanupResult{};
+    if (!check_cleanup_policy(policy, error)) {
         return false;
     }
     if (read_version == 0) {
@@ -1634,227 +1985,31 @@ bool cleanup_old_versions(const fs::path& dataset_path, std::uint64_t read_versi
     }
     out.read_version = read_version;
 
-    // The branch this directory holds: its tags are the ones on it, and the root's branches and tags
-    // are the ones the other branches of the lineage keep (as Lance's cleanup works on a branch).
-    pb::Manifest current;
-    std::string branch;
     BranchScope scope;
-    if (!load_manifest_version(dataset_path, read_version, current, error) ||
-        !read_manifest_branch(current, branch, error) || !branch_scope_of(dataset_path, branch, scope, error)) {
-        return false;
-    }
     std::vector<TagInfo> tags;
-    if (!list_tags(scope.root, tags, error)) {
-        return false;
-    }
     std::set<std::uint64_t> tagged;
-    for (const auto& tag : tags) {
-        const bool on_this_branch = scope.branch.empty() ? !tag.branch : (tag.branch && *tag.branch == scope.branch);
-        if (on_this_branch) {
-            tagged.insert(tag.version);
-        }
-    }
-
-    // Whether a version with commit time `ts` is one the policy removes.
-    const auto selected = [&policy](std::uint64_t version, std::int64_t ts) {
-        bool should_clean = true;
-        if (policy.before_timestamp_ns) {
-            should_clean = should_clean && ts < *policy.before_timestamp_ns;
-        }
-        if (policy.before_version) {
-            should_clean = should_clean && version < *policy.before_version;
-        }
-        if (policy.versions) {
-            should_clean = should_clean && policy.versions->count(version) != 0;
-        }
-        return should_clean;
-    };
-    // The versions a branch forks from are kept, with the files a branch's manifests name here. Only a
-    // fork the policy would remove needs it (Lance's find_referenced_branches).
-    std::vector<ForkedBranch> forks;
-    if (!forked_branches(scope, forks, error)) {
-        return false;
-    }
     ForkProtection protection;
-    for (const auto& fork : forks) {
-        fs::path fork_manifest_path;
-        std::uint64_t fork_manifest_size = 0;
-        if (!manifest_file_of(dataset_path, fork.version, fork_manifest_path, fork_manifest_size)) {
-            continue;  // no such version here: nothing for the branch to hold
-        }
-        pb::Manifest fork_manifest;
-        if (!load_manifest_file(fork_manifest_path, fork_manifest, error)) {
-            return false;
-        }
-        if (selected(fork.version, manifest_timestamp_ns(fork_manifest)) &&
-            !protect_fork(dataset_path, fork, protection, error)) {
-            return false;
-        }
-    }
-
-    // Every manifest: the ones kept say which files are in use; the ones removed vouch for theirs.
-    ReferencedFiles referenced;
-    ReferencedFiles verified;
-    referenced.data_paths = protection.files.data_paths;
-    referenced.delete_paths = protection.files.delete_paths;
-    referenced.index_uuids = protection.files.index_uuids;
-    std::set<std::uint64_t> tagged_old;
-    std::vector<CleanupCandidate> old_manifests;
-    std::optional<std::int64_t> earliest_kept_ns;  // commit times, for Lance's listing cutoff
-    std::optional<std::int64_t> latest_removed_ns;
-    const auto versions_dir = dataset_path / "_versions";
-    std::vector<VersionFile> version_entries;
-    if (!version_files(versions_dir, version_entries, error)) {
+    ManifestWalk walk;
+    if (!branch_and_tags(dataset_path, read_version, scope, tags, tagged, error) ||
+        !protect_selected_forks(dataset_path, scope, policy, protection, error) ||
+        !walk_manifests(dataset_path, read_version, policy, tagged, protection, walk, error)) {
         return false;
     }
-    for (const auto& entry : version_entries) {
-        const auto& name = entry.name;
-        std::uint64_t version = 0;
-        const bool attached = parse_manifest_version(name, version);
-        const bool detached = !attached && starts_with(name, "d") && ends_with(name, ".manifest");
-        if (!attached && !detached) {
-            continue;
-        }
-        pb::Manifest manifest;
-        std::string read_error;
-        if (!load_manifest_file(entry.path, manifest, read_error)) {
-            if (attached && version < read_version && !path_exists(entry.path)) {
-                continue;  // another cleanup removed it after the listing
-            }
-            error = "cannot clean up: " + utf8::string_of(entry.path) + ": " + read_error;
-            return false;
-        }
-        if (!manifest.index_section_error.empty()) {
-            error = "cannot clean up: the indices of " + utf8::string_of(entry.path) +
-                    " could not be read: " + manifest.index_section_error;
-            return false;
-        }
-        if (detached) {
-            reference(manifest, referenced);  // never removed here; its files stay
-            continue;
-        }
-        const std::int64_t ts = manifest_timestamp_ns(manifest);
-        const bool should_clean = selected(version, ts);
-        const bool is_latest = read_version <= version;
-        const bool is_tagged = tagged.count(version) != 0;
-        const bool is_forked = protection.versions.count(version) != 0;
-        if (is_tagged && !is_latest && should_clean) {
-            tagged_old.insert(version);
-        }
-        const bool keep = is_latest || !should_clean || is_tagged || is_forked;
-        reference(manifest, keep ? referenced : verified);
-        auto& bound = keep ? earliest_kept_ns : latest_removed_ns;
-        if (!bound || (keep ? ts < *bound : ts > *bound)) {
-            bound = ts;
-        }
-        if (!keep) {
-            old_manifests.push_back({"_versions/" + name, "manifest", false, entry.size});
-        }
-    }
-    if (policy.error_if_tagged_old_versions && !tagged_old.empty()) {
-        error = "Cleanup error: " + std::to_string(tagged_old.size()) +
+    if (policy.error_if_tagged_old_versions && !walk.tagged_old.empty()) {
+        error = "Cleanup error: " + std::to_string(walk.tagged_old.size()) +
                 " tagged version(s) have been marked for cleanup. Either set `error_if_tagged_old_versions=false` "
                 "or delete the following tag(s) to enable cleanup: " +
-                tags_named(tags, tagged_old);
+                tags_named(tags, walk.tagged_old);
         return false;
     }
 
-    // The files the kept versions do not use, under the directories Lance manages.
-    for (const auto& candidate : old_manifests) {
-        record(out, candidate, max_candidates);
-    }
-    // Lance lists only files no newer than the earliest version kept (a newer file may belong to a
-    // write in progress), unless a removed version is newer than a kept one (a tagged old version):
-    // then everything, so the removed version's files are not orphaned. Index files: always all.
-    // A flag and a value rather than a copied std::optional: GCC's -O3 flow analysis flags the copy as
-    // maybe-uninitialized (-Werror in CI).
-    const bool has_cutoff = earliest_kept_ns.has_value() &&
-                            !(latest_removed_ns.has_value() && *latest_removed_ns > *earliest_kept_ns);
-    const std::int64_t cutoff_ns = has_cutoff ? *earliest_kept_ns : 0;
-    std::vector<CleanupCandidate> files;
     const bool object_store = on_object_store(dataset_path);
-    for (const char* dir : {"_versions", "_transactions", "data", "_indices", "_deletions"}) {
-        const bool all = std::string_view(dir) == "_indices" || !has_cutoff;
-        // One file of the walk: its age (for the in-progress guard) and its modification time on the
-        // clock commit times are on (not now minus an age: two clocks read at different moments put a
-        // file written just after the earliest kept version before it whenever the walk is slow).
-        const auto consider = [&](File file, std::int64_t age, std::int64_t modified_ns) {
-            if (!all && modified_ns > cutoff_ns) {
-                return;  // modified after the earliest kept version
-            }
-            file.maybe_in_progress = !policy.delete_unverified && age < kUnverifiedThresholdNs;
-            bool unverified = false;
-            const auto kind = removable_kind(file, referenced, verified, unverified);
-            if (!kind.empty()) {
-                files.push_back({file.relative, kind, unverified, file.size});
-            }
-        };
-        if (object_store) {
-            // The store's LastModified. A store that does not report it dates the object now: never
-            // removed as old, and protected as possibly in progress (unless delete_unverified).
-            const auto now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
-                                    std::chrono::system_clock::now().time_since_epoch())
-                                    .count();
-            std::vector<std::pair<std::string, io::DirEntry>> objects;
-            std::vector<std::string> pending{dir};
-            while (!pending.empty()) {
-                const auto rel_dir = pending.back();
-                pending.pop_back();
-                std::vector<io::DirEntry> entries;
-                if (!io::list_dir(utf8::string_of(dataset_path / rel_dir), entries, error, true)) {
-                    error = "failed to list " + utf8::string_of(dataset_path / rel_dir) + ": " + error;
-                    return false;
-                }
-                for (auto& entry : entries) {
-                    const auto rel = rel_dir + "/" + entry.name;
-                    if (entry.is_dir) {
-                        pending.push_back(rel);
-                    } else {
-                        objects.emplace_back(rel, std::move(entry));
-                    }
-                }
-            }
-            for (const auto& [rel, entry] : objects) {
-                const std::int64_t modified_ns = entry.modified_ns != 0 ? entry.modified_ns : now_ns;
-                File file;
-                file.relative = rel;
-                file.size = entry.size;
-                consider(std::move(file), now_ns - modified_ns, modified_ns);
-            }
-            continue;
-        }
-        std::error_code walk_ec;
-        if (!fs::exists(dataset_path / dir, walk_ec)) {
-            continue;
-        }
-        const auto file_now = fs::file_time_type::clock::now();
-        for (auto it = fs::recursive_directory_iterator(dataset_path / dir, walk_ec);
-             !walk_ec && it != fs::recursive_directory_iterator(); it.increment(walk_ec)) {
-            std::error_code entry_ec;
-            if (!it->is_regular_file(entry_ec)) {
-                continue;
-            }
-            File file;
-            file.relative = utf8::generic_of(fs::relative(it->path(), dataset_path, entry_ec));
-            file.size = static_cast<std::uint64_t>(it->file_size(entry_ec));
-            const auto modified = it->last_write_time(entry_ec);
-            const auto age = std::chrono::duration_cast<std::chrono::nanoseconds>(file_now - modified).count();
-#ifdef _MSC_VER
-            // MSVC's file_clock has no to_sys; clock_cast is its spelling (libstdc++ before 13 lacks it).
-            const auto modified_sys = std::chrono::clock_cast<std::chrono::system_clock>(modified);
-#else
-            const auto modified_sys = fs::file_time_type::clock::to_sys(modified);
-#endif
-            const auto modified_ns =
-                std::chrono::duration_cast<std::chrono::nanoseconds>(modified_sys.time_since_epoch()).count();
-            if (!entry_ec) {
-                consider(std::move(file), age, modified_ns);
-            }
-        }
-        if (walk_ec) {
-            error = "failed to list " + utf8::string_of(dataset_path / dir) + ": " + walk_ec.message();
-            return false;
-        }
+    std::vector<CleanupCandidate> files;
+    if (!removable_files(dataset_path, policy, walk, object_store, files, error)) {
+        return false;
+    }
+    for (const auto& candidate : walk.old_manifests) {
+        record(out, candidate, max_candidates);
     }
     for (const auto& candidate : files) {
         record(out, candidate, max_candidates);
@@ -1862,62 +2017,13 @@ bool cleanup_old_versions(const fs::path& dataset_path, std::uint64_t read_versi
     if (!execute) {
         return true;
     }
-
-    // Old manifests first: a cleanup cut short then leaves only unreferenced files (which a later
-    // cleanup removes), never a version whose files are gone.
-    const auto pause = policy.delete_rate_limit
-                           ? std::chrono::nanoseconds((1000000000ULL + *policy.delete_rate_limit - 1) /
-                                                      *policy.delete_rate_limit)
-                           : std::chrono::nanoseconds(0);
-    auto next = std::chrono::steady_clock::now();
-    std::set<fs::path> index_dirs;
-    const auto remove = [&](const CleanupCandidate& file) {
-        if (pause.count() > 0) {
-            std::this_thread::sleep_until(next);
-            next = std::max(next + pause, std::chrono::steady_clock::now());
-        }
-        if (object_store) {
-            std::string remove_error;
-            if (!io::remove_output(utf8::string_of(dataset_path / utf8::from_utf8(file.path)), remove_error)) {
-                error = "failed to remove " + utf8::string_of(dataset_path / utf8::from_utf8(file.path)) + ": " + remove_error;
-                return false;
-            }
-            return true;  // no directories to tidy on a store
-        }
-        std::error_code remove_ec;
-        fs::remove(dataset_path / utf8::from_utf8(file.path), remove_ec);
-        close_data_files_under(utf8::string_of(dataset_path / utf8::from_utf8(file.path)));
-        if (remove_ec) {
-            error = "failed to remove " + utf8::string_of(dataset_path / utf8::from_utf8(file.path)) + ": " + remove_ec.message();
-            return false;
-        }
-        if (file.kind == "index") {
-            for (auto dir = (dataset_path / utf8::from_utf8(file.path)).parent_path(); dir != dataset_path / "_indices" &&
-                                                                     starts_with(utf8::generic_of(dir),
-                                                                                 utf8::generic_of(dataset_path / "_indices"));
-                 dir = dir.parent_path()) {
-                index_dirs.insert(dir);
-            }
-        }
-        return true;
-    };
-    for (const auto& candidate : old_manifests) {
-        if (!remove(candidate)) {
-            return false;
-        }
+    // Old manifests first: a cleanup cut short then leaves only unreferenced files (which a later cleanup
+    // removes), never a version whose files are gone.
+    CleanupRemover remover(dataset_path, policy, object_store);
+    if (!remover.remove_all(walk.old_manifests, error) || !remover.remove_all(files, error)) {
+        return false;
     }
-    for (const auto& candidate : files) {
-        if (!remove(candidate)) {
-            return false;
-        }
-    }
-    // Index directories left empty, deepest first.
-    for (auto it = index_dirs.rbegin(); it != index_dirs.rend(); ++it) {
-        std::error_code dir_ec;
-        if (fs::is_empty(*it, dir_ec) && !dir_ec) {
-            fs::remove(*it, dir_ec);
-        }
-    }
+    remover.remove_empty_index_dirs();
     return true;
 }
 

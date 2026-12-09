@@ -1229,10 +1229,6 @@
    "lines": 42,
    "cc": 17
   },
-  "src/table/dataset_refs.cpp::cleanup_old_versions": {
-   "lines": 308,
-   "cc": 90
-  },
   "src/table/dataset_refs.cpp::deep_manifest": {
    "lines": 70,
    "cc": 19
