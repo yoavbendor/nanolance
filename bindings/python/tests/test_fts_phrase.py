@@ -135,3 +135,34 @@ def test_phrase_needs_positions(tmp_path):
     nl.dataset(path).create_scalar_index("text", "INVERTED")
     with pytest.raises(Exception, match="position is not found"):
         nl.dataset(path).to_table(full_text_query=nq.PhraseQuery("quick fox", "text"))
+
+
+# ── an index of several segments (create_index_uncommitted + commit_existing_index_segments) ───────
+#
+# A phrase search over a segmented index gathers the segments' partitions into one index. That one
+# once lost the segments' positions layout and failed every phrase query with an empty error.
+
+
+def _segmented(module, path, table):
+    module.write_dataset(table, path, max_rows_per_file=300)
+    ds = module.dataset(path)
+    segments = [ds.create_index_uncommitted("text", "INVERTED", name="t", fragment_ids=[f.fragment_id],
+                                            with_position=True)
+                for f in ds.get_fragments()]
+    ds.commit_existing_index_segments("t", "text", segments)
+
+
+def test_phrase_over_index_segments(tmp_path):
+    table = _table(1200, seed=11)
+    whole, parts = str(tmp_path / "whole.lance"), str(tmp_path / "parts.lance")
+    nl.write_dataset(table, whole, max_rows_per_file=300)
+    nl.dataset(whole).create_scalar_index("text", "INVERTED", with_position=True)
+    _segmented(nl, parts, table)
+    assert len(nl.dataset(parts).describe_indices()[0].segments) == 4
+    for words, slop in _queries(40, seed=12):
+        for limit in (None, 5):
+            got = _rows(nl, parts, words, slop, limit)
+            if limit is None:
+                _same(_rows(nl, whole, words, slop), got)
+            else:
+                assert len(got) == min(limit, len(_rows(nl, whole, words, slop)))

@@ -221,6 +221,37 @@ Progress:
   the corpus lacked a case -- nulls on different rows, a case-sensitive NOT ILIKE -- which it now
   has). Cost: row-wise evaluation over that set, 101.40 M → 100.91 M instructions (projections) and
   45.99 M → 45.49 M (filters).
+- [x] 2026-12-09 `Search::match` (`src/index/fts/fts_search.cpp`, 445 lines, cc 142): a 30-line
+  function over named steps (resolve the column's index, tokenize, expand fuzzy tokens, plan the
+  terms and position groups, load the postings and weights, score each partition -- the pruned
+  best-rows passes or the dense accumulation with its AND and phrase counts -- then the unindexed
+  documents). Same results: 25,920 searches (match, AND, phrase with slop, fuzzy, multi-match, boost,
+  list-element and ngram columns; whole, top-k and prefiltered) over indexes built by both writers
+  with and without positions, plus 336 over stop words, folded originals, fuzzy AND and a
+  segmented index; rows, row ids and scores bit for bit and error texts identical. Each step shown to
+  be reached by breaking it (23 mutations, each changing 4 to 11,430 answers; the segment-statistics
+  path, which pylance's API does not reach, caught by `tests/api/test_lance_c_search.cpp`; one, a
+  phrase's every-term rule for unindexed rows, is equivalent to the position check after it). Cost: 600
+  searches, 12.49 G → 12.43 G instructions. Full pytest 5407 passed, 24 skipped
+  (optional dependencies), S3 included. Budget 329 → 328.
+  Found on the way: a phrase query over an INVERTED index of several segments failed with an empty
+  error (the gathered index lost the segments' positions layout); fixed in the next commit, with
+  `test_fts_phrase.py::test_phrase_over_index_segments` (fails without the fix).
+- [x] 2026-12-09 `create_vector_index` (`src/index/vector/vector_index_build.cpp`, 1023 lines,
+  cc 288): a `VectorIndexBuild` whose `run` is four steps -- prepare (the type's checks, the version
+  and the column, the vectors read, the partition count), train and assign (IVF centroids, the PQ
+  codebook, every vector's partition), encode (PQ and SQ codes, HNSW graphs), write (auxiliary.idx,
+  index.idx, the manifest entry) -- over about 45 named members, none over the limits. Same output,
+  the random default seed pinned in both builds: 83 build cases (every type and metric, float16, float64,
+  uint8 and multivector columns, a nested column, given centroids and codebooks, distributed
+  segments merged and committed), optimize after appends (4 types x 4 modes: delta, merge, retrain,
+  two segments; and a skewed append that splits partitions) and training alone give byte-identical index files, manifest entries and progress events, and the same 38
+  error texts. Each step shown to be reached by breaking it (53 mutations, 49 changing 1 to 87
+  results; two of them first showed the corpus lacked a nested column with two fields and SQ values
+  just under the top code, which it now has; four cannot be seen from any caller today, which all pass
+  the model's bit width and coverage as the options do). Cost: those builds, 15.634 G → 15.628 G
+  instructions. Full pytest 5408 passed, 24 skipped (optional dependencies).
+  Budget 328 → 327.
 
 ## Phase 4: examples that check themselves
 
