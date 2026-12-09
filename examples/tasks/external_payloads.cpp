@@ -68,7 +68,7 @@ int main() {
 
     // 4. Fetch each matching payload through the reader and check it.
     for (std::size_t r = 0; r < hit_uris.size(); ++r) {
-        std::vector<std::uint8_t> bytes(std::size_t(hit_sizes[r]));
+        std::vector<std::uint8_t> bytes(static_cast<std::size_t>(hit_sizes[r]));
         std::size_t read = 0;
         char err[256];
         if (nano_lance_fetch_external_blob(hit_uris[r].c_str(), std::uint64_t(hit_positions[r]), bytes.size(),
