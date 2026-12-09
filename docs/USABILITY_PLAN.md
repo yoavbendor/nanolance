@@ -262,15 +262,14 @@ Progress:
   chosen and broken segments, pre- and post-filters, refine, fast_search, use_index=False, distance
   bounds, row-address allow lists, the error cases) with 1 and 8 threads; 1,872 more (float16 indexes
   pylance built, PQ deltas, two named indexes on one column, two broken segments, a segment whose
-  every fragment is overlaid, index-cache counts); and 56 direct C++ calls with the inputs Python
+  every fragment is overlaid, index-cache counts); 360 over stable row ids and coarse PQ deltas; and 58 direct C++ calls with the inputs Python
   refuses first (empty key, several keys, wrong sizes, k=0, non-float lists) -- row ids, distances,
-  plan lines and error texts identical. Breaking steps: 53 mutations, 40 change results (7 of them
-  seen only by the direct calls). Not yet shown: 6 whose first form did not compile, rewritten and to
-  be rerun; 4 the larger corpus was built for and not yet rerun (a second segment's load failure,
-  dropping the failed segments, an empty segment limit, the merged-candidate cut); and 3 with no
-  visible effect today (a one-row-longer mask; the binary/hamming index check, which no writer can
-  reach; the nested-path walk, which gives the same type when the nested and top-level columns have
-  the same shape). Cost: the direct calls, 52.76 M → 52.65 M instructions. ctest 187/187; full
+  plan lines and error texts identical. Breaking steps: 53 mutations, 50 change results (7 of them
+  seen only by the direct C++ calls; finishing them added a nested column shaped unlike the top-level
+  one of its name, two broken segments, a segment whose fragments are all overlaid, and stable row ids
+  under PQ deltas). Three cannot change a result: a one-row-longer mask; the binary/hamming index
+  check, which no writer can reach; and the cut of the merged candidates to k x refine, which each
+  segment's search has already made. Cost: the direct calls, 52.76 M → 52.65 M instructions. ctest 187/187; full
   pytest 5408 passed, 24 skipped (optional dependencies), S3 included. Budget 327 → 326.
 
 ## Phase 4: examples that check themselves
