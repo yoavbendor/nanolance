@@ -1258,19 +1258,19 @@ bool full_zip_page_params(const page_layout::PageLayout& layout, std::uint64_t p
     return true;
 }
 
-/// Classify from the page descriptor alone. Returns false when the column carries no descriptor (an
-/// older nanolance file), leaving the caller to fall back to the field metadata.
-bool classify_from_descriptor(const pb::ColumnMetadata& column_metadata, ColumnEncodingPlan& out) {
-    if (column_metadata.pages.empty() || column_metadata.pages.front().encoding.empty()) {
-        return false;
-    }
-    page_layout::PageLayout layout;
-    std::string parse_error;
-    if (!page_layout::decode_page_layout(column_metadata.pages.front().encoding, layout, parse_error)) {
-        out.kind = ColumnEncodingKind::kUnsupported;
-        out.unsupported_reason = parse_error;
-        return true;
-    }
+namespace {
+
+// Each step of classify_from_descriptor returns true when the plan is complete (supported or not) and false
+// when the next step goes on.
+bool refuse(ColumnEncodingPlan& out, std::string reason) {
+    out.kind = ColumnEncodingKind::kUnsupported;
+    out.unsupported_reason = std::move(reason);
+    return true;
+}
+
+// ConstantLayout, FullZip, or a layout this reader does not take. False for a MiniBlock page.
+bool classify_other_layouts(const page_layout::PageLayout& layout, const pb::ColumnMetadata& column_metadata,
+                            ColumnEncodingPlan& out) {
     if (layout.kind == page_layout::LayoutKind::kConstant) {
         out.kind = ColumnEncodingKind::kConstant;
         out.constant_inline_value = layout.constant.inline_value;
@@ -1286,302 +1286,321 @@ bool classify_from_descriptor(const pb::ColumnMetadata& column_metadata, ColumnE
         FullZipPageParams params;
         std::string why;
         if (!full_zip_page_params(layout, column_metadata.pages.front().length, params, why)) {
-            out.kind = ColumnEncodingKind::kUnsupported;
-            out.unsupported_reason = "unsupported page layout: " + page_layout::describe(layout) + " (" + why + ")";
-            return true;
+            return refuse(out, "unsupported page layout: " + page_layout::describe(layout) + " (" + why + ")");
         }
         out.kind = ColumnEncodingKind::kFullZip;
         return true;
     }
     if (layout.kind != page_layout::LayoutKind::kMiniBlock) {
-        out.kind = ColumnEncodingKind::kUnsupported;
-        out.unsupported_reason = "unsupported page layout: " + page_layout::describe(layout);
-        return true;
+        return refuse(out, "unsupported page layout: " + page_layout::describe(layout));
     }
+    return false;
+}
 
-    // The chunk header's shape, taken from the same three descriptor fields Lance's decoder reads it
-    // from. `has_definition` keys off the presence of `def_compression` (f2) rather than off `layers`,
-    // because that is what decides whether the header carries a `def_size` slot -- read it from the
-    // wrong field and every byte after it is misplaced.
+// The chunk header's shape, taken from the same three descriptor fields Lance's decoder reads it from.
+// `has_definition` keys off the presence of `def_compression` (f2) rather than off `layers`, because that is
+// what decides whether the header carries a `def_size` slot -- read it from the wrong field and every byte
+// after it is misplaced.
+bool classify_chunk_shape(page_layout::PageLayout& layout, ColumnEncodingPlan& out) {
     out.chunk_shape.has_repetition = layout.mini_block.has_repetition;
     out.chunk_shape.has_definition = layout.mini_block.repdef_compression != nullptr;
     out.chunk_shape.large_buffer_sizes = layout.mini_block.has_large_chunk;
     // A descriptor that omits `num_buffers` (f7) leaves it 0. Two is what this reader assumed for
     // years and what every page it has been able to read actually has, so keep that rather than
     // deciding a page has no buffers at all.
-    out.chunk_shape.num_buffers =
-        layout.mini_block.num_buffers != 0U ? layout.mini_block.num_buffers : 2U;
+    out.chunk_shape.num_buffers = layout.mini_block.num_buffers != 0U ? layout.mini_block.num_buffers : 2U;
 
     if (page_layout::layers_have_definition_levels(layout.mini_block.layers)) {
         if (layout.mini_block.repdef_compression == nullptr) {
-            out.kind = ColumnEncodingKind::kUnsupported;
-            out.unsupported_reason = "page declares definition levels but no encoding for them";
-            return true;
+            return refuse(out, "page declares definition levels but no encoding for them");
         }
         out.repdef = std::shared_ptr<page_layout::Compressive>(layout.mini_block.repdef_compression.release());
     }
+    if (layout.mini_block.value_compression == nullptr) {
+        return refuse(out, "page layout has no value compression");
+    }
+    return false;
+}
 
-    const auto* values = layout.mini_block.value_compression.get();
-    if (values == nullptr) {
-        out.kind = ColumnEncodingKind::kUnsupported;
-        out.unsupported_reason = "page layout has no value compression";
+// A dictionary of fixed-width entries, in one of its two spellings. `Flat(N)` is the entries end to end --
+// `Flat(64)` for time64 past 1024 rows, `Flat(128)` for decimal128 past 20000. `InlineBitpacking(N)` is the
+// same entries FastLanes-packed, which Lance picks once they are narrow enough for packing to pay: an int64
+// column with runs and a couple of hundred distinct values gets it. Neither has the offset header the
+// variable-width path reads.
+bool classify_fixed_width_dictionary(const page_layout::PageLayout& layout, const page_layout::Compressive& dict,
+                                     ColumnEncodingPlan& out) {
+    if (dict.bits_per_value == 0U || dict.bits_per_value % 8U != 0U) {
+        return refuse(out, "dictionary values are " + std::to_string(dict.bits_per_value) +
+                               " bits, which is not a whole number of bytes, in " + page_layout::describe(layout));
+    }
+    out.dict_value_bits = dict.bits_per_value;
+    out.dict_items = layout.mini_block.num_dictionary_items;
+    out.dict_inline_bitpacked = dict.kind == page_layout::CompressiveKind::kInlineBitpacking;
+    if (dict.kind == page_layout::CompressiveKind::kBitpacked) {
+        // `Bitpacked{uncompressed_bits, Flat(width)}`: the packed width lives in the descriptor, so there is no
+        // width word to read at the head of each block. Lance switches to this spelling from the inline one as
+        // the dictionary grows -- an int64 column with runs gets InlineBitpacking at a few hundred entries and
+        // this past a couple of thousand.
+        if (dict.values == nullptr || dict.values->kind != page_layout::CompressiveKind::kFlat) {
+            return refuse(out, "unsupported dictionary encoding in " + page_layout::describe(layout));
+        }
+        out.dict_out_of_line_bitpacked = true;
+        out.dict_packed_width = dict.values->bits_per_value;
+    }
+    return false;
+}
+
+// The dictionary block is read as a variable-width (or flat) block, optionally behind one zstd frame -- that is
+// exactly what nanolance's own `dict` and `dict-rle` pages carry. Stock Lance may compress it with something
+// else: a unicode-heavy string column comes back as General{LZ4, Variable}, and decoding that as raw produced
+// "dict block header invalid", which names the symptom rather than the cause. Refuse by encoding instead.
+bool classify_dictionary(const page_layout::PageLayout& layout, ColumnEncodingPlan& out) {
+    const auto* dict = layout.mini_block.dictionary.get();
+    if (dict->kind == page_layout::CompressiveKind::kGeneral) {
+        switch (dict->scheme) {
+            case page_layout::BufferScheme::kNone:
+            case page_layout::BufferScheme::kZstd:
+            case page_layout::BufferScheme::kLz4:
+                out.dict_scheme = dict->scheme;
+                break;
+            default:
+                return refuse(out, "unsupported dictionary encoding in " + page_layout::describe(layout));
+        }
+        dict = dict->values.get();
+    }
+    const bool dict_is_fixed_width =
+        dict != nullptr && (dict->kind == page_layout::CompressiveKind::kFlat ||
+                            dict->kind == page_layout::CompressiveKind::kInlineBitpacking ||
+                            dict->kind == page_layout::CompressiveKind::kBitpacked);
+    if (dict == nullptr || (dict->kind != page_layout::CompressiveKind::kVariable && !dict_is_fixed_width)) {
+        return refuse(out, "unsupported dictionary encoding in " + page_layout::describe(layout));
+    }
+    return dict_is_fixed_width && classify_fixed_width_dictionary(layout, *dict, out);
+}
+
+// General{scheme, inner} is a wrapper: unwrap it (moving `inner` to its values) and remember whether it
+// compresses.
+bool unwrap_general(const page_layout::PageLayout& layout, const page_layout::Compressive*& inner,
+                    ColumnEncodingPlan& out) {
+    if (inner->scheme == page_layout::BufferScheme::kUnknownScheme) {
+        return refuse(out, "unsupported buffer compression in " + page_layout::describe(layout));
+    }
+    out.value_scheme = inner->scheme;
+    out.zstd = inner->scheme == page_layout::BufferScheme::kZstd;
+    if (inner->values == nullptr) {
+        return refuse(out, "General encoding has no inner values");
+    }
+    inner = inner->values.get();
+    return false;
+}
+
+bool compressed_by_zstd_or_lz4(const ColumnEncodingPlan& out) {
+    return out.value_scheme == page_layout::BufferScheme::kZstd || out.value_scheme == page_layout::BufferScheme::kLz4;
+}
+
+// The value encoding's outer General wrapper, and the byte-stream-split pages that live directly under it.
+bool classify_general_values(const page_layout::PageLayout& layout, bool has_dictionary,
+                             const page_layout::Compressive*& inner, ColumnEncodingPlan& out) {
+    if (unwrap_general(layout, inner, out)) {
+        return true;
+    }
+    if (inner->kind != page_layout::CompressiveKind::kByteStreamSplit) {
+        return false;
+    }
+    if (has_dictionary) {
+        // Dictionary indices under lance-encoding:compression: General{codec, ByteStreamSplit{Flat(32)}}.
+        // The index chunk decode un-frames and un-transposes each chunk (see dict_index_bss).
+        if (!compressed_by_zstd_or_lz4(out) || inner->values == nullptr ||
+            inner->values->kind != page_layout::CompressiveKind::kFlat || inner->values->bits_per_value != 32U) {
+            return refuse(out, "unsupported dictionary index encoding in " + page_layout::describe(layout));
+        }
+        out.kind = ColumnEncodingKind::kDict;
+        out.dict_flat_index_bits = 32U;
+        out.dict_index_bss = true;
+        return true;
+    }
+    // The byte-stream-split path un-frames each chunk itself (zstd or LZ4); it has no other framing to fall back
+    // on, so a differently-compressed one is refused rather than read as raw planes.
+    if (!compressed_by_zstd_or_lz4(out)) {
+        return refuse(out, "unsupported buffer compression in " + page_layout::describe(layout));
+    }
+    out.kind = ColumnEncodingKind::kBssZstd;
+    return true;
+}
+
+// Fsst{symbol_table, values} wraps the real value encoding. Unwrap it the same way General is unwrapped,
+// keeping the symbol table for the decode loop: stock Lance puts every string and binary column inside this, so
+// refusing it was refusing utf8 from pylance outright.
+bool unwrap_fsst(const page_layout::PageLayout& layout, const page_layout::Compressive*& inner,
+                 ColumnEncodingPlan& out) {
+    fsst::SymbolTable table;
+    std::string table_error;
+    if (!fsst::parse_symbol_table(inner->symbol_table, table, table_error)) {
+        return refuse(out, table_error);
+    }
+    out.fsst = table;
+    if (inner->values == nullptr) {
+        return refuse(out, "Fsst encoding has no inner values");
+    }
+    inner = inner->values.get();
+    // Fsst's own values may in turn be General(zstd)-wrapped.
+    return inner->kind == page_layout::CompressiveKind::kGeneral && unwrap_general(layout, inner, out);
+}
+
+bool is_index_width(std::uint32_t bits) { return bits == 8U || bits == 16U || bits == 32U || bits == 64U; }
+
+void classify_rle(const page_layout::Compressive& inner, bool has_dictionary, ColumnEncodingPlan& out) {
+    out.kind = has_dictionary ? ColumnEncodingKind::kDictRle : ColumnEncodingKind::kRle;
+    // Both children are kept, for a plain RLE chunk and a dictionary's RLE indices alike: each buffer's encoding
+    // and the run-length width come from the page, as Lance's writer picks them (decode_rle_chunk).
+    if (inner.values != nullptr && inner.lengths != nullptr) {
+        out.rle_values = page_layout::clone(*inner.values);
+        out.rle_lengths = page_layout::clone(*inner.lengths);
+        const auto bits = child_block::value_bits(*inner.lengths);
+        out.rle_length_bits = bits != 0U ? bits : 8U;
+    }
+    if (has_dictionary && inner.values != nullptr) {
+        // The indices' width: the uncompressed bits of a Flat or bitpacked index run (8, 16, 32 or 64).
+        const auto index_bits = child_block::value_bits(*inner.values);
+        if (is_index_width(index_bits)) {
+            out.dict_index_bits = index_bits;
+        }
+    }
+}
+
+void classify_flat(const page_layout::PageLayout& layout, const page_layout::Compressive& inner, bool has_dictionary,
+                   ColumnEncodingPlan& out) {
+    if (has_dictionary) {
+        // Dictionary indices stored flat. Read as values they were the wrong width (or, when it happened to
+        // match, the indices themselves).
+        if (!is_index_width(inner.bits_per_value)) {
+            refuse(out, "dictionary indices of " + std::to_string(inner.bits_per_value) + " bits in " +
+                            page_layout::describe(layout));
+            return;
+        }
+        out.kind = ColumnEncodingKind::kDict;
+        out.dict_flat_index_bits = inner.bits_per_value;
+        return;
+    }
+    // bool is Flat{bits_per_value: 1}; that IS how stock Lance represents it, so the descriptor distinguishes it
+    // from a byte-wide flat column with no help from metadata.
+    out.kind = inner.bits_per_value == 1U ? ColumnEncodingKind::kBoolPacked : ColumnEncodingKind::kFlat;
+}
+
+bool whole_byte_flat(const page_layout::Compressive* c) {
+    return c != nullptr && c->kind == page_layout::CompressiveKind::kFlat && c->bits_per_value % 8U == 0U &&
+           c->bits_per_value != 0U;
+}
+
+// FixedSizeList{b, FixedSizeList{a, Flat(bits)}} (W1a): a*b values a row, with the outer list's validity (b bits a
+// row) and the inner's (a*b bits a row) ahead of them when present.
+bool classify_fsl_of_fsl(const page_layout::Compressive& inner, ColumnEncodingPlan& out) {
+    const auto* leaf = inner.values.get();
+    if (leaf == nullptr || leaf->kind != page_layout::CompressiveKind::kFixedSizeList ||
+        !whole_byte_flat(leaf->values.get()) || inner.items_per_value == 0U || leaf->items_per_value == 0U) {
+        return false;
+    }
+    const std::uint32_t outer_bits = inner.has_validity ? 1U : 0U;
+    const std::uint32_t leaf_bits = leaf->has_validity ? 1U : 0U;
+    if (out.chunk_shape.num_buffers != 1U + outer_bits + leaf_bits) {
+        return false;
+    }
+    out.kind = ColumnEncodingKind::kFlat;
+    out.fsl_outer_items = inner.items_per_value;
+    out.fsl_outer_validity = inner.has_validity;
+    out.fsl_items = inner.items_per_value * leaf->items_per_value;
+    out.fsl_item_validity = leaf->has_validity;
+    return true;
+}
+
+// FixedSizeList{N, Flat(b)}: each row is N flat values back to back, which the flat path reads as one N*b-bit
+// value once the column's width is N elements (see lance_logical_type_value_bytes). Item-level validity and
+// packed items are refused by name rather than read as flat bytes. With has_validity the chunk carries two
+// buffers, element bits then values.
+void classify_fixed_size_list(const page_layout::PageLayout& layout, const page_layout::Compressive& inner,
+                              bool has_dictionary, ColumnEncodingPlan& out) {
+    const bool plain = !has_dictionary && out.value_scheme == page_layout::BufferScheme::kNone && !out.fsst;
+    const bool validity_fits = !inner.has_validity || out.chunk_shape.num_buffers == 2U;
+    if (plain && whole_byte_flat(inner.values.get()) && inner.items_per_value != 0U && validity_fits) {
+        out.kind = ColumnEncodingKind::kFlat;
+        out.fsl_items = inner.items_per_value;
+        out.fsl_item_validity = inner.has_validity;
+        return;
+    }
+    if (plain && classify_fsl_of_fsl(inner, out)) {
+        return;
+    }
+    // FixedSizeList{N, Flat(1)}: N bools a row, bit-packed across the chunk (W1k3).
+    if (plain && inner.values != nullptr && inner.values->kind == page_layout::CompressiveKind::kFlat &&
+        inner.values->bits_per_value == 1U && inner.items_per_value != 0U && validity_fits) {
+        out.kind = ColumnEncodingKind::kFlat;
+        out.fsl_items = inner.items_per_value;
+        out.fsl_item_validity = inner.has_validity;
+        out.fsl_bool = true;
+        return;
+    }
+    refuse(out, "unsupported fixed_size_list encoding " + page_layout::describe(layout));
+}
+
+void classify_values(const page_layout::PageLayout& layout, const page_layout::Compressive& inner,
+                     bool has_dictionary, ColumnEncodingPlan& out) {
+    switch (inner.kind) {
+        case page_layout::CompressiveKind::kRle:
+            classify_rle(inner, has_dictionary, out);
+            return;
+        case page_layout::CompressiveKind::kInlineBitpacking:
+            out.kind = has_dictionary ? ColumnEncodingKind::kDict : ColumnEncodingKind::kBitpack;
+            if (has_dictionary && is_index_width(inner.bits_per_value)) {
+                out.dict_index_bits = inner.bits_per_value;
+            }
+            return;
+        case page_layout::CompressiveKind::kVariable:
+            out.kind = ColumnEncodingKind::kVariable;
+            out.variable_offset_bits = inner.values == nullptr ? 0U : inner.values->bits_per_value;
+            return;
+        case page_layout::CompressiveKind::kFlat:
+            classify_flat(layout, inner, has_dictionary, out);
+            return;
+        case page_layout::CompressiveKind::kFixedSizeList:
+            classify_fixed_size_list(layout, inner, has_dictionary, out);
+            return;
+        default:
+            refuse(out, "unsupported encoding " + page_layout::describe(layout) + " (CompressiveEncoding variant " +
+                            std::to_string(inner.wire_field) + ")");
+            return;
+    }
+}
+
+}  // namespace
+
+/// Classify from the page descriptor alone. Returns false when the column carries no descriptor (an
+/// older nanolance file), leaving the caller to fall back to the field metadata.
+bool classify_from_descriptor(const pb::ColumnMetadata& column_metadata, ColumnEncodingPlan& out) {
+    if (column_metadata.pages.empty() || column_metadata.pages.front().encoding.empty()) {
+        return false;
+    }
+    page_layout::PageLayout layout;
+    std::string parse_error;
+    if (!page_layout::decode_page_layout(column_metadata.pages.front().encoding, layout, parse_error)) {
+        refuse(out, parse_error);
+        return true;
+    }
+    if (classify_other_layouts(layout, column_metadata, out) || classify_chunk_shape(layout, out)) {
         return true;
     }
     const bool has_dictionary = layout.mini_block.dictionary != nullptr;
-    if (has_dictionary) {
-        // The dictionary block is read as a variable-width (or flat) block, optionally behind one
-        // zstd frame -- that is exactly what nanolance's own `dict` and `dict-rle` pages carry.
-        // Stock Lance may compress it with something else: a unicode-heavy string column comes back
-        // as General{LZ4, Variable}, and decoding that as raw produced "dict block header invalid",
-        // which names the symptom rather than the cause. Refuse by encoding instead.
-        const auto* dict = layout.mini_block.dictionary.get();
-        if (dict->kind == page_layout::CompressiveKind::kGeneral) {
-            switch (dict->scheme) {
-                case page_layout::BufferScheme::kNone:
-                case page_layout::BufferScheme::kZstd:
-                case page_layout::BufferScheme::kLz4:
-                    out.dict_scheme = dict->scheme;
-                    break;
-                default:
-                    out.kind = ColumnEncodingKind::kUnsupported;
-                    out.unsupported_reason =
-                        "unsupported dictionary encoding in " + page_layout::describe(layout);
-                    return true;
-            }
-            dict = dict->values.get();
-        }
-        const bool dict_is_fixed_width = dict != nullptr &&
-                                         (dict->kind == page_layout::CompressiveKind::kFlat ||
-                                          dict->kind == page_layout::CompressiveKind::kInlineBitpacking ||
-                                          dict->kind == page_layout::CompressiveKind::kBitpacked);
-        if (dict == nullptr || (dict->kind != page_layout::CompressiveKind::kVariable && !dict_is_fixed_width)) {
-            out.kind = ColumnEncodingKind::kUnsupported;
-            out.unsupported_reason = "unsupported dictionary encoding in " + page_layout::describe(layout);
-            return true;
-        }
-        if (dict_is_fixed_width) {
-            // A dictionary of fixed-width entries, in one of its two spellings. `Flat(N)` is the
-            // entries end to end -- `Flat(64)` for time64 past 1024 rows, `Flat(128)` for decimal128
-            // past 20000. `InlineBitpacking(N)` is the same entries FastLanes-packed, which Lance
-            // picks once they are narrow enough for packing to pay: an int64 column with runs and a
-            // couple of hundred distinct values gets it. Neither has the offset header the
-            // variable-width path reads.
-            if (dict->bits_per_value == 0U || dict->bits_per_value % 8U != 0U) {
-                out.kind = ColumnEncodingKind::kUnsupported;
-                out.unsupported_reason =
-                    "dictionary values are " + std::to_string(dict->bits_per_value) +
-                    " bits, which is not a whole number of bytes, in " + page_layout::describe(layout);
-                return true;
-            }
-            out.dict_value_bits = dict->bits_per_value;
-            out.dict_items = layout.mini_block.num_dictionary_items;
-            out.dict_inline_bitpacked = dict->kind == page_layout::CompressiveKind::kInlineBitpacking;
-            if (dict->kind == page_layout::CompressiveKind::kBitpacked) {
-                // `Bitpacked{uncompressed_bits, Flat(width)}`: the packed width lives in the
-                // descriptor, so there is no width word to read at the head of each block. Lance
-                // switches to this spelling from the inline one as the dictionary grows -- an int64
-                // column with runs gets InlineBitpacking at a few hundred entries and this past a
-                // couple of thousand.
-                if (dict->values == nullptr || dict->values->kind != page_layout::CompressiveKind::kFlat) {
-                    out.kind = ColumnEncodingKind::kUnsupported;
-                    out.unsupported_reason =
-                        "unsupported dictionary encoding in " + page_layout::describe(layout);
-                    return true;
-                }
-                out.dict_out_of_line_bitpacked = true;
-                out.dict_packed_width = dict->values->bits_per_value;
-            }
-        }
+    if (has_dictionary && classify_dictionary(layout, out)) {
+        return true;
     }
-
-    // General{scheme, inner} is a wrapper: unwrap it and remember whether it compresses.
-    const page_layout::Compressive* inner = values;
-    if (inner->kind == page_layout::CompressiveKind::kGeneral) {
-        if (inner->scheme == page_layout::BufferScheme::kUnknownScheme) {
-            out.kind = ColumnEncodingKind::kUnsupported;
-            out.unsupported_reason = "unsupported buffer compression in " + page_layout::describe(layout);
-            return true;
-        }
-        out.value_scheme = inner->scheme;
-        out.zstd = inner->scheme == page_layout::BufferScheme::kZstd;
-        if (inner->values == nullptr) {
-            out.kind = ColumnEncodingKind::kUnsupported;
-            out.unsupported_reason = "General encoding has no inner values";
-            return true;
-        }
-        if (has_dictionary && inner->values->kind == page_layout::CompressiveKind::kByteStreamSplit) {
-            // Dictionary indices under lance-encoding:compression: General{codec, ByteStreamSplit{Flat(32)}}.
-            // The index chunk decode un-frames and un-transposes each chunk (see dict_index_bss).
-            const auto* planes = inner->values.get();
-            if ((out.value_scheme != page_layout::BufferScheme::kZstd &&
-                 out.value_scheme != page_layout::BufferScheme::kLz4) ||
-                planes->values == nullptr || planes->values->kind != page_layout::CompressiveKind::kFlat ||
-                planes->values->bits_per_value != 32U) {
-                out.kind = ColumnEncodingKind::kUnsupported;
-                out.unsupported_reason = "unsupported dictionary index encoding in " + page_layout::describe(layout);
-                return true;
-            }
-            out.kind = ColumnEncodingKind::kDict;
-            out.dict_flat_index_bits = 32U;
-            out.dict_index_bss = true;
-            return true;
-        }
-        if (inner->values->kind == page_layout::CompressiveKind::kByteStreamSplit) {
-            // The byte-stream-split path un-frames each chunk itself (zstd or LZ4); it has no other framing to
-            // fall back on, so a differently-compressed one is refused rather than read as raw planes.
-            if (out.value_scheme != page_layout::BufferScheme::kZstd &&
-                out.value_scheme != page_layout::BufferScheme::kLz4) {
-                out.kind = ColumnEncodingKind::kUnsupported;
-                out.unsupported_reason =
-                    "unsupported buffer compression in " + page_layout::describe(layout);
-                return true;
-            }
-            out.kind = ColumnEncodingKind::kBssZstd;
-            return true;
-        }
-        inner = inner->values.get();
+    const page_layout::Compressive* inner = layout.mini_block.value_compression.get();
+    if (inner->kind == page_layout::CompressiveKind::kGeneral && classify_general_values(layout, has_dictionary, inner, out)) {
+        return true;
     }
-
-    // Fsst{symbol_table, values} wraps the real value encoding. Unwrap it the same way General is
-    // unwrapped, keeping the symbol table for the decode loop: stock Lance puts every string and
-    // binary column inside this, so refusing it was refusing utf8 from pylance outright.
-    if (inner->kind == page_layout::CompressiveKind::kFsst) {
-        fsst::SymbolTable table;
-        std::string table_error;
-        if (!fsst::parse_symbol_table(inner->symbol_table, table, table_error)) {
-            out.kind = ColumnEncodingKind::kUnsupported;
-            out.unsupported_reason = table_error;
-            return true;
-        }
-        out.fsst = table;
-        if (inner->values == nullptr) {
-            out.kind = ColumnEncodingKind::kUnsupported;
-            out.unsupported_reason = "Fsst encoding has no inner values";
-            return true;
-        }
-        inner = inner->values.get();
-        // Fsst's own values may in turn be General(zstd)-wrapped.
-        if (inner->kind == page_layout::CompressiveKind::kGeneral) {
-            if (inner->scheme == page_layout::BufferScheme::kUnknownScheme) {
-                out.kind = ColumnEncodingKind::kUnsupported;
-                out.unsupported_reason = "unsupported buffer compression in " + page_layout::describe(layout);
-                return true;
-            }
-            out.value_scheme = inner->scheme;
-            out.zstd = inner->scheme == page_layout::BufferScheme::kZstd;
-            if (inner->values == nullptr) {
-                out.kind = ColumnEncodingKind::kUnsupported;
-                out.unsupported_reason = "General encoding has no inner values";
-                return true;
-            }
-            inner = inner->values.get();
-        }
+    if (inner->kind == page_layout::CompressiveKind::kFsst && unwrap_fsst(layout, inner, out)) {
+        return true;
     }
-
-    switch (inner->kind) {
-        case page_layout::CompressiveKind::kRle:
-            out.kind = has_dictionary ? ColumnEncodingKind::kDictRle : ColumnEncodingKind::kRle;
-            // Both children are kept, for a plain RLE chunk and a dictionary's RLE indices alike: each buffer's encoding
-            // and the run-length width come from the page, as Lance's writer picks them (decode_rle_chunk).
-            if (inner->values != nullptr && inner->lengths != nullptr) {
-                out.rle_values = page_layout::clone(*inner->values);
-                out.rle_lengths = page_layout::clone(*inner->lengths);
-                const auto bits = child_block::value_bits(*inner->lengths);
-                out.rle_length_bits = bits != 0U ? bits : 8U;
-            }
-            if (has_dictionary && inner->values != nullptr) {
-                // The indices' width: the uncompressed bits of a Flat or bitpacked index run (8, 16, 32 or 64).
-                const auto index_bits = child_block::value_bits(*inner->values);
-                if (index_bits == 8U || index_bits == 16U || index_bits == 32U || index_bits == 64U) {
-                    out.dict_index_bits = index_bits;
-                }
-            }
-            return true;
-        case page_layout::CompressiveKind::kInlineBitpacking:
-            out.kind = has_dictionary ? ColumnEncodingKind::kDict : ColumnEncodingKind::kBitpack;
-            if (has_dictionary && (inner->bits_per_value == 8U || inner->bits_per_value == 16U ||
-                                   inner->bits_per_value == 32U || inner->bits_per_value == 64U)) {
-                out.dict_index_bits = inner->bits_per_value;
-            }
-            return true;
-        case page_layout::CompressiveKind::kVariable:
-            out.kind = ColumnEncodingKind::kVariable;
-            out.variable_offset_bits = inner->values == nullptr ? 0U : inner->values->bits_per_value;
-            return true;
-        case page_layout::CompressiveKind::kFlat:
-            if (has_dictionary) {
-                // Dictionary indices stored flat. Read as values they were the wrong width (or,
-                // when it happened to match, the indices themselves).
-                if (inner->bits_per_value != 8U && inner->bits_per_value != 16U && inner->bits_per_value != 32U &&
-                    inner->bits_per_value != 64U) {
-                    out.kind = ColumnEncodingKind::kUnsupported;
-                    out.unsupported_reason = "dictionary indices of " + std::to_string(inner->bits_per_value) +
-                                             " bits in " + page_layout::describe(layout);
-                    return true;
-                }
-                out.kind = ColumnEncodingKind::kDict;
-                out.dict_flat_index_bits = inner->bits_per_value;
-                return true;
-            }
-            // bool is Flat{bits_per_value: 1}; that IS how stock Lance represents it, so the
-            // descriptor distinguishes it from a byte-wide flat column with no help from metadata.
-            out.kind = inner->bits_per_value == 1U ? ColumnEncodingKind::kBoolPacked : ColumnEncodingKind::kFlat;
-            return true;
-        case page_layout::CompressiveKind::kFixedSizeList:
-            // FixedSizeList{N, Flat(b)}: each row is N flat values back to back, which the flat path
-            // reads as one N*b-bit value once the column's width is N elements (see
-            // lance_logical_type_value_bytes). Item-level validity and packed items are refused by
-            // name rather than read as flat bytes.
-            // With has_validity the chunk carries two buffers, element bits then values.
-            if (!has_dictionary && out.value_scheme == page_layout::BufferScheme::kNone && !out.fsst &&
-                inner->values != nullptr && inner->values->kind == page_layout::CompressiveKind::kFlat &&
-                inner->values->bits_per_value % 8U == 0U && inner->values->bits_per_value != 0U &&
-                inner->items_per_value != 0U &&
-                (!inner->has_validity || out.chunk_shape.num_buffers == 2U)) {
-                out.kind = ColumnEncodingKind::kFlat;
-                out.fsl_items = inner->items_per_value;
-                out.fsl_item_validity = inner->has_validity;
-                return true;
-            }
-            // FixedSizeList{b, FixedSizeList{a, Flat(bits)}} (W1a): a*b values a row, with the outer list's
-            // validity (b bits a row) and the inner's (a*b bits a row) ahead of them when present.
-            if (!has_dictionary && out.value_scheme == page_layout::BufferScheme::kNone && !out.fsst &&
-                inner->values != nullptr && inner->values->kind == page_layout::CompressiveKind::kFixedSizeList &&
-                inner->values->values != nullptr && inner->values->values->kind == page_layout::CompressiveKind::kFlat &&
-                inner->values->values->bits_per_value % 8U == 0U && inner->values->values->bits_per_value != 0U &&
-                inner->items_per_value != 0U && inner->values->items_per_value != 0U) {
-                const std::uint32_t outer_bits = inner->has_validity ? 1U : 0U;
-                const std::uint32_t leaf_bits = inner->values->has_validity ? 1U : 0U;
-                if (out.chunk_shape.num_buffers == 1U + outer_bits + leaf_bits) {
-                    out.kind = ColumnEncodingKind::kFlat;
-                    out.fsl_outer_items = inner->items_per_value;
-                    out.fsl_outer_validity = inner->has_validity;
-                    out.fsl_items = inner->items_per_value * inner->values->items_per_value;
-                    out.fsl_item_validity = inner->values->has_validity;
-                    return true;
-                }
-            }
-            // FixedSizeList{N, Flat(1)}: N bools a row, bit-packed across the chunk (W1k3).
-            if (!has_dictionary && out.value_scheme == page_layout::BufferScheme::kNone && !out.fsst &&
-                inner->values != nullptr && inner->values->kind == page_layout::CompressiveKind::kFlat &&
-                inner->values->bits_per_value == 1U && inner->items_per_value != 0U &&
-                (!inner->has_validity || out.chunk_shape.num_buffers == 2U)) {
-                out.kind = ColumnEncodingKind::kFlat;
-                out.fsl_items = inner->items_per_value;
-                out.fsl_item_validity = inner->has_validity;
-                out.fsl_bool = true;
-                return true;
-            }
-            out.kind = ColumnEncodingKind::kUnsupported;
-            out.unsupported_reason = "unsupported fixed_size_list encoding " + page_layout::describe(layout);
-            return true;
-        default:
-            out.kind = ColumnEncodingKind::kUnsupported;
-            out.unsupported_reason =
-                "unsupported encoding " + page_layout::describe(layout) +
-                " (CompressiveEncoding variant " + std::to_string(inner->wire_field) + ")";
-            return true;
-    }
+    classify_values(layout, *inner, has_dictionary, out);
+    return true;
 }
 
 /// The legacy classification, from nanolance-private field metadata. Kept as the fallback.

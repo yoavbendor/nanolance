@@ -329,10 +329,6 @@
    "lines": 76,
    "cc": 21
   },
-  "src/encoding/lance_column_decoder.cpp::classify_from_descriptor": {
-   "lines": 323,
-   "cc": 89
-  },
   "src/encoding/lance_column_decoder.cpp::decode_blob_v2_column": {
    "lines": 91,
    "cc": 24

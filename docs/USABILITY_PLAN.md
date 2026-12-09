@@ -176,6 +176,17 @@ Progress:
   Arrow dictionaries 9). Interop: 15 nested-write pytest files against pylance, 650 passed, none
   skipped. Cost: callgrind inside the function on 4 x 200k-row nested writes, 271.3 M → 272.0 M
   instructions (+0.26%). Budget 333 → 332.
+- [x] 2026-12-09 `classify_from_descriptor` (`src/encoding/lance_column_decoder.cpp`, 323 lines,
+  cc 89): a 20-line function over named classifiers (other layouts, chunk shape, dictionary, general
+  compression, FSST, RLE, flat, fixed-size lists). Same reads: 250 datasets (the writer corpus in 3
+  modes plus 100 written by pylance), every table's Arrow IPC hash and every error text identical
+  before and after; each classifier shown to be reached by breaking it (byte-stream-split 17, FSST 18,
+  fixed-width dictionary 11, RLE 10, nested fixed-size lists 5, dictionary index widths 40,
+  dictionary schemes 12, boolean fixed-size lists 8). Full pytest 5431 passed, 24 skipped (optional
+  dependencies); the read tests again under 8 threads and 1 KiB morsels, 712 passed. The classifier
+  runs once per column, so it is off the per-row path. Budget 332 → 331.
+  Found on the way: `tests/dataset/test_dataset_scan.cpp` assumed one batch per fragment and failed
+  under the stress settings (before this change too); it now checks row addresses over every batch.
 
 ## Phase 4: examples that check themselves
 
