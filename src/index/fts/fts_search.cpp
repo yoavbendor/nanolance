@@ -1121,6 +1121,9 @@ struct ColumnIndex {
     FlatDocs flat;
 };
 
+struct MatchTerms;
+struct MatchScoring;
+
 struct Search {
     std::filesystem::path path;
     const FtsSearchRequest* request = nullptr;
@@ -1153,6 +1156,30 @@ struct Search {
     /// `element` is set. Unset granularity: the one index on the column decides.
     bool resolve(const FtsQuery& q, const std::string& column, bool& element, std::string& error) const;
     bool match(const FtsQuery& q, const std::string& column, float boost, Hits& out, std::string& error);
+    // match(), in steps (fts_search.cpp, after resolve()).
+    ColumnIndex* match_column(const FtsQuery& q, const std::string& column, std::string& error);
+    std::vector<fts::Token> match_query_tokens(const ColumnIndex& c, const FtsQuery& q) const;
+    bool expand_fuzzy(const FtsQuery& q, const std::string& column, float boost, const ColumnIndex& c,
+                      std::vector<fts::Token>& query_tokens, Hits& fragment_hits, Hits& out, bool& answered,
+                      std::string& error);
+    bool match_weights(ColumnIndex& c, const MatchTerms& t, bool fuzzy, MatchScoring& s, std::string& error);
+    bool match_partition(std::size_t p, const ColumnIndex& c, const MatchTerms& t, const MatchScoring& s, bool fuzzy,
+                         HitSink& sink, std::string& error);
+    void match_single_term(const Partition& part, const Posting& posting, float w, std::size_t reps,
+                           const float* norm, std::uint32_t key, HitSink& sink);
+    void accumulate_scores(const std::vector<std::shared_ptr<const Posting>>& postings,
+                           const std::vector<float>& weights, const std::vector<std::size_t>& order,
+                           const float* norm, std::size_t n);
+    std::uint32_t count_required(const MatchTerms& t, const std::vector<std::shared_ptr<const Posting>>& postings,
+                                 std::size_t n);
+    std::uint32_t count_position_groups(const MatchTerms& t,
+                                        const std::vector<std::shared_ptr<const Posting>>& postings, std::size_t n);
+    bool match_best_rows(const Partition& part, const std::vector<std::shared_ptr<const Posting>>& postings,
+                         const MatchTerms& t, const MatchScoring& s, bool fuzzy, const float* norm, HitSink& sink);
+    bool match_hits(ColumnIndex& c, const MatchTerms& terms, const MatchScoring& scoring, bool fuzzy,
+                    const Hits& fragment_hits, HitSink& sink, std::string& error);
+    void match_unindexed(const ColumnIndex& c, const MatchTerms& t, const std::vector<std::uint64_t>& token_docs,
+                         HitSink& sink);
     /// A phrase query in progress (match() with every term required, and their positions checked).
     bool phrase_ = false;
     bool flat_pass_ = false;  // a fuzzy query's pass over the unindexed fragments alone (exact tokens)
@@ -1597,47 +1624,228 @@ bool Search::resolve(const FtsQuery& q, const std::string& column, bool& element
     return true;
 }
 
-bool Search::match(const FtsQuery& q, const std::string& column, float boost, Hits& out, std::string& error) {
+/// A match's query terms: the distinct tokens, each query token's place among them and its position, the
+/// tokens grouped by position, and what a document must hold.
+struct MatchTerms {
+    std::vector<std::string> distinct;
+    std::vector<std::size_t> order;
+    std::vector<std::uint32_t> order_positions;
+    std::vector<std::vector<std::size_t>> groups;
+    bool singles = true;                       // one token per position (the usual query)
+    std::vector<std::int32_t> query_positions;  // a phrase: each term's place from the first
+    bool and_terms = false;                    // every term (or position group) required
+    bool check_phrase = false;                 // positions to check
+    std::size_t nt() const { return distinct.size(); }
+};
+
+/// A match's posting lists by partition, each term's document count, and the scoring statistics.
+struct MatchScoring {
+    std::vector<std::vector<std::shared_ptr<const Posting>>> postings;
+    std::vector<std::uint64_t> token_docs;
+    float avg = 0.0F;
+    std::vector<float> weights;
+};
+
+/// Distinct tokens, and each query token's place among them (duplicates score again). Outside a phrase,
+/// Lance keeps one of each (token, position) pair (load_posting_lists' dedup), so a token repeated at one
+/// position (an ngram tokenizer's) scores once.
+void plan_distinct_terms(const std::vector<fts::Token>& query_tokens, bool phrase, MatchTerms& t) {
+    for (const auto& token : query_tokens) {
+        const auto at = std::find(t.distinct.begin(), t.distinct.end(), token.text);
+        const auto idx = static_cast<std::size_t>(at - t.distinct.begin());
+        if (!phrase && at != t.distinct.end()) {
+            bool repeated = false;
+            for (std::size_t k = 0; k < t.order.size(); ++k) {
+                repeated = repeated || (t.order[k] == idx && t.order_positions[k] == token.position);
+            }
+            if (repeated) {
+                continue;
+            }
+        }
+        t.order.push_back(idx);
+        t.order_positions.push_back(token.position);
+        if (at == t.distinct.end()) {
+            t.distinct.push_back(token.text);
+        }
+    }
+}
+
+MatchTerms plan_match_terms(const std::vector<fts::Token>& query_tokens, bool phrase, bool and_operator) {
+    MatchTerms t;
+    plan_distinct_terms(query_tokens, phrase, t);
+    // AND outside a phrase: Lance unions the tokens sharing a query position (an ngram tokenizer puts
+    // every gram at position 0; the code analyzer's preserved original shares its parts'), so a document
+    // needs one token of every position's group (summarize_position_matches).
+    std::map<std::uint32_t, std::vector<std::size_t>> by_position;
+    for (std::size_t k = 0; k < t.order.size(); ++k) {
+        auto& g = by_position[t.order_positions[k]];
+        if (std::find(g.begin(), g.end(), t.order[k]) == g.end()) {
+            g.push_back(t.order[k]);
+        }
+    }
+    for (auto& [position, g] : by_position) {
+        t.groups.push_back(std::move(g));
+    }
+    t.singles = std::all_of(t.groups.begin(), t.groups.end(), [](const auto& g) { return g.size() == 1U; });
+    // A phrase: each query term's place, counted from the first term kept (Lance's collect_query_tokens),
+    // and every distinct term required.
+    if (phrase) {
+        for (const auto& token : query_tokens) {
+            t.query_positions.push_back(static_cast<std::int32_t>(token.position - query_tokens.front().position));
+        }
+    }
+    t.and_terms = and_operator || phrase;
+    t.check_phrase = phrase && t.order.size() > 1U;
+    return t;
+}
+
+/// The posting lists of the terms `part` holds: `which` says which term each one is.
+bool load_term_postings(const Partition& part, const InvertedIndex& index, const std::vector<std::string>& distinct,
+                        std::vector<std::size_t>& which, std::vector<std::shared_ptr<const Posting>>& loaded,
+                        std::string& error) {
+    std::vector<std::uint32_t> ids;
+    for (std::size_t t = 0; t < distinct.size(); ++t) {
+        if (const auto id = part.token_id(distinct[t])) {
+            ids.push_back(*id);
+            which.push_back(t);
+        }
+    }
+    return part.load(ids, index.codec, index.block_size, loaded, error);
+}
+
+/// Posting lists by partition, and each term's document count. A search of some segments only counts
+/// the documents of all segments.
+bool load_match_postings(const ColumnIndex& c, const MatchTerms& terms, MatchScoring& s, std::string& error) {
+    const auto& parts = c.index->partitions;
+    const std::size_t nt = terms.nt();
+    s.postings.assign(parts.size(), {});
+    s.token_docs.assign(nt, 0);
+    for (std::size_t p = 0; p < parts.size(); ++p) {
+        std::vector<std::size_t> which;
+        std::vector<std::shared_ptr<const Posting>> loaded;
+        if (!load_term_postings(*parts[p], *c.index, terms.distinct, which, loaded, error)) {
+            return false;
+        }
+        s.postings[p].assign(nt, nullptr);
+        for (std::size_t k = 0; k < which.size(); ++k) {
+            s.postings[p][which[k]] = loaded[k];
+            s.token_docs[which[k]] += loaded[k]->docs.size();
+        }
+    }
+    if (c.stats == nullptr) {
+        return true;
+    }
+    std::fill(s.token_docs.begin(), s.token_docs.end(), 0U);
+    for (const auto& part : c.stats->partitions) {
+        std::vector<std::size_t> which;
+        std::vector<std::shared_ptr<const Posting>> loaded;
+        if (!load_term_postings(*part, *c.stats, terms.distinct, which, loaded, error)) {
+            return false;
+        }
+        for (std::size_t k = 0; k < which.size(); ++k) {
+            s.token_docs[which[k]] += loaded[k]->docs.size();
+        }
+    }
+    return true;
+}
+
+/// Whether a partition holds what an AND or a phrase needs: every term (a phrase), or a term of every
+/// position group.
+bool partition_has_terms(const MatchTerms& t, const std::vector<std::shared_ptr<const Posting>>& postings,
+                         bool phrase) {
+    if (phrase) {
+        return std::all_of(postings.begin(), postings.begin() + static_cast<std::ptrdiff_t>(t.nt()),
+                           [](const auto& posting) { return posting != nullptr; });
+    }
+    return std::all_of(t.groups.begin(), t.groups.end(), [&](const std::vector<std::size_t>& g) {
+        return std::any_of(g.begin(), g.end(), [&](std::size_t term) { return postings[term] != nullptr; });
+    });
+}
+
+/// Each term's occurrences in each unindexed document; `docs` gains the documents holding each term.
+std::vector<std::vector<std::uint32_t>> flat_term_counts(const FlatDocs& flat, const std::vector<std::string>& distinct,
+                                                         std::vector<std::uint64_t>& docs) {
+    const std::size_t nt = distinct.size();
+    std::vector<std::vector<std::uint32_t>> counts(flat.tokens.size(), std::vector<std::uint32_t>(nt, 0U));
+    for (std::size_t d = 0; d < flat.tokens.size(); ++d) {
+        for (const auto& w : flat.tokens[d]) {
+            for (std::size_t t = 0; t < nt; ++t) {
+                if (w == distinct[t]) {
+                    ++counts[d][t];
+                }
+            }
+        }
+        for (std::size_t t = 0; t < nt; ++t) {
+            docs[t] += counts[d][t] != 0U ? 1U : 0U;
+        }
+    }
+    return counts;
+}
+
+/// Whether an unindexed document with these term counts matches: some term, and for an AND every
+/// position group (every term, for a phrase).
+bool flat_doc_matches(const std::vector<std::uint32_t>& counts, const MatchTerms& t, bool phrase) {
+    std::size_t found = 0;
+    for (std::size_t k = 0; k < t.nt(); ++k) {
+        found += counts[k] != 0U ? 1U : 0U;
+    }
+    const bool every_group = std::all_of(t.groups.begin(), t.groups.end(), [&](const std::vector<std::size_t>& g) {
+        return std::any_of(g.begin(), g.end(), [&](std::size_t term) { return counts[term] != 0U; });
+    });
+    return found != 0U && !(t.and_terms && (phrase ? found != t.nt() : !every_group));
+}
+
+void boost_and_sort(Hits& hits, float boost) {
+    if (boost != 1.0F) {
+        for (auto& h : hits) {
+            h.score *= boost;
+        }
+    }
+    sort_hits(hits);
+}
+
+ColumnIndex* Search::match_column(const FtsQuery& q, const std::string& column, std::string& error) {
     bool element = false;
     if (!resolve(q, column, element, error)) {
-        return false;
+        return nullptr;
     }
     const std::string key = column_key(column, element);
     element_used_ = element_used_ || element;
     auto it = columns.find(key);
-    if (it == columns.end()) {
-        // No index: every document is searched as an unindexed one, split as Lance's flat search
-        // splits it -- the simple tokenizer alone, no lower-casing, stemming, stop words, folding or
-        // length limit.
-        it = unindexed.find(key);
-        if (it == unindexed.end()) {
-            std::vector<std::string> parts;
-            if (index_location::find_field(manifest, column, parts) == nullptr) {
-                error = "Column " + column + " not found in the dataset";
-                return false;
-            }
-            auto index = std::make_shared<InvertedIndex>();
-            fts::AnalyzerParams raw;
-            raw.lower_case = false;
-            raw.stem = false;
-            raw.remove_stop_words = false;
-            raw.ascii_folding = false;
-            raw.max_token_length.reset();
-            raw.with_position = true;  // a phrase query's positions, as flat search reads them
-            if (!index->analyzer.init(raw, error)) {
-                return false;
-            }
-            ColumnIndex c;
-            c.name = column;
-            c.element = element;
-            c.index = std::move(index);
-            it = unindexed.emplace(key, std::move(c)).first;
-        }
-    }
-    ColumnIndex& c = it->second;
-    if (columns.count(key) != 0U) {
+    if (it != columns.end()) {
         ++indexed_used_;
+        return &it->second;
     }
+    // No index: every document is searched as an unindexed one, split as Lance's flat search splits it --
+    // the simple tokenizer alone, no lower-casing, stemming, stop words, folding or length limit.
+    it = unindexed.find(key);
+    if (it != unindexed.end()) {
+        return &it->second;
+    }
+    std::vector<std::string> parts;
+    if (index_location::find_field(manifest, column, parts) == nullptr) {
+        error = "Column " + column + " not found in the dataset";
+        return nullptr;
+    }
+    auto index = std::make_shared<InvertedIndex>();
+    fts::AnalyzerParams raw;
+    raw.lower_case = false;
+    raw.stem = false;
+    raw.remove_stop_words = false;
+    raw.ascii_folding = false;
+    raw.max_token_length.reset();
+    raw.with_position = true;  // a phrase query's positions, as flat search reads them
+    if (!index->analyzer.init(raw, error)) {
+        return nullptr;
+    }
+    ColumnIndex c;
+    c.name = column;
+    c.element = element;
+    c.index = std::move(index);
+    return &unindexed.emplace(key, std::move(c)).first->second;
+}
+
+std::vector<fts::Token> Search::match_query_tokens(const ColumnIndex& c, const FtsQuery& q) const {
     std::vector<fts::Token> query_tokens;
     c.index->analyzer.tokenize(q.text, query_tokens);
     if (phrase_) {
@@ -1647,168 +1855,72 @@ bool Search::match(const FtsQuery& q, const std::string& column, float boost, Hi
                                           [](const fts::Token& t) { return t.original; }),
                            query_tokens.end());
     }
-    // Fuzzy (pylance's rule, measured): the indexed rows match each token's expansions, one budget for
-    // the query; the unindexed fragments match the query's exact tokens, scored as an exact query would.
-    // The fragments are a pass of their own (exact tokens, no indexed rows), merged into this one's hits.
+    return query_tokens;
+}
+
+/// Fuzzy (pylance's rule, measured): the indexed rows match each token's expansions, one budget for the
+/// query, spent in query-token order (a term two tokens share uses two); the unindexed fragments match
+/// the query's exact tokens, scored as an exact query would, in a pass of their own merged into this
+/// one's hits. Each query token becomes its expansions, all at the token's position: they are one group
+/// there (AND needs one of them in a document) and each scores as its own term, as an OR of terms does.
+/// `answered`: the fragments alone answer the query (an AND with a token that has no indexed term, or no
+/// expansion at all), and `out` holds their hits.
+bool Search::expand_fuzzy(const FtsQuery& q, const std::string& column, float boost, const ColumnIndex& c,
+                          std::vector<fts::Token>& query_tokens, Hits& fragment_hits, Hits& out, bool& answered,
+                          std::string& error) {
     const std::uint32_t fuzziness = q.fuzziness.value_or(0U);
-    const bool fuzzy = fuzziness > 0U && !phrase_ && !flat_pass_;
-    Hits fragment_hits;
-    if (fuzzy) {
-        // Each query token becomes its expansions, all at the token's position: they are one group there
-        // (AND needs one of them in a document) and each scores as its own term, as an OR of terms does.
-        std::vector<fts::Token> expanded;
-        std::vector<std::string> terms;
-        bool some_token_has_no_term = false;
-        // One budget for the whole query, spent in query-token order (a term two tokens share uses two).
-        std::uint32_t budget = q.max_expansions;
-        for (const auto& t : query_tokens) {
-            if (!expand_token(*c.index, t.text, fuzziness, q.prefix_length, budget, terms, error)) {
-                return false;
-            }
-            budget -= static_cast<std::uint32_t>(terms.size());
-            some_token_has_no_term = some_token_has_no_term || terms.empty();
-            for (auto& term : terms) {
-                fts::Token token;
-                token.text = std::move(term);
-                token.position = t.position;
-                expanded.push_back(std::move(token));
-            }
-        }
-        FtsQuery exact = q;
-        exact.fuzziness = 0;
-        flat_pass_ = true;
-        const bool ok = match(exact, column, 1.0F, fragment_hits, error);
-        flat_pass_ = false;
-        if (!ok) {
+    std::vector<fts::Token> expanded;
+    std::vector<std::string> terms;
+    bool some_token_has_no_term = false;
+    std::uint32_t budget = q.max_expansions;
+    for (const auto& t : query_tokens) {
+        if (!expand_token(*c.index, t.text, fuzziness, q.prefix_length, budget, terms, error)) {
             return false;
         }
-        // AND with a token that has no indexed term: no indexed row can match, only the fragments can.
-        if ((some_token_has_no_term && q.and_operator) || expanded.empty()) {
-            if (boost != 1.0F) {
-                for (auto& h : fragment_hits) {
-                    h.score *= boost;
-                }
-            }
-            sort_hits(fragment_hits);
-            out = std::move(fragment_hits);
-            return true;
+        budget -= static_cast<std::uint32_t>(terms.size());
+        some_token_has_no_term = some_token_has_no_term || terms.empty();
+        for (auto& term : terms) {
+            fts::Token token;
+            token.text = std::move(term);
+            token.position = t.position;
+            expanded.push_back(std::move(token));
         }
-        query_tokens = std::move(expanded);
     }
-    if (query_tokens.empty()) {
+    FtsQuery exact = q;
+    exact.fuzziness = 0;
+    flat_pass_ = true;
+    const bool ok = match(exact, column, 1.0F, fragment_hits, error);
+    flat_pass_ = false;
+    if (!ok) {
+        return false;
+    }
+    if ((some_token_has_no_term && q.and_operator) || expanded.empty()) {
+        boost_and_sort(fragment_hits, boost);
+        out = std::move(fragment_hits);
+        answered = true;
         return true;
     }
-    // Distinct tokens, and each query token's place among them (duplicates score again). Outside a
-    // phrase, Lance keeps one of each (token, position) pair (load_posting_lists' dedup), so a
-    // token repeated at one position (an ngram tokenizer's) scores once.
-    std::vector<std::string> distinct;
-    std::vector<std::size_t> order;
-    std::vector<std::uint32_t> order_positions;
-    for (const auto& t : query_tokens) {
-        const auto at = std::find(distinct.begin(), distinct.end(), t.text);
-        const auto idx = static_cast<std::size_t>(at - distinct.begin());
-        if (!phrase_ && at != distinct.end()) {
-            bool repeated = false;
-            for (std::size_t k = 0; k < order.size(); ++k) {
-                repeated = repeated || (order[k] == idx && order_positions[k] == t.position);
-            }
-            if (repeated) {
-                continue;
-            }
-        }
-        order.push_back(idx);
-        order_positions.push_back(t.position);
-        if (at == distinct.end()) {
-            distinct.push_back(t.text);
-        }
-    }
-    const std::size_t nt = distinct.size();
-    // AND outside a phrase: Lance unions the tokens sharing a query position (an ngram tokenizer
-    // puts every gram at position 0; the code analyzer's preserved original shares its parts'), so
-    // a document needs one token of every position's group (summarize_position_matches).
-    std::vector<std::vector<std::size_t>> groups;
-    {
-        std::map<std::uint32_t, std::vector<std::size_t>> by_position;
-        for (std::size_t k = 0; k < order.size(); ++k) {
-            auto& g = by_position[order_positions[k]];
-            if (std::find(g.begin(), g.end(), order[k]) == g.end()) {
-                g.push_back(order[k]);
-            }
-        }
-        for (auto& [position, g] : by_position) {
-            groups.push_back(std::move(g));
-        }
-    }
-    const bool singles = std::all_of(groups.begin(), groups.end(), [](const auto& g) { return g.size() == 1U; });
-    // A phrase: each query term's place, counted from the first term kept (Lance's
-    // collect_query_tokens), and every distinct term required.
-    std::vector<std::int32_t> query_positions;
-    if (phrase_) {
-        for (const auto& t : query_tokens) {
-            query_positions.push_back(static_cast<std::int32_t>(t.position - query_tokens.front().position));
-        }
-    }
-    const bool and_terms = q.and_operator || phrase_;
-    const bool check_phrase = phrase_ && order.size() > 1U;  // positions to check
-    // Posting lists by partition, and each token's document count.
-    const auto& parts = c.index->partitions;
-    std::vector<std::vector<std::shared_ptr<const Posting>>> postings(parts.size());
-    std::vector<std::uint64_t> token_docs(nt, 0);
-    for (std::size_t p = 0; p < parts.size(); ++p) {
-        std::vector<std::uint32_t> ids;
-        std::vector<std::size_t> which;
-        for (std::size_t t = 0; t < nt; ++t) {
-            if (const auto id = parts[p]->token_id(distinct[t])) {
-                ids.push_back(*id);
-                which.push_back(t);
-            }
-        }
-        std::vector<std::shared_ptr<const Posting>> loaded;
-        if (!parts[p]->load(ids, c.index->codec, c.index->block_size, loaded, error)) {
-            return false;
-        }
-        postings[p].assign(nt, nullptr);
-        for (std::size_t k = 0; k < ids.size(); ++k) {
-            postings[p][which[k]] = loaded[k];
-            token_docs[which[k]] += loaded[k]->docs.size();
-        }
-    }
-    if (c.stats != nullptr) {
-        // Some segments only: the document counts are all segments'.
-        std::fill(token_docs.begin(), token_docs.end(), 0U);
-        for (const auto& part : c.stats->partitions) {
-            std::vector<std::uint32_t> ids;
-            std::vector<std::size_t> which;
-            for (std::size_t t = 0; t < nt; ++t) {
-                if (const auto id = part->token_id(distinct[t])) {
-                    ids.push_back(*id);
-                    which.push_back(t);
-                }
-            }
-            std::vector<std::shared_ptr<const Posting>> loaded;
-            if (!part->load(ids, c.stats->codec, c.stats->block_size, loaded, error)) {
-                return false;
-            }
-            for (std::size_t k = 0; k < ids.size(); ++k) {
-                token_docs[which[k]] += loaded[k]->docs.size();
-            }
-        }
-    }
-    // The statistics the indexed documents are scored with. Row documents: the index's own. List-element
-    // documents with unindexed ones beside them: every document's, the unindexed ones counted in (Lance
-    // scores them so, measured against pylance 12.0.0).
+    query_tokens = std::move(expanded);
+    return true;
+}
+
+/// The statistics the indexed documents are scored with. Row documents: the index's own. List-element
+/// documents with unindexed ones beside them: every document's, the unindexed ones counted in (Lance
+/// scores them so, measured against pylance 12.0.0).
+bool Search::match_weights(ColumnIndex& c, const MatchTerms& t, bool fuzzy, MatchScoring& s, std::string& error) {
+    const std::size_t nt = t.nt();
     std::uint64_t scoring_docs_total = c.num_docs;
     std::uint64_t scoring_tokens = c.total_tokens;
-    std::vector<std::uint64_t> scoring_docs = token_docs;
+    std::vector<std::uint64_t> scoring_docs = s.token_docs;
     if (c.element && !fuzzy) {
         if (!scan_flat(c, error)) {
             return false;
         }
         if (!c.flat.addrs.empty()) {
             for (const auto& words : c.flat.tokens) {
-                for (std::size_t t = 0; t < nt; ++t) {
-                    if (std::find(words.begin(), words.end(), distinct[t]) != words.end()) {
-                        ++scoring_docs[t];
+                for (std::size_t k = 0; k < nt; ++k) {
+                    if (std::find(words.begin(), words.end(), t.distinct[k]) != words.end()) {
+                        ++scoring_docs[k];
                     }
                 }
             }
@@ -1816,165 +1928,257 @@ bool Search::match(const FtsQuery& q, const std::string& column, float boost, Hi
             scoring_tokens += c.flat.total_tokens;
         }
     }
-    const float avg = static_cast<float>(scoring_tokens) / static_cast<float>(scoring_docs_total);
-    std::vector<float> weights(nt, 0.0F);
-    for (std::size_t t = 0; t < nt; ++t) {
-        weights[t] = scoring_docs[t] == 0U ? 0.0F : idf(scoring_docs[t], scoring_docs_total);
+    s.avg = static_cast<float>(scoring_tokens) / static_cast<float>(scoring_docs_total);
+    s.weights.assign(nt, 0.0F);
+    for (std::size_t k = 0; k < nt; ++k) {
+        s.weights[k] = scoring_docs[k] == 0U ? 0.0F : idf(scoring_docs[k], scoring_docs_total);
+    }
+    return true;
+}
+
+/// One word, the best rows only: its runs best first, until no run can beat the rows kept. (A word
+/// repeated in the query scores its weight that many times over, which keeps the order.)
+void Search::match_single_term(const Partition& part, const Posting& posting, float w, std::size_t reps,
+                               const float* norm, std::uint32_t key, HitSink& sink) {
+    const auto* part_cover = cover_of(part);
+    const auto bounds = posting.block_bounds(norm, key);
+    const auto score_of = [&](float dw) {
+        float total = 0.0F;
+        for (std::size_t r = 0; r < reps; ++r) {
+            total += w * dw;
+        }
+        return total;
+    };
+    for (const std::uint32_t b : bounds->order) {
+        if (sink.full() && score_of(bounds->max_weight[b]) < sink.worst()) {
+            break;
+        }
+        const std::size_t end = std::min(posting.docs.size(), (b + 1U) * kBoundBlock);
+        for (std::size_t k = b * kBoundBlock; k < end; ++k) {
+            const std::uint32_t d = posting.docs[k];
+            const std::uint64_t row = part.row_ids[d];
+            if (mask.allows(row, part_cover)) {
+                sink.add(row, part.element_of(d), score_of(doc_weight_with_norm(posting.freqs[k], norm[d])));
+            }
+        }
+    }
+}
+
+/// Every query term's score into the partition's scoring buffers, the documents it touches marked.
+void Search::accumulate_scores(const std::vector<std::shared_ptr<const Posting>>& postings,
+                               const std::vector<float>& weights, const std::vector<std::size_t>& order,
+                               const float* norm, std::size_t n) {
+    if (scores_.size() < n) {
+        scores_.resize(n, 0.0F);
+        seen_.resize(n, 0U);
+    }
+    touched_.clear();
+    for (const std::size_t t : order) {
+        const Posting* posting = postings[t].get();
+        if (posting == nullptr) {
+            continue;
+        }
+        const float w = weights[t];
+        const std::uint32_t* docs = posting->docs.data();
+        const std::uint32_t* freqs = posting->freqs.data();
+        for (std::size_t k = 0, m = posting->docs.size(); k < m; ++k) {
+            const std::uint32_t d = docs[k];
+            if (seen_[d] == 0U) {
+                touched_.push_back(d);
+            }
+            seen_[d] |= 1U;
+            scores_[d] += w * doc_weight_with_norm(freqs[k], norm[d]);
+        }
+    }
+}
+
+/// The marks a document needs to be emitted: 1 (touched) for an OR; for an AND, 2 more for each
+/// position group (or, in a phrase, each distinct term) it holds, counted here above the touched bit.
+std::uint32_t Search::count_required(const MatchTerms& t, const std::vector<std::shared_ptr<const Posting>>& postings,
+                                     std::size_t n) {
+    if (!t.and_terms) {
+        return 1U;
+    }
+    if (!phrase_ && t.singles) {
+        // One token per position (the usual query): each token's documents count once.
+        for (const auto& g : t.groups) {
+            if (postings[g.front()] != nullptr) {
+                for (const std::uint32_t d : postings[g.front()]->docs) {
+                    seen_[d] += 2U;
+                }
+            }
+        }
+        return 1U + 2U * static_cast<std::uint32_t>(t.groups.size());
+    }
+    if (phrase_) {
+        for (std::size_t k = 0; k < t.nt(); ++k) {
+            for (const std::uint32_t d : postings[k]->docs) {
+                seen_[d] += 2U;
+            }
+        }
+        return 1U + 2U * static_cast<std::uint32_t>(t.nt());
+    }
+    return count_position_groups(t, postings, n);
+}
+
+/// An AND with several tokens at a position: each position group's documents count once.
+std::uint32_t Search::count_position_groups(const MatchTerms& t,
+                                            const std::vector<std::shared_ptr<const Posting>>& postings,
+                                            std::size_t n) {
+    if (group_mark_.size() < n) {
+        group_mark_.resize(n, 0U);
+    }
+    for (std::size_t g = 0; g < t.groups.size(); ++g) {
+        const auto stamp = static_cast<std::uint32_t>(g + 1U);
+        for (const std::size_t k : t.groups[g]) {
+            if (postings[k] == nullptr) {
+                continue;
+            }
+            for (const std::uint32_t d : postings[k]->docs) {
+                if (group_mark_[d] != stamp) {
+                    group_mark_[d] = stamp;
+                    seen_[d] += 2U;
+                }
+            }
+        }
+    }
+    for (const std::uint32_t d : touched_) {
+        group_mark_[d] = 0U;
+    }
+    return 1U + 2U * static_cast<std::uint32_t>(t.groups.size());
+}
+
+/// The best rows only, when a pruned pass can find them: an OR of several words (block-max MaxScore), or
+/// one word. False when the exhaustive pass must run instead.
+bool Search::match_best_rows(const Partition& part, const std::vector<std::shared_ptr<const Posting>>& postings,
+                             const MatchTerms& t, const MatchScoring& s, bool fuzzy, const float* norm,
+                             HitSink& sink) {
+    std::uint32_t key;
+    std::memcpy(&key, &s.avg, sizeof(key));
+    const std::size_t nt = t.nt();
+    if (!flat_pass_ && nt > 1U && sink.limited() && !t.and_terms && !fuzzy && pruning_enabled() &&
+        match_pruned(part, postings, s.weights, t.order, norm, key, sink)) {
+        return true;
+    }
+    if (!flat_pass_ && nt == 1U && sink.limited() && !t.check_phrase) {
+        if (postings[0] != nullptr) {
+            match_single_term(part, *postings[0], s.weights[0], t.order.size(), norm, key, sink);
+        }
+        return true;
+    }
+    return false;
+}
+
+/// One partition's indexed documents: their scores from the index's statistics, accumulated in a dense
+/// array and read back in document (row) order -- or, for the best rows only, a pruned pass.
+bool Search::match_partition(std::size_t p, const ColumnIndex& c, const MatchTerms& t, const MatchScoring& s,
+                             bool fuzzy, HitSink& sink, std::string& error) {
+    const Partition& part = *c.index->partitions[p];
+    const auto& postings = s.postings[p];
+    if (t.and_terms && !partition_has_terms(t, postings, phrase_)) {
+        return true;
+    }
+    const std::size_t n = part.row_ids.size();
+    const auto norms = part.length_norms(s.avg);
+    const float* norm = norms->data();
+    if (match_best_rows(part, postings, t, s, fuzzy, norm, sink)) {
+        return true;
+    }
+    accumulate_scores(postings, s.weights, t.order, norm, n);
+    const std::uint32_t need = count_required(t, postings, n);
+    if (t.check_phrase && !drop_non_phrases(part, postings, t.distinct, t.order, t.query_positions,
+                                            c.index->positions_layout, need, error)) {
+        return false;
+    }
+    if (flat_pass_) {
+        // The indexed rows belong to the other pass; only the scoring buffers are cleared here.
+        for (const std::uint32_t d : touched_) {
+            scores_[d] = 0.0F;
+            seen_[d] = 0U;
+        }
+        touched_.clear();
+    } else {
+        emit(part, need, sink);
+    }
+    return true;
+}
+
+/// Documents outside the index: their scores from the index's statistics and theirs.
+void Search::match_unindexed(const ColumnIndex& c, const MatchTerms& t, const std::vector<std::uint64_t>& token_docs,
+                             HitSink& sink) {
+    const std::size_t nt = t.nt();
+    const std::uint64_t n = c.num_docs + c.flat.addrs.size();
+    const float flat_avg = static_cast<float>(c.total_tokens + c.flat.total_tokens) / static_cast<float>(n);
+    std::vector<std::uint64_t> docs = token_docs;
+    const auto counts = flat_term_counts(c.flat, t.distinct, docs);
+    std::vector<float> flat_weights(nt, 0.0F);
+    for (std::size_t k = 0; k < nt; ++k) {
+        flat_weights[k] = docs[k] == 0U ? 0.0F : idf(docs[k], n);
+    }
+    for (std::size_t d = 0; d < c.flat.tokens.size(); ++d) {
+        if (!flat_doc_matches(counts[d], t, phrase_)) {
+            continue;
+        }
+        if (t.check_phrase && !flat_phrase_matches(c.flat.tokens[d], c.flat.positions[d], t.distinct, t.order,
+                                                   t.query_positions, slop_)) {
+            continue;
+        }
+        float score = 0.0F;
+        const auto dl = static_cast<std::uint32_t>(c.flat.tokens[d].size());
+        for (const std::size_t k : t.order) {
+            if (counts[d][k] != 0U) {
+                score += flat_weights[k] * doc_weight(counts[d][k], dl, flat_avg);
+            }
+        }
+        sink.add(c.flat.addrs[d], c.flat.elements.empty() ? 0U : c.flat.elements[d], score);
+    }
+}
+
+bool Search::match(const FtsQuery& q, const std::string& column, float boost, Hits& out, std::string& error) {
+    ColumnIndex* column_index = match_column(q, column, error);
+    if (column_index == nullptr) {
+        return false;
+    }
+    ColumnIndex& c = *column_index;
+    std::vector<fts::Token> query_tokens = match_query_tokens(c, q);
+    const bool fuzzy = q.fuzziness.value_or(0U) > 0U && !phrase_ && !flat_pass_;
+    Hits fragment_hits;
+    if (fuzzy) {
+        bool answered = false;
+        if (!expand_fuzzy(q, column, boost, c, query_tokens, fragment_hits, out, answered, error)) {
+            return false;
+        }
+        if (answered) {
+            return true;
+        }
+    }
+    if (query_tokens.empty()) {
+        return true;
+    }
+    const MatchTerms terms = plan_match_terms(query_tokens, phrase_, q.and_operator);
+    MatchScoring scoring;
+    if (!load_match_postings(c, terms, scoring, error) || !match_weights(c, terms, fuzzy, scoring, error)) {
+        return false;
     }
     Hits hits;
     // Only the best rows when the caller needs only those (a positive boost keeps the order).
     HitSink sink(hits, boost > 0.0F ? top_k_ : 0U);
-    // Indexed documents: their scores from the index's statistics, accumulated in a dense array per
-    // partition and read back in document (row) order.
-    for (std::size_t p = 0; p < parts.size(); ++p) {
-        const Partition& part = *parts[p];
-        if (and_terms) {
-            bool all = true;
-            if (phrase_) {
-                for (std::size_t t = 0; t < nt; ++t) {
-                    all = all && postings[p][t] != nullptr;
-                }
-            } else {
-                for (const auto& g : groups) {
-                    bool any = false;
-                    for (const std::size_t t : g) {
-                        any = any || postings[p][t] != nullptr;
-                    }
-                    all = all && any;
-                }
-            }
-            if (!all) {
-                continue;
-            }
-        }
-        const std::size_t n = part.row_ids.size();
-        const auto norms = part.length_norms(avg);
-        const float* norm = norms->data();
-        if (!flat_pass_ && nt > 1U && sink.limited() && !and_terms && !fuzzy && pruning_enabled()) {
-            std::uint32_t key;
-            std::memcpy(&key, &avg, sizeof(key));
-            if (match_pruned(part, postings[p], weights, order, norm, key, sink)) {
-                continue;
-            }
-        }
-        if (!flat_pass_ && nt == 1U && sink.limited() && !check_phrase) {
-            // One word, the best rows only: its runs best first, until no run can beat the rows
-            // kept. (A word repeated in the query scores its weight that many times over, which
-            // keeps the order.)
-            const Posting* posting = postings[p][0].get();
-            if (posting == nullptr) {
-                continue;
-            }
-            const auto* part_cover = cover_of(part);
-            std::uint32_t key;
-            std::memcpy(&key, &avg, sizeof(key));
-            const auto bounds = posting->block_bounds(norm, key);
-            const float w = weights[0];
-            const std::size_t reps = order.size();
-            const auto score_of = [&](float dw) {
-                float total = 0.0F;
-                for (std::size_t r = 0; r < reps; ++r) {
-                    total += w * dw;
-                }
-                return total;
-            };
-            for (const std::uint32_t b : bounds->order) {
-                if (sink.full() && score_of(bounds->max_weight[b]) < sink.worst()) {
-                    break;
-                }
-                const std::size_t end = std::min(posting->docs.size(), (b + 1U) * kBoundBlock);
-                for (std::size_t k = b * kBoundBlock; k < end; ++k) {
-                    const std::uint32_t d = posting->docs[k];
-                    const std::uint64_t row = part.row_ids[d];
-                    if (mask.allows(row, part_cover)) {
-                        sink.add(row, part.element_of(d), score_of(doc_weight_with_norm(posting->freqs[k], norm[d])));
-                    }
-                }
-            }
-            continue;
-        }
-        if (scores_.size() < n) {
-            scores_.resize(n, 0.0F);
-            seen_.resize(n, 0U);
-        }
-        touched_.clear();
-        for (const std::size_t t : order) {
-            const Posting* posting = postings[p][t].get();
-            if (posting == nullptr) {
-                continue;
-            }
-            const float w = weights[t];
-            const std::uint32_t* docs = posting->docs.data();
-            const std::uint32_t* freqs = posting->freqs.data();
-            for (std::size_t k = 0, m = posting->docs.size(); k < m; ++k) {
-                const std::uint32_t d = docs[k];
-                if (seen_[d] == 0U) {
-                    touched_.push_back(d);
-                }
-                seen_[d] |= 1U;
-                scores_[d] += w * doc_weight_with_norm(freqs[k], norm[d]);
-            }
-        }
-        std::uint32_t need = 1U;
-        if (and_terms && !phrase_ && singles) {
-            // One token per position (the usual query): each token's documents count once.
-            for (const auto& g : groups) {
-                if (postings[p][g.front()] != nullptr) {
-                    for (const std::uint32_t d : postings[p][g.front()]->docs) {
-                        seen_[d] += 2U;
-                    }
-                }
-            }
-            need = 1U + 2U * static_cast<std::uint32_t>(groups.size());
-        } else if (and_terms && phrase_) {
-            // Count each distinct token's documents (above the "touched" bit).
-            for (std::size_t t = 0; t < nt; ++t) {
-                for (const std::uint32_t d : postings[p][t]->docs) {
-                    seen_[d] += 2U;
-                }
-            }
-            need = 1U + 2U * static_cast<std::uint32_t>(nt);
-        } else if (and_terms) {
-            // Count each position group's documents once (above the "touched" bit).
-            if (group_mark_.size() < n) {
-                group_mark_.resize(n, 0U);
-            }
-            for (std::size_t g = 0; g < groups.size(); ++g) {
-                const auto stamp = static_cast<std::uint32_t>(g + 1U);
-                for (const std::size_t t : groups[g]) {
-                    if (postings[p][t] == nullptr) {
-                        continue;
-                    }
-                    for (const std::uint32_t d : postings[p][t]->docs) {
-                        if (group_mark_[d] != stamp) {
-                            group_mark_[d] = stamp;
-                            seen_[d] += 2U;
-                        }
-                    }
-                }
-            }
-            for (const std::uint32_t d : touched_) {
-                group_mark_[d] = 0U;
-            }
-            need = 1U + 2U * static_cast<std::uint32_t>(groups.size());
-        }
-        if (check_phrase &&
-            !drop_non_phrases(part, postings[p], distinct, order, query_positions, c.index->positions_layout, need,
-                              error)) {
+    if (!match_hits(c, terms, scoring, fuzzy, fragment_hits, sink, error)) {
+        return false;
+    }
+    boost_and_sort(hits, boost);
+    out = std::move(hits);
+    return true;
+}
+
+/// Every partition's hits, then a fuzzy query's fragment hits and the unindexed documents'.
+bool Search::match_hits(ColumnIndex& c, const MatchTerms& terms, const MatchScoring& scoring, bool fuzzy,
+                        const Hits& fragment_hits, HitSink& sink, std::string& error) {
+    for (std::size_t p = 0; p < c.index->partitions.size(); ++p) {
+        if (!match_partition(p, c, terms, scoring, fuzzy, sink, error)) {
             return false;
         }
-        if (flat_pass_) {
-            // The indexed rows belong to the other pass; only the scoring buffers are cleared here.
-            for (const std::uint32_t d : touched_) {
-                scores_[d] = 0.0F;
-                seen_[d] = 0U;
-            }
-            touched_.clear();
-        } else {
-            emit(part, need, sink);
-        }
     }
-    // Documents outside the index: their scores from the index's statistics and theirs.
     if (!scan_flat(c, error)) {
         return false;
     }
@@ -1982,64 +2186,8 @@ bool Search::match(const FtsQuery& q, const std::string& column, float boost, Hi
         sink.add(h.row, h.element, h.score);
     }
     if (!fuzzy && !c.flat.addrs.empty()) {
-        const std::uint64_t n = c.num_docs + c.flat.addrs.size();
-        const float flat_avg = static_cast<float>(c.total_tokens + c.flat.total_tokens) / static_cast<float>(n);
-        std::vector<std::uint64_t> docs = token_docs;
-        std::vector<std::vector<std::uint32_t>> counts(c.flat.tokens.size(), std::vector<std::uint32_t>(nt, 0U));
-        for (std::size_t d = 0; d < c.flat.tokens.size(); ++d) {
-            for (const auto& w : c.flat.tokens[d]) {
-                for (std::size_t t = 0; t < nt; ++t) {
-                    if (w == distinct[t]) {
-                        ++counts[d][t];
-                    }
-                }
-            }
-            for (std::size_t t = 0; t < nt; ++t) {
-                docs[t] += counts[d][t] != 0U ? 1U : 0U;
-            }
-        }
-        std::vector<float> flat_weights(nt, 0.0F);
-        for (std::size_t t = 0; t < nt; ++t) {
-            flat_weights[t] = docs[t] == 0U ? 0.0F : idf(docs[t], n);
-        }
-        for (std::size_t d = 0; d < c.flat.tokens.size(); ++d) {
-            std::size_t found = 0;
-            for (std::size_t t = 0; t < nt; ++t) {
-                found += counts[d][t] != 0U ? 1U : 0U;
-            }
-            bool every_group = true;
-            for (const auto& g : groups) {
-                bool any = false;
-                for (const std::size_t t : g) {
-                    any = any || counts[d][t] != 0U;
-                }
-                every_group = every_group && any;
-            }
-            if (found == 0U || (and_terms && (phrase_ ? found != nt : !every_group))) {
-                continue;
-            }
-            if (check_phrase &&
-                !flat_phrase_matches(c.flat.tokens[d], c.flat.positions[d], distinct, order, query_positions,
-                                     slop_)) {
-                continue;
-            }
-            float s = 0.0F;
-            const auto dl = static_cast<std::uint32_t>(c.flat.tokens[d].size());
-            for (const std::size_t t : order) {
-                if (counts[d][t] != 0U) {
-                    s += flat_weights[t] * doc_weight(counts[d][t], dl, flat_avg);
-                }
-            }
-            sink.add(c.flat.addrs[d], c.flat.elements.empty() ? 0U : c.flat.elements[d], s);
-        }
+        match_unindexed(c, terms, scoring.token_docs, sink);
     }
-    if (boost != 1.0F) {
-        for (auto& h : hits) {
-            h.score *= boost;
-        }
-    }
-    sort_hits(hits);
-    out = std::move(hits);
     return true;
 }
 

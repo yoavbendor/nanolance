@@ -913,10 +913,6 @@
    "lines": 79,
    "cc": 17
   },
-  "src/index/fts/fts_search.cpp::match": {
-   "lines": 445,
-   "cc": 142
-  },
   "src/index/fts/fts_search.cpp::match_pruned": {
    "lines": 163,
    "cc": 43

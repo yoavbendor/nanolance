@@ -221,6 +221,21 @@ Progress:
   the corpus lacked a case -- nulls on different rows, a case-sensitive NOT ILIKE -- which it now
   has). Cost: row-wise evaluation over that set, 101.40 M → 100.91 M instructions (projections) and
   45.99 M → 45.49 M (filters).
+- [x] 2026-12-09 `Search::match` (`src/index/fts/fts_search.cpp`, 445 lines, cc 142): a 30-line
+  function over named steps (resolve the column's index, tokenize, expand fuzzy tokens, plan the
+  terms and position groups, load the postings and weights, score each partition -- the pruned
+  best-rows passes or the dense accumulation with its AND and phrase counts -- then the unindexed
+  documents). Same results: 25,920 searches (match, AND, phrase with slop, fuzzy, multi-match, boost,
+  list-element and ngram columns; whole, top-k and prefiltered) over indexes built by both writers
+  with and without positions, plus 336 over stop words, folded originals, fuzzy AND and a
+  segmented index; rows, row ids and scores bit for bit and error texts identical. Each step shown to
+  be reached by breaking it (23 mutations, each changing 4 to 11,430 answers; the segment-statistics
+  path, which pylance's API does not reach, caught by `tests/api/test_lance_c_search.cpp`; one, a
+  phrase's every-term rule for unindexed rows, is equivalent to the position check after it). Cost: 600
+  searches, 12.49 G → 12.43 G instructions. Full pytest 5407 passed, 24 skipped
+  (optional dependencies), S3 included. Budget 329 → 328.
+  Found on the way: a phrase query over an INVERTED index of several segments failed with an empty
+  error (the gathered index lost the segments' positions layout); fixed in the next commit.
 
 ## Phase 4: examples that check themselves
 
