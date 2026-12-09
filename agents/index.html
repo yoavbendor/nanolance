@@ -13,10 +13,10 @@
         <link rel="canonical" href="https://yoavbendor.github.io/nanolance/agents/">
       
       
-        <link rel="prev" href="../getting-started/">
+        <link rel="prev" href="../USABILITY_PLAN/">
       
       
-        <link rel="next" href="../bench/">
+        <link rel="next" href="../LAYERS/">
       
       
         
@@ -27,7 +27,7 @@
     
     
       
-        <title>AI agent integration - nanolance</title>
+        <title>Working on nanolance (AGENTS.md) - nanolance</title>
       
     
     
@@ -78,7 +78,7 @@
     <div data-md-component="skip">
       
         
-        <a href="#nanolance-integration-guide-for-ai-agents" class="md-skip">
+        <a href="#working-on-nanolance" class="md-skip">
           Skip to content
         </a>
       
@@ -114,7 +114,7 @@
         <div class="md-header__topic" data-md-component="header-topic">
           <span class="md-ellipsis">
             
-              AI agent integration
+              Working on nanolance (AGENTS.md)
             
           </span>
         </div>
@@ -340,44 +340,17 @@
       
   
   
-    
   
   
-  
-    <li class="md-nav__item md-nav__item--active">
-      
-      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
-      
-      
-        
-      
-      
-        <label class="md-nav__link md-nav__link--active" for="__toc">
-          
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    AI agent integration
-  
-
-    
-  </span>
-  
-  
-
-          <span class="md-nav__icon md-icon"></span>
-        </label>
-      
-      <a href="./" class="md-nav__link md-nav__link--active">
+    <li class="md-nav__item">
+      <a href="../USING/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-    AI agent integration
+    User guide
   
 
     
@@ -386,175 +359,141 @@
   
 
       </a>
-      
-        
+    </li>
+  
 
-<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+    
+      
+      
   
   
   
+  
+    <li class="md-nav__item">
+      <a href="../RECIPES/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
     
   
+    Recipes
   
-    <label class="md-nav__title" for="__toc">
-      <span class="md-nav__icon md-icon"></span>
-      Table of contents
-    </label>
-    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
-      
-        <li class="md-nav__item">
-  <a href="#1-what-changed-breaking" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        1. What changed (breaking)
-      
-    </span>
-  </a>
+
+    
+  </span>
   
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#2-minimal-write-flow-c-api" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        2. Minimal write flow (C API)
-      
-    </span>
-  </a>
   
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#2a-python-bindings" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        2a. Python bindings
-      
-    </span>
-  </a>
+
+      </a>
+    </li>
   
-</li>
+
+    
       
-        <li class="md-nav__item">
-  <a href="#3-enabling-the-compression-that-was-measured" class="md-nav__link">
-    <span class="md-ellipsis">
       
-        3. Enabling the compression that was measured
-      
-    </span>
-  </a>
   
-    <nav class="md-nav" aria-label="3. Enabling the compression that was measured">
-      <ul class="md-nav__list">
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../GOTCHAS/" class="md-nav__link">
         
-          <li class="md-nav__item">
-  <a href="#nanolance-only-option-external-uri-dictionary" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        nanolance-only option: external-URI dictionary
-      
-    </span>
-  </a>
   
-</li>
+  
+  <span class="md-ellipsis">
+    
+  
+    Gotchas
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../TYPES/" class="md-nav__link">
         
-      </ul>
-    </nav>
   
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#4-data-model-how-to-actually-get-small-files-important" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        4. Data model: how to actually get small files (important)
-      
-    </span>
-  </a>
   
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#4a-measured-performance-vs-parquet-and-rust-lance" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        4a. Measured performance vs Parquet and Rust Lance
-      
-    </span>
-  </a>
+  <span class="md-ellipsis">
+    
   
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#5-verifying-lance-interop-do-this-after-changes" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        5. Verifying Lance interop (do this after changes)
-      
-    </span>
-  </a>
+    Types
   
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#6-build-notes" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        6. Build notes
-      
-    </span>
-  </a>
+
+    
+  </span>
   
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#6a-threads-rules-for-code-on-the-read-and-write-paths" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        6a. Threads: rules for code on the read and write paths
-      
-    </span>
-  </a>
   
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#6b-guarding-performance-and-real-data-findings" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        6b. Guarding performance and real-data findings
-      
-    </span>
-  </a>
+
+      </a>
+    </li>
   
-</li>
+
+    
       
-        <li class="md-nav__item">
-  <a href="#7-when-adding-a-new-lance-encoding-how-this-codebase-does-it" class="md-nav__link">
-    <span class="md-ellipsis">
       
-        7. When adding a new Lance encoding (how this codebase does it)
-      
-    </span>
-  </a>
   
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#8-delegated-sessions-and-remote-reads" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        8. Delegated sessions and remote reads
-      
-    </span>
-  </a>
   
-</li>
-      
-    </ul>
   
-</nav>
+  
+    <li class="md-nav__item">
+      <a href="../CONFIGURATION/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Configuration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
       
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../HEADERS/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Headers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
     </li>
   
 
@@ -579,10 +518,10 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_10" >
         
           
-          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="">
+          <label class="md-nav__link" for="__nav_10" id="__nav_10_label" tabindex="">
             
   
   
@@ -600,8 +539,8 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_5">
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_10_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_10">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -760,32 +699,7 @@
       
   
   
-  
-  
-    <li class="md-nav__item">
-      <a href="../PROGRESS/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
     
-  
-    Implementation progress
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-    
-      
-      
-  
   
   
   
@@ -799,14 +713,14 @@
       
     
     
-    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_13" checked>
         
           
-          <label class="md-nav__link" for="__nav_9" id="__nav_9_label" tabindex="">
+          <label class="md-nav__link" for="__nav_13" id="__nav_13_label" tabindex="">
             
   
   
@@ -824,8 +738,8 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_9_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_9">
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_13_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_13">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -834,6 +748,180 @@
 
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Working on nanolance (AGENTS.md)
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Working on nanolance (AGENTS.md)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#what-is-where" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What is where
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#build-and-test" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Build and test
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#where-the-tests-are" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Where the tests are
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#build-notes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Build notes
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#rules" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Rules
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#6a-threads-rules-for-code-on-the-read-and-write-paths" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6a. Threads: rules for code on the read and write paths
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#6b-guarding-performance-and-real-data-findings" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6b. Guarding performance and real-data findings
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#7-when-adding-a-new-lance-encoding-how-this-codebase-does-it" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7. When adding a new Lance encoding (how this codebase does it)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#8-delegated-sessions-and-remote-reads" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        8. Delegated sessions and remote reads
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
             
               
                 
@@ -919,34 +1007,6 @@
 
               
             
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../lance_table_reader_plan/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Table reader design notes
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
           </ul>
         </nav>
       
@@ -981,10 +1041,10 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#1-what-changed-breaking" class="md-nav__link">
+  <a href="#what-is-where" class="md-nav__link">
     <span class="md-ellipsis">
       
-        1. What changed (breaking)
+        What is where
       
     </span>
   </a>
@@ -992,10 +1052,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#2-minimal-write-flow-c-api" class="md-nav__link">
+  <a href="#build-and-test" class="md-nav__link">
     <span class="md-ellipsis">
       
-        2. Minimal write flow (C API)
+        Build and test
       
     </span>
   </a>
@@ -1003,10 +1063,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#2a-python-bindings" class="md-nav__link">
+  <a href="#where-the-tests-are" class="md-nav__link">
     <span class="md-ellipsis">
       
-        2a. Python bindings
+        Where the tests are
       
     </span>
   </a>
@@ -1014,38 +1074,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#3-enabling-the-compression-that-was-measured" class="md-nav__link">
+  <a href="#build-notes" class="md-nav__link">
     <span class="md-ellipsis">
       
-        3. Enabling the compression that was measured
-      
-    </span>
-  </a>
-  
-    <nav class="md-nav" aria-label="3. Enabling the compression that was measured">
-      <ul class="md-nav__list">
-        
-          <li class="md-nav__item">
-  <a href="#nanolance-only-option-external-uri-dictionary" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        nanolance-only option: external-URI dictionary
-      
-    </span>
-  </a>
-  
-</li>
-        
-      </ul>
-    </nav>
-  
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#4-data-model-how-to-actually-get-small-files-important" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        4. Data model: how to actually get small files (important)
+        Build notes
       
     </span>
   </a>
@@ -1053,32 +1085,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#4a-measured-performance-vs-parquet-and-rust-lance" class="md-nav__link">
+  <a href="#rules" class="md-nav__link">
     <span class="md-ellipsis">
       
-        4a. Measured performance vs Parquet and Rust Lance
-      
-    </span>
-  </a>
-  
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#5-verifying-lance-interop-do-this-after-changes" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        5. Verifying Lance interop (do this after changes)
-      
-    </span>
-  </a>
-  
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#6-build-notes" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        6. Build notes
+        Rules
       
     </span>
   </a>
@@ -1149,258 +1159,115 @@
   
 
 
-<h1 id="nanolance-integration-guide-for-ai-agents">nanolance — integration guide for AI agents<a class="headerlink" href="#nanolance-integration-guide-for-ai-agents" title="Permanent link">&para;</a></h1>
-<p>This file tells an automated agent how to integrate with nanolance <strong>as it is now</strong>, after a round of
-interface changes and compression work. If you previously knew this library, re-read §1 — the include
-path and CMake targets changed.</p>
-<p>nanolance is the "nanoarrow of Lance": a small C++ library that <strong>writes Lance v2.2 datasets</strong> (and
-reads back what it wrote) with no Rust <code>lance</code> core. Its headline feature is pointing rows at raw
-bytes that live elsewhere (local file or S3) instead of copying them in. Everything it writes is
-readable by stock <code>lance</code> (verified against <code>pylance</code> 12.0.0), unless a feature is explicitly marked
-"nanolance-only" below.</p>
-<h2 id="1-what-changed-breaking">1. What changed (breaking)<a class="headerlink" href="#1-what-changed-breaking" title="Permanent link">&para;</a></h2>
-<ul>
-<li><strong>Public headers moved to <code>include/nanolance/</code></strong> (was <code>include/nano_lance_writer/</code>). Update every
-  include: <code>#include "nanolance/nano_lance_writer.h"</code>, <code>#include "nanolance/nano_lance_reader.h"</code>, etc.</li>
-<li><strong>CMake targets are <code>nanolance</code>, <code>nanolance_reader</code>, <code>nanolance_proto</code></strong> plus the alias
-  <code>nanolance::nanolance</code>. The old <code>nano_lance_writer</code> / <code>nano_lance_reader</code> / <code>nano_lance_proto_minimal</code>
-  target aliases were removed. Link <code>nanolance</code> for writing; <code>nanolance_reader</code> alone if you only fetch
-  external blobs.</li>
-<li>The C ABI symbol names are unchanged (<code>nano_lance_writer_*</code>, <code>nano_lance_*</code>). Only the header path
-  and CMake target names changed.</li>
-</ul>
-<h2 id="2-minimal-write-flow-c-api">2. Minimal write flow (C API)<a class="headerlink" href="#2-minimal-write-flow-c-api" title="Permanent link">&para;</a></h2>
-<div class="language-c highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="cp">#include</span><span class="w"> </span><span class="cpf">"nanolance/nano_lance_writer.h"</span>
-<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;nanoarrow/nanoarrow.h&gt;</span>
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>
-<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="n">NanoLanceWriteOptions</span><span class="w"> </span><span class="n">options</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="mi">0</span><span class="p">};</span><span class="w">                 </span><span class="c1">// zeroed == the defaults</span>
-<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="n">NanoLanceWriter</span><span class="w"> </span><span class="n">w</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="mi">0</span><span class="p">};</span>
-<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="n">options</span><span class="p">.</span><span class="n">compression_level</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">3</span><span class="p">;</span>
-<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="n">options</span><span class="p">.</span><span class="n">compression</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">true</span><span class="p">;</span><span class="w">                          </span><span class="c1">// Lance-compatible compression (see §3)</span>
-<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a><span class="n">nano_lance_writer_open</span><span class="p">(</span><span class="o">&amp;</span><span class="n">w</span><span class="p">,</span><span class="w"> </span><span class="s">"out.lance"</span><span class="p">,</span><span class="w"> </span><span class="o">&amp;</span><span class="n">options</span><span class="p">);</span>
-<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a><span class="n">nano_lance_write_batch</span><span class="p">(</span><span class="o">&amp;</span><span class="n">w</span><span class="p">,</span><span class="w"> </span><span class="o">&amp;</span><span class="n">arrow_array</span><span class="p">,</span><span class="w"> </span><span class="o">&amp;</span><span class="n">arrow_schema</span><span class="p">);</span><span class="w">  </span><span class="c1">// call repeatedly; schema is fixed after #1</span>
-<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a><span class="n">nano_lance_writer_commit</span><span class="p">(</span><span class="o">&amp;</span><span class="n">w</span><span class="p">,</span><span class="w"> </span><span class="cm">/*is_append=*/</span><span class="nb">false</span><span class="p">);</span>
-<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a><span class="n">nano_lance_writer_close</span><span class="p">(</span><span class="o">&amp;</span><span class="n">w</span><span class="p">);</span>
-<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a><span class="c1">// On any non-zero return, read nano_lance_writer_last_error(&amp;w).</span>
-</code></pre></div>
-<p>From C++, <code>nano_lance::Writer</code> (<code>nanolance/writer.hpp</code>) is the same thing with the handle owned:
-<code>open(path, {.compression_level = 3, .compression = true})</code>, then <code>write_batch</code> / <code>commit</code>, and the
-destructor closes it.</p>
-<p>Lifecycle rules:
-- Schema is locked after the first batch; all batches in a writer session share it.
-- Options go to <code>nano_lance_writer_open</code>. The older <code>nano_lance_writer_init</code> / <code>init_append</code> plus
-  <code>set_*</code> calls still work and produce byte-identical files, but each <code>set_*</code> must precede the first
-  <code>write_batch</code> and only says so at runtime (<code>INVALID_STATE</code>).
-- <strong>Nulls are stored</strong> via Lance's definition-level layer, and stock Lance reads them back: in
-  fixed-width columns (int, float, bool, timestamp/date/time, decimal, <code>fixed_size_binary</code>) and in
-  variable-width ones (<code>utf8</code>, <code>binary</code>). A null <strong>struct</strong> (as opposed to a null field inside one) is stored
-  as its own definition level, at any depth and under lists, as Lance stores it (<code>test_lance_parity.py</code>,
-  <code>test_lance_list_writes.py</code>). A null-typed child (<code>list&lt;null&gt;</code>, <code>large_list&lt;null&gt;</code>, <code>struct&lt;a: null&gt;</code>,
-  <code>list&lt;struct&lt;a: null&gt;&gt;</code>, <code>map&lt;utf8, null&gt;</code>) is written as Lance's all-null page: a constant with no value and
-  the levels of the layers above it, as pylance 12 writes it (<code>test_null_children_write.py</code>). A null row in a
-  <code>lance.blob.v2</code> column is stored too, external references
-  included, with pylance's page layout (<code>test_blob_kinds.py::test_null_external_references_written_as_pylance_writes_them</code>).
-  <code>nano_lance_writer_set_ignore_nullability</code> is a no-op kept for compatibility; the manifest's
-  nullable flag now mirrors the Arrow schema, as pylance's does.
-- Types nanolance cannot round-trip are refused at <code>write_batch</code> rather than written, each by name: a
-  <code>timestamp</code> whose timezone is a UTC offset rather than an IANA name (Lance panics on those), a
-  <code>fixed_size_list</code> of a list, large list or map (<code>fixed_size_list of '+l' is not supported</code>; pylance refuses
-  the type too), a <code>fixed_size_list</code> of <code>fixed_size_list</code> under a struct or list (<code>a fixed_size_list of fixed_size_list under a
-  struct or list is read but not written yet</code>; at the top level it is written, with nulls at both levels), a
-  <code>fixed_size_list</code> of structs under a struct or list (<code>a fixed_size_list of structs inside a struct or list is
-  not written yet</code>), a struct marked
-  <code>lance-encoding:packed</code> (<code>a packed struct is read but not written yet</code>), and a dictionary inside a struct
-  or list with non-int32 indices (<code>writing it is not supported unless its indices are int32</code>). Top-level
-  Arrow dictionaries with an integer index are written. Everything else round-trips, including
-  <code>list</code>/<code>large_list</code>/<code>map</code> at any nesting depth, <code>large_utf8</code>/<code>large_binary</code>, <code>float16</code>, <code>duration</code> and
-  <code>fixed_size_list</code> vectors -- README "Types" is the exact table.
-- nanolance reads back everything it writes, and the columns the Rust <code>lance</code> crate writes for those
-  types, nested ones included, and reads more than it writes: format 2.0 to 2.3 files, packed structs
-  (fixed- and variable-width children), the sparse page layout, legacy blob columns (2.1), blob v2 structs
-  in standalone files, fixed-size lists of fixed-size lists, and lists of fixed-size lists of structs
-  (README "Types").
-- <code>commit(is_append=false)</code> creates; <code>commit(is_append=true)</code> (or <code>nano_lance_writer_init_append</code>)
-  adds a fragment to an existing dataset.</p>
-<p><code>arrowipc2lance</code> reads its Arrow IPC stream from <code>-i/--input FILE</code> or, with neither given, stdin.</p>
-<p><code>examples/ndjson2lance</code> routes mixed JSON-lines records into one Lance table per record shape. It is built with
-<code>-DNANOLANCE_BUILD_NDJSON2LANCE=ON</code> (OFF by default) and fetches simdjson through FetchContent; offline, pass
-<code>-DFETCHCONTENT_SOURCE_DIR_SIMDJSON=...</code> with a local copy. pylance refuses top-level field names that contain <code>.</code>,
-and nanolance's writer still accepts them, so a tool that wants pylance-readable output must rename them:
-ndjson2lance renames <code>.</code> to <code>_</code>.</p>
-<p>Read back with <code>nano_lance::lance_table_read_dataset(path, schema, batches, error)</code> (C++,
-<code>nanolance/lance_table_reader.hpp</code>) or fetch external bytes with
-<code>nano_lance_fetch_external_blob(uri, position, size, ...)</code>.</p>
-<h2 id="2a-python-bindings">2a. Python bindings<a class="headerlink" href="#2a-python-bindings" title="Permanent link">&para;</a></h2>
-<p>First-class Python bindings live in <a href="bindings/python/"><code>bindings/python/</code></a> (<code>pip install -e bindings/python</code>).
-They wrap the same C API via nanobind and the Arrow PyCapsule interface — zero-copy in/out of pyarrow,
-polars, etc. The module is <code>import nanolance</code> (not <code>lance</code>; that name is the official <code>pylance</code> SDK).</p>
-<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">pyarrow</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">pa</span>
-<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">nanolance</span>
-<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a>
-<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a><span class="n">table</span> <span class="o">=</span> <span class="n">pa</span><span class="o">.</span><span class="n">table</span><span class="p">({</span><span class="s2">"uri"</span><span class="p">:</span> <span class="p">[</span><span class="s2">"s3://b/f.pcapng"</span><span class="p">]</span> <span class="o">*</span> <span class="mi">1000</span><span class="p">,</span> <span class="s2">"position"</span><span class="p">:</span> <span class="nb">range</span><span class="p">(</span><span class="mi">1000</span><span class="p">),</span> <span class="s2">"size"</span><span class="p">:</span> <span class="p">[</span><span class="mi">1500</span><span class="p">]</span> <span class="o">*</span> <span class="mi">1000</span><span class="p">})</span>
-<a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a><span class="n">nanolance</span><span class="o">.</span><span class="n">write_table</span><span class="p">(</span><span class="n">table</span><span class="p">,</span> <span class="s2">"out.lance"</span><span class="p">,</span> <span class="n">compression</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
-<a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a><span class="n">roundtrip</span> <span class="o">=</span> <span class="n">pa</span><span class="o">.</span><span class="n">table</span><span class="p">(</span><span class="n">nanolance</span><span class="o">.</span><span class="n">read_table</span><span class="p">(</span><span class="s2">"out.lance"</span><span class="p">))</span>
-<a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a>
-<a id="__codelineno-1-8" name="__codelineno-1-8" href="#__codelineno-1-8"></a><span class="c1"># Projection, and a fragment-at-a-time stream for datasets larger than memory:</span>
-<a id="__codelineno-1-9" name="__codelineno-1-9" href="#__codelineno-1-9"></a><span class="n">subset</span> <span class="o">=</span> <span class="n">pa</span><span class="o">.</span><span class="n">table</span><span class="p">(</span><span class="n">nanolance</span><span class="o">.</span><span class="n">read_table</span><span class="p">(</span><span class="s2">"out.lance"</span><span class="p">,</span> <span class="n">columns</span><span class="o">=</span><span class="p">[</span><span class="s2">"uri"</span><span class="p">,</span> <span class="s2">"size"</span><span class="p">]))</span>
-<a id="__codelineno-1-10" name="__codelineno-1-10" href="#__codelineno-1-10"></a><span class="k">for</span> <span class="n">batch</span> <span class="ow">in</span> <span class="n">pa</span><span class="o">.</span><span class="n">RecordBatchReader</span><span class="o">.</span><span class="n">from_stream</span><span class="p">(</span><span class="n">nanolance</span><span class="o">.</span><span class="n">open_stream</span><span class="p">(</span><span class="s2">"out.lance"</span><span class="p">)):</span>
-<a id="__codelineno-1-11" name="__codelineno-1-11" href="#__codelineno-1-11"></a>    <span class="o">...</span>
-</code></pre></div>
-<p>Key options mirror the C writer: <code>compression=True</code>, <code>WriteOptions(append=True)</code>, etc. See
-<code>bindings/python/README.md</code> for install, tests (<code>pytest</code>), and pylance interop checks.</p>
-<p><code>read_table</code> and <code>open_stream</code> both take <code>offset=</code>/<code>length=</code> for a row range. Fragments outside the
-range are never opened (measured 29x faster for a 1k-row range of a 4M-row, 16-fragment dataset), so
-the saving is proportional to fragments skipped, not rows dropped -- write with
-<code>max_rows_per_fragment</code> if range reads matter to you.</p>
-<p><code>nanolance.count_rows(path)</code> and <code>nanolance.read_schema(path)</code> answer from the manifest without
-opening a data file -- use them instead of reading a table to find out how big it is or what is in it.</p>
-<p><code>read_table</code> decodes up front and raises at call time; <code>open_stream</code> decodes one fragment per pull,
-so errors surface from the first pull instead (as <code>OSError</code>) and the handle is single-shot. Prefer
-<code>open_stream</code> for bounded peak memory (measured 0.09x the dataset against 1.01x) and a fast first
-batch; prefer <code>read_table</code> when you want the whole thing and up-front errors.</p>
-<p>The package also installs a CLI, <code>nanolance</code> (equivalently <code>python -m nanolance</code>):</p>
-<div class="language-bash highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>nanolance<span class="w"> </span>convert<span class="w"> </span><span class="k">in</span>.parquet<span class="w"> </span>out.lance<span class="w"> </span>--compress<span class="w">   </span><span class="c1"># batch at a time; prints both sizes</span>
-<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>nanolance<span class="w"> </span>inspect<span class="w"> </span>out.lance<span class="w">                         </span><span class="c1"># rows, on-disk bytes, schema</span>
-</code></pre></div>
-<p><code>convert</code> takes <code>--columns</code>, <code>--rows-per-fragment</code>, <code>--batch-size</code>, <code>--no-structural</code>,
-<code>-l/--compression-level</code> and <code>--overwrite</code>. It refuses a non-parquet extension and an existing output
-by name rather than guessing.</p>
-<p>Parquet Python bindings are a separate package in
-<a href="https://github.com/yoavbendor/nanoarrow2parquet">nanoarrow2parquet</a> (<code>nanoarrow_io.parquet</code>).</p>
-<h2 id="3-enabling-the-compression-that-was-measured">3. Enabling the compression that was measured<a class="headerlink" href="#3-enabling-the-compression-that-was-measured" title="Permanent link">&para;</a></h2>
-<p>There are <strong>two independent knobs</strong> (this changed — there used to be one <code>--compress</code> switch):</p>
-<ul>
-<li><strong>Structural encodings</strong> — bitpacking, ConstantLayout, RLE, dictionary, dict+RLE. These are lossless
-  and cheap (usually <em>faster</em> to write than plain, always smaller), so they are <strong>ON by default</strong>:
-  <code>nano_lance_writer_set_structural_encoding(&amp;w, true)</code> (default). Disable with the setter, or
-  <code>arrowipc2lance --no-structural</code>, to emit plain flat/variable-width pages ("raw" Lance output).</li>
-<li><strong>zstd</strong> — a real CPU-for-size tradeoff, applied to high-cardinality variable-width (string/binary)
-  columns, and to <code>float</code>/<code>double</code> fixed-width columns (byte-stream-split + zstd — the same technique
-  stock Lance itself uses for these types, since compressing already-interleaved float bytes barely
-  helps). <strong>Off by default</strong>: <code>nano_lance_writer_set_compression(&amp;w, true)</code> (CLI <code>--compress</code>).</li>
-</ul>
-<p>Both stay readable by stock <code>lance</code>; nanolance's own reader decodes them transparently. The picked
-encoding per column type:</p>
+<h1 id="working-on-nanolance">Working on nanolance<a class="headerlink" href="#working-on-nanolance" title="Permanent link">&para;</a></h1>
+<p>For people and coding agents changing nanolance itself. To <strong>use</strong> nanolance, read
+<a href="../USING/">docs/USING.md</a> (user guide), <a href="../RECIPES/">docs/RECIPES.md</a> (one compiled recipe
+per task) and <a href="../GOTCHAS/">docs/GOTCHAS.md</a>.</p>
+<p>nanolance is a C++20 implementation of the Lance format with no Rust <code>lance</code> core. Everything it writes
+must stay readable by stock <code>lance</code> (checked against <code>pylance</code> 12.0.0) unless a feature is marked
+"nanolance-only".</p>
+<h2 id="what-is-where">What is where<a class="headerlink" href="#what-is-where" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
 <tr>
-<th>Column type</th>
-<th>Encoding applied</th>
-<th>Knob</th>
-<th>Measured (50k pcap-like rows)</th>
+<th>path</th>
+<th>what</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td>Integer 8/16/32/64-bit</td>
-<td>FastLanes <strong>InlineBitpacking</strong> (1024-value blocks)</td>
-<td>structural (default)</td>
-<td>int64 ~10-bit values: 84 → 3.4 B/row</td>
+<td><code>include/nanolance/</code></td>
+<td>public headers, namespace <code>nano_lance</code>; the C API is <code>nano_lance_*.h</code></td>
 </tr>
 <tr>
-<td>Constant column (all rows equal), fixed <strong>or</strong> string/binary</td>
-<td><strong>ConstantLayout</strong> (value stored once; ~0 data bytes)</td>
-<td>structural (default)</td>
-<td>constant int → 0.007, constant URI string → 0.009 B/row</td>
+<td><code>src/&lt;layer&gt;/</code></td>
+<td>the library by layer, lowest first: <code>base</code>, <code>io</code>, <code>arrow</code>, <code>encoding</code>, <code>file</code>, <code>table</code>, <code>expr</code>, <code>scan</code>, <code>index</code>, <code>dataset</code>, <code>api</code>. Each has a <code>README.md</code> (what it implements of the Lance spec, where, and the test that proves it; <a href="../LAYERS/">docs/LAYERS.md</a>)</td>
 </tr>
 <tr>
-<td>Low-cardinality run-length column, fixed <strong>or</strong> string</td>
-<td><strong>RLE</strong> (ints) / <strong>Dictionary+RLE</strong> (strings)</td>
-<td>structural (default)</td>
-<td>run-length URI: 2.90 → 0.033 B/row (87×); run-length int: → 0.027 B/row</td>
+<td><code>tests/&lt;layer&gt;/</code>, <code>tests/api/</code></td>
+<td>C++ tests, one program per feature, registered in <code>CMakeLists.txt</code></td>
 </tr>
 <tr>
-<td>String / binary (non-constant, high-cardinality)</td>
-<td><strong>zstd</strong> (<code>General(ZSTD)</code>, <code>[u64 len][zstd]</code> per chunk)</td>
-<td><code>--compress</code> (opt-in)</td>
-<td>repetitive string: 7.6 → ~3 B/row</td>
+<td><code>tests/recipes.cpp</code></td>
+<td>every C++ block in <code>docs/</code> and the README, compiled and run</td>
 </tr>
 <tr>
-<td>utf8 / large_utf8 FullZip column (default column, values averaging 128 bytes or more, <code>--compress</code> off)</td>
-<td><strong>FSST per value</strong>, <code>FullZip{values=Fsst{table, Variable}}</code>: one table per column in every page's descriptor; a page the table does not pay on, or with a value over 32 KiB, stays plain</td>
-<td>structural (default)</td>
-<td><code>db_query</code> detail column (29,939 rows, ~864 B): 872.3 → 150.4 B/row (pylance 154.6)</td>
+<td><code>bindings/python/</code></td>
+<td>nanobind bindings, <code>nanolance.lance</code> (pylance's API), <code>nanolance.lancedb</code>, and the pytest suite that checks interop with pylance</td>
 </tr>
 <tr>
-<td><code>float</code> / <code>double</code> fixed-width</td>
-<td><strong>byte-stream-split + zstd</strong> (<code>General(ZSTD){ ByteStreamSplit{ Flat } }</code>)</td>
-<td><code>--compress</code> (opt-in)</td>
-<td>smooth double column: ~23% smaller</td>
+<td><code>compat/</code>, <code>wasm/</code>, <code>examples/</code></td>
+<td>lance-c's C API over nanolance, the WebAssembly reader, example programs</td>
 </tr>
 <tr>
-<td><code>bool</code> fixed-width</td>
-<td><strong>bit-packed</strong> (<code>Flat{bits_per_value:1}</code>, LSB-first, same as stock Lance)</td>
-<td>always on</td>
-<td>200k rows: ~200 KB → ~25 KB (8×)</td>
+<td><code>tools/</code></td>
+<td><code>metrics.py</code> (size ratchet), <code>check_snippets.py</code> (docs = compiled code), <code>check_headers.py</code> (every header has a tier in docs/HEADERS.md), <code>check_spec.py</code> (layer READMEs = code), benchmarks</td>
+</tr>
+<tr>
+<td><code>eval/</code></td>
+<td>the AI first-try benchmark: task prompts, checks, reference solutions, scored runs</td>
+</tr>
+<tr>
+<td><code>notes/</code></td>
+<td>planning notes and task specs, kept for history; not user docs</td>
 </tr>
 </tbody>
 </table>
-<p>So a blob.v2 run-length URI column is now tiny <strong>without</strong> <code>--compress</code>; <code>--compress</code> only adds zstd on
-top for the genuinely high-cardinality string columns. <code>--compress</code> output is byte-identical to the
-old single-switch <code>--compress</code> (structural was always part of it); the default (no <code>--compress</code>) output
-now carries the structural encodings instead of plain pages.</p>
-<p><code>compression_level</code> is the zstd level (also used as a hint; 0 = zstd default) and applies only to the
-zstd path; structural encodings ignore it.</p>
-<p>FSST compression (the string columns above) runs on an AVX-512 kernel when the CPU has AVX-512F, DQ and
-POPCNT and a batch's values average 128 bytes or more. It writes the same bytes as the portable compressor, which the unit tests and the byte-identity runs
-check; <code>NANOLANCE_FSST_SIMD=0</code> turns the kernel off for A/B runs.</p>
-<h3 id="nanolance-only-option-external-uri-dictionary">nanolance-only option: external-URI dictionary<a class="headerlink" href="#nanolance-only-option-external-uri-dictionary" title="Permanent link">&para;</a></h3>
-<p><code>nano_lance_writer_set_blob_uri_dictionary(&amp;w, true)</code> deduplicates identical external URIs in a
-<code>lance.blob.v2</code> column (stores each URI once, references by index). It is <strong>not Lance-readable</strong> for
-that column and is create-mode only. Use it only if you stick with the packed blob-v2 descriptor and
-do not need third-party Lance tools to read those blob columns.</p>
-<h2 id="4-data-model-how-to-actually-get-small-files-important">4. Data model: how to actually get small files (important)<a class="headerlink" href="#4-data-model-how-to-actually-get-small-files-important" title="Permanent link">&para;</a></h2>
-<p>To compete with Parquet, <strong>model external references as ordinary typed columns</strong>, not the packed
-<code>lance.blob.v2</code> descriptor:</p>
-<ul>
-<li>Good: three columns <code>uri</code> (string), <code>position</code> (uint64), <code>size</code> (uint64). You fetch payloads
-  yourself with <code>nano_lance_fetch_external_blob(uri, position, size, ...)</code>.</li>
-<li>Avoid for size: the blob-v2 FullZip packed descriptor. Measured at ~41 B/row because it row-zips
-  raw <code>position</code>/<code>size</code>/<code>uri</code> per row with no per-column dictionary/RLE/bitpacking.</li>
-</ul>
-<p>Measured, same 50k rows, <code>--compress</code>, columns model: <strong>3.39 B/row</strong> (constant URI 0.009 + constant
-size 0.007 + bitpacked monotonic position 3.38), at parity with the Lance reference writer (3.21) and
-now dominated only by the <code>position</code> column. The blob-v2 packed descriptor for the same data was
-41 B/row. Prefer the columns model unless you specifically need Lance's native blob-fetch semantics.
-To push <code>position</code> lower, store it as first-offset + deltas at the application level (the delta column
-becomes constant/low-range → ~0); Lance has no transparent delta encoding. True low-cardinality
-(non-constant) string columns still fall back to zstd until RLE/dictionary land.</p>
-<p>Tips that help the encoders:
-- Constant fields (snaplen, a fixed capture size, a per-file URI as a separate constant column) →
-  ConstantLayout → ~0.
-- Monotonic offsets: bitpacking handles them; storing first-offset + deltas as the column (your
-  choice) makes the delta column constant/low-range → near-0 (the un-delta is your application's job;
-  Lance has no transparent delta encoding).</p>
-<h2 id="4a-measured-performance-vs-parquet-and-rust-lance">4a. Measured performance vs Parquet and Rust Lance<a class="headerlink" href="#4a-measured-performance-vs-parquet-and-rust-lance" title="Permanent link">&para;</a></h2>
-<p><code>docs/BENCHMARKS.md</code> (from <code>tools/bench_matrix.py</code>) is the current, complete comparison: 27 data
-types, nanolance C++ and Python against Rust Lance (pylance, and the <code>lance</code> crate with no Python via
-<code>tools/lance_rs_bench</code>) on one core and on all cores, with Parquet as a yardstick, every read
-verified, plus peak memory and program size, and COCO / Speech Commands training epochs
-(<code>tools/bench_multimodal.py</code>). Geometric means on 4 cores: reads 2.78x faster than Rust Lance with both
-on all cores and 2.91x with both on one; writes 1.92x / 1.48x; 26 of 27 reads and 21 of 27 writes
-faster on all cores; files 99% of Rust's size; peak read memory 3.1x less than the lance crate, and
-write memory 3.3x less with a 4 MiB <code>max_pending_bytes</code>; a stripped reader+writer program is 2.5 MB
-against 165 MB. Where Rust (all cores) still leads: writes of one large list/map column and of random
-binary blobs -- a column's pages are cut one after another (§6a has the threading rules).
-Where Parquet's files are smaller: sorted or low-range numbers (delta and dictionary
-encodings), where both Lance writers produce the same larger files.</p>
-<p>Allocator note: with glibc's default allocator a large read pays page faults for fresh memory;
-nanolance asks for transparent huge pages on outputs of 8 MiB or more, and keeps released output
-buffers for reuse (<code>NANOLANCE_BUFFER_POOL_MB</code>, default 128) -- parallel reads depend on it, since glibc
-does not recycle memory across threads. A retaining allocator (jemalloc, mimalloc, or
-<code>MALLOC_MMAP_THRESHOLD_</code>/<code>MALLOC_TRIM_THRESHOLD_</code>) can still gain a little on one thread.</p>
-<h2 id="5-verifying-lance-interop-do-this-after-changes">5. Verifying Lance interop (do this after changes)<a class="headerlink" href="#5-verifying-lance-interop-do-this-after-changes" title="Permanent link">&para;</a></h2>
-<p><div class="language-bash highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="c1"># build (see §6), then:</span>
-<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>python<span class="w"> </span>-<span class="w"> </span><span class="s">&lt;&lt;'PY'</span>
-<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="s">import lance</span>
-<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="s">ds = lance.dataset("out.lance"); t = ds.to_table()</span>
-<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a><span class="s">print(t.num_rows, t.schema)   # values must match what you wrote</span>
-<a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a><span class="s">PY</span>
+<h2 id="build-and-test">Build and test<a class="headerlink" href="#build-and-test" title="Permanent link">&para;</a></h2>
+<div class="language-sh highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>cmake<span class="w"> </span>-S<span class="w"> </span>.<span class="w"> </span>-B<span class="w"> </span>build<span class="w"> </span>-G<span class="w"> </span>Ninja<span class="w"> </span>-DCMAKE_BUILD_TYPE<span class="o">=</span>Release<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>cmake<span class="w"> </span>--build<span class="w"> </span>build<span class="w"> </span>-j
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>ctest<span class="w"> </span>--test-dir<span class="w"> </span>build<span class="w"> </span>-j<span class="w">                  </span><span class="c1"># the C++ tests</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>ctest<span class="w"> </span>--test-dir<span class="w"> </span>build<span class="w"> </span>-L<span class="w"> </span>smoke<span class="w">            </span><span class="c1"># writer -&gt; reader round trips, the recipes</span>
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>ctest<span class="w"> </span>--test-dir<span class="w"> </span>build<span class="w"> </span>-R<span class="w"> </span>nano_lance_recipes
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>pip<span class="w"> </span>install<span class="w"> </span>-e<span class="w"> </span>bindings/python<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>pytest<span class="w"> </span>bindings/python/tests<span class="w">   </span><span class="c1"># interop with pylance</span>
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>python3<span class="w"> </span>tools/metrics.py<span class="w"> </span>--check<span class="w">           </span><span class="c1"># no new function over 60 lines / complexity 15</span>
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>python3<span class="w"> </span>tools/check_snippets.py<span class="w">            </span><span class="c1"># docs code blocks equal tests/recipes.cpp</span>
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>python3<span class="w"> </span>tools/check_spec.py<span class="w">                </span><span class="c1"># layer READMEs match the code and tests</span>
+<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>python3<span class="w"> </span>eval/run.py<span class="w">                        </span><span class="c1"># the eval's reference solutions still pass</span>
 </code></pre></div>
-The repo's C++ smoke tests cover writer→reader round-trips without Python. Run:
-<code>ctest --test-dir build -L smoke</code>. Keep new encodings behind a round-trip test that also checks the
-on-disk size shrank.</p>
-<h2 id="6-build-notes">6. Build notes<a class="headerlink" href="#6-build-notes" title="Permanent link">&para;</a></h2>
+<h2 id="where-the-tests-are">Where the tests are<a class="headerlink" href="#where-the-tests-are" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>What</th>
+<th>Where</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>C++ unit tests, by layer</td>
+<td><code>tests/&lt;layer&gt;/</code>, <code>ctest -L layer:&lt;layer&gt;</code></td>
+</tr>
+<tr>
+<td>cross-layer and smoke tests</td>
+<td><code>tests/integration/</code>, <code>tests/*.sh</code></td>
+</tr>
+<tr>
+<td>Python, including every comparison with pylance</td>
+<td><code>bindings/python/tests</code> (<code>pytest</code>)</td>
+</tr>
+<tr>
+<td>pylance's own test suite against nanolance</td>
+<td><a href="../PYLANCE_COMPAT/">docs/PYLANCE_COMPAT.md</a></td>
+</tr>
+<tr>
+<td>lance-c's tests against <code>liblance_c</code></td>
+<td><a href="../LANCE_C_COMPAT/">docs/LANCE_C_COMPAT.md</a></td>
+</tr>
+<tr>
+<td>Lance's Rust encoding tests, read back by nanolance</td>
+<td><a href="../RUST_SUITE/">docs/RUST_SUITE.md</a></td>
+</tr>
+<tr>
+<td>datasets published on the Hugging Face Hub, read by both</td>
+<td><a href="../REAL_DATASETS/">docs/REAL_DATASETS.md</a></td>
+</tr>
+<tr>
+<td>fuzzing and sanitizers</td>
+<td><code>tests/fuzz/</code>, <code>.github/workflows/memory-safety.yml</code></td>
+</tr>
+</tbody>
+</table>
+<h2 id="build-notes">Build notes<a class="headerlink" href="#build-notes" title="Permanent link">&para;</a></h2>
 <ul>
 <li>Standalone: <code>cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release &amp;&amp; cmake --build build -j</code>.
   First configure uses FetchContent for nanoarrow (pinned), zstd, CLI11 (needs network).</li>
@@ -1420,6 +1287,22 @@ on-disk size shrank.</p>
   attribute boundary — the win only shows up compiling the whole translation unit at this target, which
   is what this flag does.</li>
 </ul>
+<h2 id="rules">Rules<a class="headerlink" href="#rules" title="Permanent link">&para;</a></h2>
+<ol>
+<li><strong>Readable by Lance.</strong> A new encoding or layout is checked both ways: nanolance writes, pylance
+   reads; pylance writes, nanolance reads. Add the shape to <code>test_write_encoding_matrix.py</code> (§7).</li>
+<li><strong>Small functions.</strong> <code>tools/metrics.py --check</code> fails on a new function over 60 lines or
+   complexity 15. The existing ones are listed in <code>tools/metrics_budget.json</code>; that list may only
+   shrink (<code>--update-budget</code> after a refactor).</li>
+<li><strong>Docs show compiled code.</strong> A C++ block in the README or <code>docs/</code> is a <code>&lt;!-- snippet: file#name --&gt;</code>
+   region of <code>tests/recipes.cpp</code> (or another compiled source); edit the source, then
+   <code>python3 tools/check_snippets.py --write</code>.</li>
+<li><strong>A test skips for a missing optional dependency and for nothing else</strong> (§7).</li>
+<li><strong>Read paths go through <code>io::ByteSource</code></strong>, never <code>std::ifstream</code> (§8).</li>
+<li><strong>CI builds with <code>-DNANOLANCE_WERROR=ON</code>.</strong></li>
+<li><strong>The public API is pinned.</strong> A new header gets a tier in <code>docs/HEADERS.md</code>. Changing a public name or
+   signature fails <code>tests/api/api_surface.cpp</code>: update it, the docs and <code>CHANGELOG.md</code> together.</li>
+</ol>
 <h2 id="6a-threads-rules-for-code-on-the-read-and-write-paths">6a. Threads: rules for code on the read and write paths<a class="headerlink" href="#6a-threads-rules-for-code-on-the-read-and-write-paths" title="Permanent link">&para;</a></h2>
 <p>Reads, takes and writes run on several threads (<code>src/base/parallel.cpp</code>; README "Threads"). Keep it safe:</p>
 <ul>
@@ -1488,9 +1371,9 @@ still passes when the rows come back right but slowly. Don't time it (CI machine
 </ul>
 <h2 id="8-delegated-sessions-and-remote-reads">8. Delegated sessions and remote reads<a class="headerlink" href="#8-delegated-sessions-and-remote-reads" title="Permanent link">&para;</a></h2>
 <ul>
-<li>Delegating work to another model session: follow <code>docs/DELEGATION.md</code> (brief format, stop rules,
+<li>Delegating work to another model session: follow <code>notes/DELEGATION.md</code> (brief format, stop rules,
   run-once test rules, what the reviewer checks). Current state and open items: the <strong>Status</strong> lines of
-  <code>docs/ROADMAP.md</code> (<code>docs/NEXT_WEEK.md</code> is a snapshot of 2026-10-17).</li>
+  <code>notes/ROADMAP.md</code> (<code>notes/NEXT_WEEK.md</code> is a snapshot of 2026-10-17).</li>
 <li>File I/O on read paths goes through <code>io::ByteSource</code> (<code>include/nanolance/byte_source.hpp</code>), never
   <code>std::ifstream</code> or <code>std::filesystem</code> directly, so the reader keeps working from <code>https://</code> in the
   WebAssembly build (<code>wasm/</code>). Writers and maintenance (cleanup, drop) stay on local files.</li>
@@ -1536,7 +1419,7 @@ still passes when the rows come back right but slowly. Don't time it (CI machine
       <nav class="md-footer__inner md-grid" aria-label="Footer" >
         
           
-          <a href="../getting-started/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Getting started">
+          <a href="../USABILITY_PLAN/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Usability plan">
             <div class="md-footer__button md-icon">
               
               <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
@@ -1546,20 +1429,20 @@ still passes when the rows come back right but slowly. Don't time it (CI machine
                 Previous
               </span>
               <div class="md-ellipsis">
-                Getting started
+                Usability plan
               </div>
             </div>
           </a>
         
         
           
-          <a href="../bench/" class="md-footer__link md-footer__link--next" aria-label="Next: Overview">
+          <a href="../LAYERS/" class="md-footer__link md-footer__link--next" aria-label="Next: Layers">
             <div class="md-footer__title">
               <span class="md-footer__direction">
                 Next
               </span>
               <div class="md-ellipsis">
-                Overview
+                Layers
               </div>
             </div>
             <div class="md-footer__button md-icon">

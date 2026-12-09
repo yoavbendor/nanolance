@@ -343,14 +343,149 @@
   
   
     <li class="md-nav__item">
-      <a href="../agents/" class="md-nav__link">
+      <a href="../USING/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-    AI agent integration
+    User guide
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RECIPES/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Recipes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../GOTCHAS/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Gotchas
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../TYPES/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Types
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../CONFIGURATION/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Configuration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../HEADERS/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Headers
   
 
     
@@ -383,10 +518,10 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_10" >
         
           
-          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="">
+          <label class="md-nav__link" for="__nav_10" id="__nav_10_label" tabindex="">
             
   
   
@@ -404,8 +539,8 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_5">
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_10_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_10">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -928,33 +1063,6 @@
   
   
   
-    <li class="md-nav__item">
-      <a href="../PROGRESS/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Implementation progress
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-    
-      
-      
-  
-  
-  
-  
     
     
     
@@ -969,10 +1077,10 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_13" >
         
           
-          <label class="md-nav__link" for="__nav_9" id="__nav_9_label" tabindex="">
+          <label class="md-nav__link" for="__nav_13" id="__nav_13_label" tabindex="">
             
   
   
@@ -990,8 +1098,8 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_9_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_9">
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_13_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_13">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -1000,6 +1108,34 @@
 
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Working on nanolance (AGENTS.md)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
             
               
                 
@@ -1072,34 +1208,6 @@
     
   
     Disk LRU block cache
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../lance_table_reader_plan/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Table reader design notes
   
 
     
@@ -1496,7 +1604,7 @@ libFuzzer, a parity benchmark showing the checks are free).</p>
 <p>For a <strong>rust-lance user</strong>, the deciding question is "can it read my data?" Today: no. A plain
 5000-row <code>int64</code> column written by <code>lance</code> 12.0.0 fails to decode. So does a string column, a
 nullable column, a timestamp, a list, a dictionary, a struct. The reader is explicitly scoped
-"writer parity only" (<code>docs/lance_table_reader_plan.md</code>). That is a defensible engineering choice
+"writer parity only" (<code>notes/lance_table_reader_plan.md</code>). That is a defensible engineering choice
 and a fatal adoption choice: it means nanolance is not a Lance reader, it is a reader of nanolance's
 own output. There is nothing to switch <em>to</em>.</p>
 <p>For a <strong>"simple parquet" Python user</strong>, the deciding question is "does my dataframe survive the
@@ -2076,7 +2184,7 @@ failures, the largest of which made a 200-to-1000-row nullable string column unr
 </tbody>
 </table>
 <p>All 250 cells now match pylance. The details, including the on-disk grammar for each, are in
-<code>docs/PROGRESS.md</code>; <code>bindings/python/tests/test_lance_nullable_matrix.py</code> is the sweep.</p>
+<code>notes/PROGRESS.md</code>; <code>bindings/python/tests/test_lance_nullable_matrix.py</code> is the sweep.</p>
 <p>The general lesson is the one worth keeping: <strong>a format reader cannot be spot-checked.</strong> Each of
 these was a shape stock Lance picks on its own, for ordinary data, that no test happened to land on.</p>
 <hr />
