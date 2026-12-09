@@ -4,7 +4,8 @@ One task per section, in C++. Every block is a region of
 [`tests/recipes.cpp`](https://github.com/yoavbendor/nanolance/blob/main/tests/recipes.cpp), which ctest
 builds and runs (`nano_lance_recipes`), so the code here compiles and works. The basics (building a
 batch, ownership, what a read returns) are in [USING.md](USING.md). The Python equivalents are pylance's
-API: see [PYLANCE_COMPAT.md](PYLANCE_COMPAT.md).
+API: see [PYLANCE_COMPAT.md](PYLANCE_COMPAT.md). Whole tasks, with their data and checks, are the
+[self-checking examples](https://github.com/yoavbendor/nanolance/tree/main/examples#tasks-tasks).
 
 The headers, all in namespace `nano_lance`:
 
@@ -58,7 +59,7 @@ ok = ok && nano_lance::dataset_latest_version(path, latest, error);  // 2: creat
 
 <!-- snippet: tests/recipes.cpp#scan -->
 ```cpp
-const std::vector<std::string> columns = {"id", "name"};  // projection; null = every column
+const std::vector<std::string> columns = {"name", "id"};  // projection; null = every column
 const std::string filter = "id >= 100 AND id < 110 OR name = 'user-7'";  // SQL, see expr.hpp
 nano_lance::LanceScanRequest request;
 request.columns = &columns;
@@ -71,7 +72,8 @@ if (!nano_lance::lance_dataset_scan(path, request, schema, batches, error)) {
     std::fprintf(stderr, "scan failed: %s\n", error.c_str());
     return;
 }
-std::vector<std::int64_t> ids = int64_column(schema, batches, 0);  // releases batches and schema
+const bool schema_order = std::string(schema.children[0]->name) == "id";  // not the order asked
+std::vector<std::int64_t> ids = int64_column(schema, batches, "id");  // releases batches and schema
 ```
 
 ## Read an older version (time travel)
@@ -195,7 +197,7 @@ std::map<std::uint64_t, std::int64_t> ids_at(const std::filesystem::path& path, 
     std::string error;
     std::map<std::uint64_t, std::int64_t> id_of;
     if (!nano_lance::lance_dataset_take_rows(path, request, addresses, schema, batches, error)) return id_of;
-    const std::vector<std::int64_t> ids = int64_column(schema, batches, 0);
+    const std::vector<std::int64_t> ids = int64_column(schema, batches, "id");
     for (std::size_t i = 0; i < ids.size() && i < addresses.size(); ++i) id_of[addresses[i]] = ids[i];
     return id_of;
 }

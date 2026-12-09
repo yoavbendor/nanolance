@@ -113,7 +113,7 @@ schema.release(&schema);
 
 <!-- snippet: tests/recipes.cpp#scan -->
 ```cpp
-const std::vector<std::string> columns = {"id", "name"};  // projection; null = every column
+const std::vector<std::string> columns = {"name", "id"};  // projection; null = every column
 const std::string filter = "id >= 100 AND id < 110 OR name = 'user-7'";  // SQL, see expr.hpp
 nano_lance::LanceScanRequest request;
 request.columns = &columns;
@@ -126,7 +126,8 @@ if (!nano_lance::lance_dataset_scan(path, request, schema, batches, error)) {
     std::fprintf(stderr, "scan failed: %s\n", error.c_str());
     return;
 }
-std::vector<std::int64_t> ids = int64_column(schema, batches, 0);  // releases batches and schema
+const bool schema_order = std::string(schema.children[0]->name) == "id";  // not the order asked
+std::vector<std::int64_t> ids = int64_column(schema, batches, "id");  // releases batches and schema
 ```
 
 Both blocks are compiled and run by ctest (`tests/recipes.cpp`); `make_people` builds an Arrow batch with
@@ -138,6 +139,7 @@ nanoarrow and `int64_column` reads one column back ([docs/USING.md](docs/USING.m
 |---|---|
 | [docs/USING.md](docs/USING.md) | the user guide: linking, the C++, C and Python APIs, ownership, compression, the data model |
 | [docs/RECIPES.md](docs/RECIPES.md) | one compiled C++ recipe per task: append, delete, update, merge-insert, add a column, compact, restore, scalar / vector / full-text index and search, external payloads |
+| [examples/](examples/README.md) | whole tasks as self-checking programs: filtered reads, versions, indexes, search, external payloads, Arrow streams, damaged files |
 | [docs/GOTCHAS.md](docs/GOTCHAS.md) | what trips people and AI assistants up, with the fix |
 | [docs/TYPES.md](docs/TYPES.md) | every Arrow type: round-trips, read only, or refused |
 | [docs/CONFIGURATION.md](docs/CONFIGURATION.md) | environment variables and work counters |

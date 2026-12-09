@@ -164,7 +164,7 @@ reason in the budget file.
 
 There are 4 example programs today (`fuselance`, `layers`, `ndjson2lance`, `pcapng2lance`).
 
-- [ ] Add about 8 small, task-shaped examples. Each must check its own result and be run by ctest:
+- [x] Add about 8 small, task-shaped examples. Each must check its own result and be run by ctest:
   - external blobs;
   - filtered read;
   - append and time travel;
@@ -173,7 +173,12 @@ There are 4 example programs today (`fuselance`, `layers`, `ndjson2lance`, `pcap
   - a scalar index;
   - Arrow C stream in and out;
   - reading untrusted files safely.
-- [ ] Add `examples/README.md` with one line per example, linked from the README and the recipes.
+
+  Done 2026-12-09: `examples/tasks/`, ctest label `example`. Writing them found a real trap: a scan
+  returns the projected columns in the dataset's schema order, not the order of
+  `LanceScanRequest::columns`, and the docs said otherwise. Fixed in the header comment, USING.md,
+  GOTCHAS.md and the recipes (which now find columns by name and pin the order with a check).
+- [x] Add `examples/README.md` with one line per example, linked from the README and the recipes.
 
 ## Phase 5: rerun the eval and publish
 

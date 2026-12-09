@@ -85,7 +85,7 @@ Read it back with a projection and a filter. The SQL dialect (comparisons, `AND`
 
 <!-- snippet: tests/recipes.cpp#scan -->
 ```cpp
-const std::vector<std::string> columns = {"id", "name"};  // projection; null = every column
+const std::vector<std::string> columns = {"name", "id"};  // projection; null = every column
 const std::string filter = "id >= 100 AND id < 110 OR name = 'user-7'";  // SQL, see expr.hpp
 nano_lance::LanceScanRequest request;
 request.columns = &columns;
@@ -98,26 +98,34 @@ if (!nano_lance::lance_dataset_scan(path, request, schema, batches, error)) {
     std::fprintf(stderr, "scan failed: %s\n", error.c_str());
     return;
 }
-std::vector<std::int64_t> ids = int64_column(schema, batches, 0);  // releases batches and schema
+const bool schema_order = std::string(schema.children[0]->name) == "id";  // not the order asked
+std::vector<std::int64_t> ids = int64_column(schema, batches, "id");  // releases batches and schema
 ```
 
 What a read returns: one `ArrowSchema` (a struct) and a `std::vector<ArrowArray>` of struct batches,
-one or more per fragment, whose children are the columns in the order you asked for. You own all of
-it. This helper reads one int64 column and releases everything:
+one or more per fragment, whose children are the projected columns in the dataset's schema order
+(not the order of `columns`: find one by `schema.children[i]->name`). You own all of it. This helper reads one int64 column and releases everything:
 
 <!-- snippet: tests/recipes.cpp#read_column -->
 ```cpp
-// A scan returns one ArrowSchema and a vector of ArrowArray batches. Each batch is a struct array
-// whose children are the projected columns, in the order asked for (schema.children likewise).
-// The caller owns both and releases every batch and the schema.
-std::vector<std::int64_t> int64_column(ArrowSchema& schema, std::vector<ArrowArray>& batches, int child) {
+// A read returns one ArrowSchema and a vector of ArrowArray batches. Each batch is a struct array
+// whose children are the projected columns in the dataset's schema order (not the order of
+// `columns`), so find a column by name. The caller owns both and releases every batch and the schema.
+int child_index(const ArrowSchema& schema, const std::string& name) {
+    for (std::int64_t i = 0; i < schema.n_children; ++i)
+        if (name == schema.children[i]->name) return int(i);
+    return -1;
+}
+
+std::vector<std::int64_t> int64_column(ArrowSchema& schema, std::vector<ArrowArray>& batches, const std::string& name) {
     std::vector<std::int64_t> out;
+    const int child = child_index(schema, name);
     for (ArrowArray& batch : batches) {
         ArrowArrayView view;
-        if (ArrowArrayViewInitFromSchema(&view, schema.children[child], nullptr) == NANOARROW_OK &&
+        if (child >= 0 && ArrowArrayViewInitFromSchema(&view, schema.children[child], nullptr) == NANOARROW_OK &&
             ArrowArrayViewSetArray(&view, batch.children[child], nullptr) == NANOARROW_OK)
             for (std::int64_t i = 0; i < batch.length; ++i) out.push_back(ArrowArrayViewGetIntUnsafe(&view, i));
-        ArrowArrayViewReset(&view);
+        if (child >= 0) ArrowArrayViewReset(&view);
         batch.release(&batch);
     }
     batches.clear();

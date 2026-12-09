@@ -1578,6 +1578,8 @@ foreach(_nl_layer_dir IN ITEMS base io arrow encoding file table expr scan index
 endforeach()
 # One example per layer (examples/layers/): built and run as tests, labelled example and layer:<layer>.
 include("${CMAKE_CURRENT_SOURCE_DIR}/examples/layers/examples.cmake")
+# Task-shaped examples (examples/tasks/): one per common job, public headers only.
+include("${CMAKE_CURRENT_SOURCE_DIR}/examples/tasks/examples.cmake")
 # Layer benchmarks (bench/<layer>/): built, and run with --quick as tests labelled bench and bench:<layer>.
 include("${CMAKE_CURRENT_SOURCE_DIR}/bench/layers.cmake")
 

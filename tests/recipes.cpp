@@ -64,17 +64,24 @@ bool make_people(std::int64_t first, std::int64_t count, ArrowArray* batch, Arro
 // [/snippet:build_batch]
 
 // [snippet:read_column]
-// A scan returns one ArrowSchema and a vector of ArrowArray batches. Each batch is a struct array
-// whose children are the projected columns, in the order asked for (schema.children likewise).
-// The caller owns both and releases every batch and the schema.
-std::vector<std::int64_t> int64_column(ArrowSchema& schema, std::vector<ArrowArray>& batches, int child) {
+// A read returns one ArrowSchema and a vector of ArrowArray batches. Each batch is a struct array
+// whose children are the projected columns in the dataset's schema order (not the order of
+// `columns`), so find a column by name. The caller owns both and releases every batch and the schema.
+int child_index(const ArrowSchema& schema, const std::string& name) {
+    for (std::int64_t i = 0; i < schema.n_children; ++i)
+        if (name == schema.children[i]->name) return int(i);
+    return -1;
+}
+
+std::vector<std::int64_t> int64_column(ArrowSchema& schema, std::vector<ArrowArray>& batches, const std::string& name) {
     std::vector<std::int64_t> out;
+    const int child = child_index(schema, name);
     for (ArrowArray& batch : batches) {
         ArrowArrayView view;
-        if (ArrowArrayViewInitFromSchema(&view, schema.children[child], nullptr) == NANOARROW_OK &&
+        if (child >= 0 && ArrowArrayViewInitFromSchema(&view, schema.children[child], nullptr) == NANOARROW_OK &&
             ArrowArrayViewSetArray(&view, batch.children[child], nullptr) == NANOARROW_OK)
             for (std::int64_t i = 0; i < batch.length; ++i) out.push_back(ArrowArrayViewGetIntUnsafe(&view, i));
-        ArrowArrayViewReset(&view);
+        if (child >= 0) ArrowArrayViewReset(&view);
         batch.release(&batch);
     }
     batches.clear();
@@ -98,7 +105,7 @@ static std::vector<std::int64_t> scan_ids(const fs::path& path, const std::strin
         std::fprintf(stderr, "scan: %s\n", error.c_str());
         return {};
     }
-    return int64_column(schema, batches, 0);
+    return int64_column(schema, batches, "id");
 }
 
 static bool write_people(const fs::path& path, std::int64_t first, std::int64_t count, bool append) {
@@ -158,7 +165,7 @@ static void recipe_scan(const fs::path& dir) {
     const fs::path path = dir / "scan.lance";
     CHECK(write_people(path, 0, 500, false));
     // [snippet:scan]
-    const std::vector<std::string> columns = {"id", "name"};  // projection; null = every column
+    const std::vector<std::string> columns = {"name", "id"};  // projection; null = every column
     const std::string filter = "id >= 100 AND id < 110 OR name = 'user-7'";  // SQL, see expr.hpp
     nano_lance::LanceScanRequest request;
     request.columns = &columns;
@@ -171,9 +178,11 @@ static void recipe_scan(const fs::path& dir) {
         std::fprintf(stderr, "scan failed: %s\n", error.c_str());
         return;
     }
-    std::vector<std::int64_t> ids = int64_column(schema, batches, 0);  // releases batches and schema
+    const bool schema_order = std::string(schema.children[0]->name) == "id";  // not the order asked
+    std::vector<std::int64_t> ids = int64_column(schema, batches, "id");  // releases batches and schema
     // [/snippet:scan]
     std::sort(ids.begin(), ids.end());
+    CHECK(schema_order);
     CHECK(ids.size() == 11);
     CHECK(!ids.empty() && ids.front() == 7);
 }
@@ -356,7 +365,7 @@ std::map<std::uint64_t, std::int64_t> ids_at(const std::filesystem::path& path, 
     std::string error;
     std::map<std::uint64_t, std::int64_t> id_of;
     if (!nano_lance::lance_dataset_take_rows(path, request, addresses, schema, batches, error)) return id_of;
-    const std::vector<std::int64_t> ids = int64_column(schema, batches, 0);
+    const std::vector<std::int64_t> ids = int64_column(schema, batches, "id");
     for (std::size_t i = 0; i < ids.size() && i < addresses.size(); ++i) id_of[addresses[i]] = ids[i];
     return id_of;
 }

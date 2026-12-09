@@ -10,7 +10,8 @@ What trips people (and AI assistants) up, most common first. Each has the fix.
 buffers must also stay valid until `commit()`.
 
 **You own what a read returns.** Release every `ArrowArray` in the vector and the `ArrowSchema`. Each
-batch is a *struct* array: the columns are its `children`, in the order you asked for.
+batch is a *struct* array: the columns are its `children`, in the dataset's schema order -- **not** the
+order of `LanceScanRequest::columns`. Find a column by `schema.children[i]->name`.
 
 **A dataset is not always one batch.** A read returns one or more batches per fragment.
 Loop over all of them.

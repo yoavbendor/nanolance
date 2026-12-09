@@ -99,7 +99,7 @@ schema.release(&schema);
 
 <!-- snippet: tests/recipes.cpp#scan -->
 ```cpp
-const std::vector<std::string> columns = {"id", "name"};  // projection; null = every column
+const std::vector<std::string> columns = {"name", "id"};  // projection; null = every column
 const std::string filter = "id >= 100 AND id < 110 OR name = 'user-7'";  // SQL, see expr.hpp
 nano_lance::LanceScanRequest request;
 request.columns = &columns;
@@ -112,7 +112,8 @@ if (!nano_lance::lance_dataset_scan(path, request, schema, batches, error)) {
     std::fprintf(stderr, "scan failed: %s\n", error.c_str());
     return;
 }
-std::vector<std::int64_t> ids = int64_column(schema, batches, 0);  // releases batches and schema
+const bool schema_order = std::string(schema.children[0]->name) == "id";  // not the order asked
+std::vector<std::int64_t> ids = int64_column(schema, batches, "id");  // releases batches and schema
 ```
 
 `make_people` and `int64_column` are short nanoarrow helpers shown in the [user guide](USING.md); every
