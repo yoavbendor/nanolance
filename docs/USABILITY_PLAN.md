@@ -167,6 +167,15 @@ Progress:
   store, removal). Off the read and write paths, so no benchmark applies; checked with every Python
   test file that runs a cleanup, S3 included (moto, as in CI): 375 passed before and after, none
   skipped. Budget 334 → 333.
+- [x] 2026-12-09 `build_nested_page` (`src/file/data_file_writer.cpp`, 269 lines, cc 81): a 30-line
+  function over named steps (plan the page: dictionary, FSST, element validity; reserve the payload;
+  per chunk: level span, element bits, header and buffers, repetition-index entry; the descriptor).
+  Same output: 50 shapes (the encoding matrix plus 14 nested ones) x 3 write modes, every data file
+  byte-identical before and after; each branch shown to be reached by breaking it and seeing the
+  hashes of exactly its shapes change (FSST 11, element validity 3, repetition index 42, page and
+  Arrow dictionaries 9). Interop: 15 nested-write pytest files against pylance, 650 passed, none
+  skipped. Cost: callgrind inside the function on 4 x 200k-row nested writes, 271.3 M → 272.0 M
+  instructions (+0.26%). Budget 333 → 332.
 
 ## Phase 4: examples that check themselves
 

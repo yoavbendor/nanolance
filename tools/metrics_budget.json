@@ -713,10 +713,6 @@
    "lines": 64,
    "cc": 10
   },
-  "src/file/data_file_writer.cpp::build_nested_page": {
-   "lines": 269,
-   "cc": 81
-  },
   "src/file/data_file_writer.cpp::encode_column": {
    "lines": 244,
    "cc": 68
