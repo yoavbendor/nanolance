@@ -253,10 +253,6 @@
    "lines": 180,
    "cc": 56
   },
-  "src/dataset/write_session.cpp::commit_pending": {
-   "lines": 432,
-   "cc": 132
-  },
   "src/dataset/write_session.cpp::finish": {
    "lines": 54,
    "cc": 17

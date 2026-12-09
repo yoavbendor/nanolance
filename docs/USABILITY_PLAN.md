@@ -187,6 +187,18 @@ Progress:
   runs once per column, so it is off the per-row path. Budget 332 → 331.
   Found on the way: `tests/dataset/test_dataset_scan.cpp` assumed one batch per fragment and failed
   under the stress settings (before this change too); it now checks row addresses over every batch.
+- [x] 2026-12-09 `commit_pending` (`src/dataset/write_session.cpp`, 432 lines, cc 132): a 35-line
+  function over named steps (check the state, create the directories, the blob schema, tag the
+  encodings, gather the columns, choose each column's structural encoding: constant, 128-bit
+  dictionary, integers and floats, strings; write and commit). Same output: the 150 records of the
+  writer corpus, plus 276 new records reaching what the encoding matrix does not (RLE without a
+  dictionary, incompressible integers, 64- and 128-bit and float dictionaries, the caller's own
+  `lance-encoding:compression`, the encoding knobs and their refusals), every data file and error text
+  identical; a C API probe of declared encodings (84 cases, the four type refusals included) identical.
+  Each branch shown to be reached by breaking it (own codec on strings 12, 128-bit dictionary 22,
+  bss-zstd skip 9, incompressible integers 12, RLE 23, encoding knobs 30, own codec with nulls 4,
+  constant 6, float bitpacking 1, dictionary+RLE 4, FSST 8). Full pytest 5407 passed, 24 skipped
+  (optional dependencies); ctest 187 normally and under the stress settings. Budget 331 → 330.
 
 ## Phase 4: examples that check themselves
 
