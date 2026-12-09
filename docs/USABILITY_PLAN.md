@@ -235,7 +235,8 @@ Progress:
   searches, 12.49 G → 12.43 G instructions. Full pytest 5407 passed, 24 skipped
   (optional dependencies), S3 included. Budget 329 → 328.
   Found on the way: a phrase query over an INVERTED index of several segments failed with an empty
-  error (the gathered index lost the segments' positions layout); fixed in the next commit.
+  error (the gathered index lost the segments' positions layout); fixed in the next commit, with
+  `test_fts_phrase.py::test_phrase_over_index_segments` (fails without the fix).
 
 ## Phase 4: examples that check themselves
 

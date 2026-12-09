@@ -386,6 +386,27 @@ struct InvertedIndex {
     std::vector<std::shared_ptr<const Partition>> partitions;
 };
 
+/// An empty index with `index`'s analyzer, posting format and positions: the one several segments'
+/// partitions are gathered into.
+std::shared_ptr<InvertedIndex> gathered_like(const InvertedIndex& index) {
+    auto out = std::make_shared<InvertedIndex>();
+    out->analyzer = index.analyzer;
+    out->codec = index.codec;
+    out->block_size = index.block_size;
+    out->with_positions = index.with_positions;
+    out->positions_layout = index.positions_layout;
+    out->positions_error = index.positions_error;
+    return out;
+}
+
+/// Segments whose positions differ cannot answer a phrase together (matches still work).
+void check_positions_alike(const InvertedIndex& index, const std::string& name, InvertedIndex& gathered) {
+    if (index.with_positions != gathered.with_positions || index.positions_layout != gathered.positions_layout) {
+        gathered.with_positions = false;
+        gathered.positions_error = "INVERTED index " + name + ": segments with different position layouts";
+    }
+}
+
 /// A u32 varint of `src` at `at`.
 bool read_varint(const std::uint8_t* src, std::size_t size, std::size_t& at, std::uint32_t& out) {
     out = 0;
@@ -2816,10 +2837,7 @@ bool dataset_full_text_search(const std::filesystem::path& dataset_path, const F
             }
             if (!chosen.empty()) {
                 if (picked == nullptr) {
-                    picked = std::make_shared<InvertedIndex>();
-                    picked->analyzer = index->analyzer;
-                    picked->codec = index->codec;
-                    picked->block_size = index->block_size;
+                    picked = gathered_like(*index);
                 }
                 if (chosen.count(seg->uuid) != 0U) {
                     c.covered.insert(seg->fragment_ids.begin(), seg->fragment_ids.end());
@@ -2842,15 +2860,13 @@ bool dataset_full_text_search(const std::filesystem::path& dataset_path, const F
             }
             // Several segments: one index of all their partitions, scored with their statistics together.
             if (merged == nullptr) {
-                merged = std::make_shared<InvertedIndex>();
-                merged->analyzer = index->analyzer;
-                merged->codec = index->codec;
-                merged->block_size = index->block_size;
+                merged = gathered_like(*index);
             }
             if (index->codec != merged->codec || index->block_size != merged->block_size) {
                 error = "INVERTED index " + seg->name + ": segments with different posting codecs";
                 return false;
             }
+            check_positions_alike(*index, seg->name, *merged);
             merged->partitions.insert(merged->partitions.end(), index->partitions.begin(), index->partitions.end());
         }
         if (merged != nullptr) {
