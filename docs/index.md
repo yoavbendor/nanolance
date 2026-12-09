@@ -13,7 +13,7 @@ file or `s3://`). Everything nanolance writes is readable by stock `lance` (veri
 
 [Get started](getting-started.md){ .md-button .md-button--primary }
 [Memory safety & Rust reviewers](SAFETY.md){ .md-button .md-button--primary }
-[AI agent integration](agents.md){ .md-button }
+[User guide](USING.md){ .md-button }
 [Benchmarks](bench.md){ .md-button }
 [GitHub](https://github.com/yoavbendor/nanolance){ .md-button }
 
@@ -77,9 +77,9 @@ comparison against Parquet and Rust `lance`.
   a nanolance-only ecosystem.
 - **Python bindings.** Zero-copy via the Arrow PyCapsule interface — `import nanolance` alongside (not
   instead of) `import lance`.
-- **Built for automated integration.** A dedicated [AI agent integration guide](agents.md) covers the
-  API lifecycle, the measured per-type compression table, and the data-model recipe for small files —
-  written so an agent can get it right on the first try.
+- **Built for automated integration.** The [user guide](USING.md), compiled [recipes](RECIPES.md) and
+  [gotchas](GOTCHAS.md) are written so an AI assistant gets it right on the first try, and measured:
+  an eval in `eval/` scores fresh agents on 15 tasks.
 
 ## 60-second tour (C write API)
 
@@ -124,4 +124,4 @@ for batch in pa.RecordBatchReader.from_stream(nanolance.open_stream("out.lance")
 ```
 
 Read on: **[Getting started](getting-started.md)** · **[Memory safety](SAFETY.md)** ·
-**[AI agent integration](agents.md)** · **[Benchmarks](bench.md)**.
+**[User guide](USING.md)** · **[Recipes](RECIPES.md)** · **[Benchmarks](bench.md)**.

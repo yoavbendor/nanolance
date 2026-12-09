@@ -11,7 +11,7 @@ Every write nanolance does on a local dataset -- create, append, overwrite, dele
 schema changes, compaction, index builds, tags, branches, cleanup -- also works on `s3://` (and, through
 the same client, S3-compatible stores: MinIO, R2, GCS's XML API), with Lance 12's commit semantics: two
 writers never both publish version N, and a writer that loses gets the conflict rules of
-`docs/tasks/CONFLICTS.md` (rebase, retry or refuse). pylance and nanolance write the same S3 dataset
+`notes/tasks/CONFLICTS.md` (rebase, retry or refuse). pylance and nanolance write the same S3 dataset
 concurrently and each reads the other's commits.
 
 Reads from S3 are done (Wave 2 item 5): `io::ByteSource` over nanos3reader, listings, credentials and

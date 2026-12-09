@@ -22,7 +22,8 @@
 /// version (as Lance's own retries do) and fails with "commit conflict" when the retries run out.
 namespace nano_lance {
 
-/// Delete the rows where `predicate` is TRUE.
+/// Delete the rows where `predicate` (SQL, see expr.hpp) is TRUE, as a new version. Matching no row is not
+/// an error: `deleted` is 0 and a version is still committed.
 bool dataset_delete(const std::filesystem::path& dataset_path, const std::string& predicate, std::uint64_t& deleted,
                     std::uint64_t& new_version, std::string& error, std::optional<std::uint64_t> read_version = std::nullopt);
 

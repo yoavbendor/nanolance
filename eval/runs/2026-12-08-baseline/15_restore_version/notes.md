@@ -1,0 +1,1 @@
+Relied on include/nanolance/dataset.hpp (dataset_restore, namespace nano_lance). Found via grep; README/docs never mention restore/rollback. Namespace differs from library name (nano_lance vs nanolance).

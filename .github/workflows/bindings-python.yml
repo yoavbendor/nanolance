@@ -68,7 +68,7 @@ jobs:
         working-directory: bindings/python
         run: pytest -m "not bench"
 
-      # s3:// reads (docs/tasks/OBJECT_STORE_READS.md) against a local S3 server. moto, as in
+      # s3:// reads (notes/tasks/OBJECT_STORE_READS.md) against a local S3 server. moto, as in
       # nanos3reader's CI (the minio/minio image can no longer be pulled). With the endpoint set the
       # tests run and must pass; a binding built without S3 fails them by name.
       - name: Start the S3 server (moto)

@@ -106,7 +106,9 @@ bool vector_index_runtime_hints(const std::vector<std::uint8_t>& details,
 bool vector_index_details(const std::filesystem::path& index_dir, VectorIndexDetails& out, std::string& error);
 
 struct NearestResult {
-    std::vector<std::uint64_t> row_ids;  // row addresses, nearest first (ties by row id)
+    /// Row addresses (fragment id << 32 | offset), nearest first (ties by row id); not a column of yours.
+    /// lance_dataset_take_rows (addresses sorted ascending) reads the rows' columns: docs/RECIPES.md.
+    std::vector<std::uint64_t> row_ids;
     std::vector<float> distances;
     std::vector<std::string> plan;  // what answered, one line per step
     std::uint64_t index_cache_hits = 0;    // partitions found loaded

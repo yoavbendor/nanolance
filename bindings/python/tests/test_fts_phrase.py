@@ -4,7 +4,7 @@ pylance's indexes with positions are searched with pylance's answers -- the same
 scores for ``PhraseQuery`` with any slop, over indexed rows, rows appended after the index (which
 Lance matches by its own rule for unindexed rows) and deleted rows -- and indexes nanolance builds
 with positions are searched by pylance as by its own index. ``optimize_indices`` keeps the
-positions. Rows of equal score may come in another order (docs/ROADMAP.md), so rows are compared
+positions. Rows of equal score may come in another order (notes/ROADMAP.md), so rows are compared
 with their scores.
 """
 

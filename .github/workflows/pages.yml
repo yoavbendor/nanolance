@@ -18,6 +18,8 @@ on:
       - "README.md"
       - "bench/linux-ci-results.md"
       - "bench/read_parity_results.md"
+      - "include/nanolance/**"   # llms-full.txt inlines the public headers
+      - "tools/gen_llms.py"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 
@@ -41,13 +43,15 @@ jobs:
         run: |
           # AGENTS.md and the auto-generated bench result files live at their canonical repo paths;
           # copy them into docs/ so they become site pages without duplicating content in the repo.
-          cp AGENTS.md docs/agents.md
+          sed "s|](docs/|](|g" AGENTS.md > docs/agents.md  # its docs/ links, relative to docs/
           cp bench/linux-ci-results.md docs/bench-write-read.md
           cp bench/read_parity_results.md docs/bench-trusted-parity.md
           mkdocs build --strict
 
-      - name: add machine-readable llms.txt to the site
-        run: cp llms.txt site/llms.txt
+      - name: add machine-readable llms.txt and llms-full.txt to the site
+        run: |
+          cp llms.txt site/llms.txt
+          python3 tools/gen_llms.py --out site/llms-full.txt
 
       - name: deploy to gh-pages
         uses: peaceiris/actions-gh-pages@v4

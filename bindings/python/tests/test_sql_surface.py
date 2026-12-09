@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Yoav Bendor
-"""SQL expressions in a column projection (docs/tasks/SQL_SURFACE.md, S1): ``columns={"alias": "<sql>"}``
+"""SQL expressions in a column projection (notes/tasks/SQL_SURFACE.md, S1): ``columns={"alias": "<sql>"}``
 in to_table / scanner / to_batches / take / _take_rows.
 
 Each case runs under real pylance and under nanolance (``install_as_lance``), in a subprocess, over the
@@ -234,7 +234,7 @@ def test_projection_errors_match_pylance():
     _compare([_to_table(p) for p in ERRORS])
 
 
-# S2 (docs/tasks/SQL_SURFACE.md): ``LanceDataset.sql(...)``. The statement is parsed by a small SELECT
+# S2 (notes/tasks/SQL_SURFACE.md): ``LanceDataset.sql(...)``. The statement is parsed by a small SELECT
 # grammar; WHERE is a nanolance filter; the select list is S1's projection. Compared with pylance on the
 # same datasets: schema, rows and batch sizes. Not compared, because the engines differ on purpose:
 # the names of unaliased computed columns (pylance: ``dataset.id + Int64(1)``), the cut of batch_size_bytes

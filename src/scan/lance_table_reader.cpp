@@ -864,7 +864,7 @@ void release_adopted_vector(struct ArrowBufferAllocator* allocator, std::uint8_t
 /// This is the whole of plan item 4.1. The decoder produces each column into a std::vector, and every
 /// fill_* helper below used to ArrowBufferAppend it into the Arrow buffer -- so the decoded column and
 /// its Arrow copy were both live, and a single-fragment read peaked at 2.01x the dataset (measured; see
-/// docs/PROGRESS.md). Adopting the vector's storage instead makes that a move.
+/// notes/PROGRESS.md). Adopting the vector's storage instead makes that a move.
 ///
 /// nanoarrow documents ArrowBufferDeallocator for exactly this ("avoid copying an existing buffer that
 /// was not allocated using the infrastructure provided here"). The vector moves to the heap and the

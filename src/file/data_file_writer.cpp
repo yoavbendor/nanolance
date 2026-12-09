@@ -1434,11 +1434,365 @@ bool plan_arrow_item_dictionary(const ColumnValues& values, const std::vector<st
     return true;
 }
 
+namespace {
+
+constexpr std::size_t kNestedValuesPerChunk = 1024U;  // 2^10: the log in every non-final chunk's word
+constexpr std::size_t kMaxChunkLevelBytes = 65535U;
+
+// How one nested page's values are written: a page (or Arrow) dictionary, FSST, or as they are; with or without
+// fixed_size_list element validity; and the level widths.
+struct NestedPagePlan {
+    ItemEncoding encoding = ItemEncoding::kFlat;
+    bool arrow_dictionary = false;
+    bool dictionary = false;
+    std::vector<std::string_view> distinct;
+    std::vector<std::uint32_t> indices;
+    bool fsst = false;
+    ColumnValues fsst_values;
+    std::vector<std::uint8_t> fsst_table;
+    std::vector<std::uint64_t> fsst_items;
+    bool element_validity = false;
+    std::string fsl_element;
+    std::uint64_t fsl_items = 0;
+    unsigned rep_width = 0;
+    unsigned def_width = 0;
+    std::uint16_t max_rep = 0;
+    std::size_t num_levels = 0;
+
+    const ColumnValues& chunk_values(const ColumnValues& values) const { return fsst ? fsst_values : values; }
+    const std::vector<std::uint64_t>& chunk_items(const repdef::Serialized& ser) const {
+        return fsst ? fsst_items : ser.items;
+    }
+};
+
+// `plain`: the caller asked for no structural encoding (set_structural_encoding(false)), so the values are
+// written as they are -- no page dictionary here, and no FSST (it passes none). An Arrow dictionary leaf (W1k2)
+// keeps its own dictionary, in its order and with its unused entries, as pylance writes it; its items are
+// looked up in that dictionary. Any other leaf may get a page dictionary.
+bool plan_nested_dictionary(const LanceField& field, const ColumnValues& values, const repdef::Serialized& ser,
+                            bool plain, NestedPagePlan& plan, std::string& error) {
+    plan.arrow_dictionary = !field.dictionary_index_format.empty();
+    plan.dictionary =
+        plan.arrow_dictionary
+            ? (values.kind == ColumnValues::Kind::VariableWidth && values.dictionary != nullptr &&
+               plan_arrow_item_dictionary(values, ser.items, plan.distinct, plan.indices))
+            : !plain && plan.encoding == ItemEncoding::kVariable &&
+                  plan_item_dictionary(values, ser.items, plan.distinct, plan.indices);
+    if (plan.arrow_dictionary && !plan.dictionary) {
+        error = "dictionary column '" + field.name + "' inside a struct or list has no dictionary to write";
+        return false;
+    }
+    return true;
+}
+
+// Not repetitive enough for a dictionary: FSST, when it pays. Its chunks are ordinary Variable chunks of the
+// COMPRESSED values, gathered from `fsst_values` in page order.
+void plan_nested_fsst(const ColumnValues& values, const repdef::Serialized& ser, const fsst::Encoder* fsst_encoder,
+                      NestedPagePlan& plan) {
+    plan.fsst = plan.encoding == ItemEncoding::kVariable && !plan.dictionary && fsst_encoder != nullptr &&
+                plan_item_fsst(*fsst_encoder, values, ser.items, plan.fsst_values);
+    if (plan.fsst) {
+        plan.fsst_table = fsst::serialize(*fsst_encoder);
+        plan.fsst_items.resize(ser.items.size());
+        for (std::size_t k = 0; k < plan.fsst_items.size(); ++k) {
+            plan.fsst_items[k] = k;
+        }
+    }
+}
+
+bool plan_nested_page(const LanceField& field, const ColumnValues& values, const repdef::Serialized& ser,
+                      const fsst::Encoder* fsst_encoder, bool plain, NestedPagePlan& plan, std::string& error) {
+    plan.encoding = item_encoding_for(field, values);
+    if (!plan_nested_dictionary(field, values, ser, plain, plan, error)) {
+        return false;
+    }
+    plan_nested_fsst(values, ser, fsst_encoder, plan);
+    // Null elements of a fixed_size_list leaf (W1k2): each chunk carries its items' element validity bits as a
+    // second buffer ahead of the values, as at the top level (write_fixed_size_list_column) and as pylance writes
+    // it under a list or struct: FixedSizeList{N x Flat, validity}, two buffers per chunk.
+    plan.element_validity = !values.item_validity.empty();
+    if (plan.element_validity &&
+        (!lance_fixed_size_list_parts(field.logical_type, plan.fsl_element, plan.fsl_items) || plan.fsl_items == 0U)) {
+        error = "element validity on a column that is not a fixed_size_list: " + field.name;
+        return false;
+    }
+    plan.rep_width = ser.has_rep ? level_width(ser.rep) : 0U;
+    plan.def_width = ser.has_def ? level_width(ser.def) : 0U;
+    plan.max_rep = ser.has_rep ? *std::max_element(ser.rep.begin(), ser.rep.end()) : 0U;
+    plan.num_levels = ser.has_rep ? ser.rep.size() : ser.has_def ? ser.def.size() : ser.items.size();
+    return true;
+}
+
+// The bytes of the variable-width values `items` name (with their offsets), for the payload estimate.
+std::size_t variable_items_bytes(const ColumnValues& v, const std::vector<std::uint64_t>& items) {
+    const bool large = v.variable.large;
+    const auto* raw = v.variable.offsets.data();
+    const auto entries = v.variable.offsets.size() / (large ? 8U : 4U);
+    const auto at = [&](std::uint64_t i) -> std::uint64_t {
+        if (large) {
+            std::uint64_t x = 0;
+            std::memcpy(&x, raw + i * 8U, 8U);
+            return x;
+        }
+        std::uint32_t x = 0;
+        std::memcpy(&x, raw + i * 4U, 4U);
+        return x;
+    };
+    std::size_t bytes = 0;
+    for (const auto item : items) {
+        if (item + 1U < entries) {
+            bytes += static_cast<std::size_t>(at(item + 1U) - at(item)) + (large ? 8U : 4U);
+        }
+    }
+    return bytes;
+}
+
+// The payload in one allocation: values (an upper bound for bit-packed ones), levels, and a chunk header and
+// padding apiece. Growing it chunk by chunk re-copied it every doubling.
+void reserve_nested_payload(const LanceField& field, const ColumnValues& values, const repdef::Serialized& ser,
+                            const NestedPagePlan& plan, std::size_t num_chunks, std::vector<std::uint8_t>& payload) {
+    std::size_t estimate = num_chunks * 64U + (ser.has_rep ? plan.num_levels * 2U : 0U) +
+                           (ser.has_def ? plan.num_levels * 2U : 0U);
+    if (plan.encoding == ItemEncoding::kVariable && !plan.dictionary) {
+        estimate += variable_items_bytes(plan.chunk_values(values), plan.chunk_items(ser));
+    } else if (plan.encoding != ItemEncoding::kBool) {
+        estimate += ser.items.size() * std::max<std::size_t>(4U, lance_logical_type_value_bytes(field.logical_type));
+    }
+    payload.reserve(estimate);
+}
+
+// This chunk's levels end: up to and including its last value slot (all the rest, if final).
+std::size_t chunk_level_end(const repdef::Serialized& ser, std::size_t level_at, std::size_t values_here, bool last,
+                            std::size_t num_levels) {
+    if (last) {
+        return num_levels;
+    }
+    if (ser.is_slot.empty()) {
+        return level_at + values_here;
+    }
+    std::size_t level_end = level_at;
+    std::size_t taken = 0;
+    while (taken < values_here) {
+        taken += ser.is_slot[level_end] ? 1U : 0U;
+        ++level_end;
+    }
+    return level_end;
+}
+
+// The element validity bits of a chunk's fixed_size_list items, a buffer of its own ahead of the values.
+void chunk_element_bits(const ColumnValues& values, const repdef::Serialized& ser, std::uint64_t fsl_items,
+                        std::size_t item_at, std::size_t values_here, std::vector<std::uint8_t>& element_bits) {
+    element_bits.assign((values_here * fsl_items + 7U) / 8U, 0U);
+    for (std::size_t k = 0; k < values_here * fsl_items; ++k) {
+        const auto at = ser.items[item_at + k / fsl_items] * fsl_items + k % fsl_items;
+        if ((values.item_validity[at >> 3U] >> (at & 7U)) & 1U) {
+            element_bits[k >> 3U] |= static_cast<std::uint8_t>(1U << (k & 7U));
+        }
+    }
+}
+
+// Where a chunk's values start and their sizes go, between appending the header and patching it.
+struct ChunkBuffers {
+    std::vector<std::uint8_t> rep_bytes;
+    std::vector<std::uint8_t> def_bytes;
+    std::vector<std::uint8_t> value_bytes;
+    std::vector<std::uint8_t> element_bits;
+};
+
+void append_padded(std::vector<std::uint8_t>& chunk, const std::vector<std::uint8_t>& bytes) {
+    chunk.insert(chunk.end(), bytes.begin(), bytes.end());
+    pad8(chunk);
+}
+
+// Chunk: [u16 levels][u16 rep bytes][u16 def bytes][u32 value bytes] padded to 8, then each buffer padded to 8.
+// Values other than dictionary indices are gathered in place, after the levels, and their size patched into the
+// header. With element validity the element bits are a buffer of their own, ahead of the values: the header
+// then holds the validity buffer's size and the values' size.
+bool append_nested_chunk(const LanceField& field, const ColumnValues& values, const repdef::Serialized& ser,
+                         const NestedPagePlan& plan, std::size_t chunk_levels, std::size_t item_at,
+                         std::size_t values_here, const ChunkBuffers& buffers, std::vector<std::uint8_t>& chunk,
+                         std::string& error) {
+    append_le16(chunk, static_cast<std::uint16_t>(ser.has_rep || ser.has_def ? chunk_levels : 0U));
+    if (ser.has_rep) {
+        append_le16(chunk, static_cast<std::uint16_t>(buffers.rep_bytes.size()));
+    }
+    if (ser.has_def) {
+        append_le16(chunk, static_cast<std::uint16_t>(buffers.def_bytes.size()));
+    }
+    const auto value_size_at = chunk.size();
+    append_le32(chunk, 0U);
+    if (plan.element_validity) {
+        append_le32(chunk, 0U);
+    }
+    pad8(chunk);
+    if (ser.has_rep) {
+        append_padded(chunk, buffers.rep_bytes);
+    }
+    if (ser.has_def) {
+        append_padded(chunk, buffers.def_bytes);
+    }
+    if (plan.element_validity) {
+        append_padded(chunk, buffers.element_bits);
+    }
+    const auto values_at = chunk.size();
+    if (plan.dictionary) {
+        chunk.insert(chunk.end(), buffers.value_bytes.begin(), buffers.value_bytes.end());
+    } else if (!gather_chunk_values(field, plan.chunk_values(values), plan.encoding, plan.chunk_items(ser), item_at,
+                                    values_here, chunk, error)) {
+        return false;
+    }
+    const auto value_size = static_cast<std::uint32_t>(chunk.size() - values_at);
+    if (plan.element_validity) {
+        const auto bits_size = static_cast<std::uint32_t>(buffers.element_bits.size());
+        std::memcpy(chunk.data() + value_size_at, &bits_size, 4U);  // little-endian, as append_le32
+        std::memcpy(chunk.data() + value_size_at + 4U, &value_size, 4U);
+    } else {
+        std::memcpy(chunk.data() + value_size_at, &value_size, 4U);  // little-endian, as append_le32
+    }
+    pad8(chunk);
+    return true;
+}
+
+// Repetition index, depth 1, as Lance's encoder computes it: rows that FINISH in this chunk, and the levels left
+// over after the last row start (0 in the final chunk). A chunk that begins a row turns the previous chunk's
+// leftovers into one more finished row.
+void add_rep_index_entry(const std::uint16_t* r, std::size_t chunk_levels, std::uint16_t max_rep, bool first,
+                         bool last, std::vector<std::uint64_t>& rep_index) {
+    std::uint64_t finished = 0;
+    for (std::size_t i = 1; i < chunk_levels; ++i) {
+        finished += r[i] == max_rep ? 1U : 0U;
+    }
+    std::uint64_t leftovers = 0;
+    if (!last) {
+        leftovers = chunk_levels;
+        for (std::size_t i = chunk_levels; i-- > 0;) {
+            if (r[i] == max_rep) {
+                leftovers = chunk_levels - i;
+                break;
+            }
+        }
+    }
+    if (!first && chunk_levels != 0U && r[0] == max_rep && rep_index.back() != 0U) {
+        rep_index[rep_index.size() - 2U] += 1U;
+        rep_index.back() = 0U;
+    }
+    if (last) {
+        finished += 1U;
+    }
+    rep_index.push_back(finished);
+    rep_index.push_back(leftovers);
+}
+
+// Every chunk of the page into page.payload and page.control, and the repetition index into `rep_index`.
+// False with `too_big` set when a chunk's levels do not fit its u16 header fields.
+bool append_nested_chunks(const LanceField& field, const ColumnValues& values, const repdef::Serialized& ser,
+                          const NestedPagePlan& plan, std::size_t num_chunks, NestedPageBuffers& page,
+                          std::vector<std::uint64_t>& rep_index, bool& too_big, std::string& error) {
+    std::size_t level_at = 0;
+    std::size_t item_at = 0;
+    ChunkBuffers buffers;
+    for (std::size_t c = 0; c < num_chunks; ++c) {
+        const bool last = c + 1U == num_chunks;
+        const auto values_here = last ? ser.items.size() - item_at : kNestedValuesPerChunk;
+        const std::size_t level_end = chunk_level_end(ser, level_at, values_here, last, plan.num_levels);
+        const auto chunk_levels = level_end - level_at;
+        if (ser.has_rep) {
+            pack_levels(ser.rep.data() + level_at, chunk_levels, plan.rep_width, buffers.rep_bytes);
+        }
+        if (ser.has_def) {
+            pack_levels(ser.def.data() + level_at, chunk_levels, plan.def_width, buffers.def_bytes);
+        }
+        if (chunk_levels > 0xFFFFU || buffers.rep_bytes.size() > kMaxChunkLevelBytes ||
+            buffers.def_bytes.size() > kMaxChunkLevelBytes) {
+            too_big = true;
+            return false;
+        }
+        if (plan.dictionary) {
+            // The chunk holds its items' dictionary indices, bit-packed like any u32 column.
+            bitpack::encode_block(reinterpret_cast<const std::uint8_t*>(plan.indices.data() + item_at), values_here,
+                                  4U, buffers.value_bytes);
+        }
+        if (plan.element_validity) {
+            chunk_element_bits(values, ser, plan.fsl_items, item_at, values_here, buffers.element_bits);
+        }
+        const auto chunk_start = page.payload.size();
+        if (!append_nested_chunk(field, values, ser, plan, chunk_levels, item_at, values_here, buffers, page.payload,
+                                 error)) {
+            return false;
+        }
+        const auto footprint = page.payload.size() - chunk_start;
+        const std::uint32_t log_values = last ? 0U : 10U;
+        append_le32(page.control, static_cast<std::uint32_t>(((footprint / 8U - 1U) << 4U) | log_values));
+        if (ser.has_rep) {
+            add_rep_index_entry(ser.rep.data() + level_at, chunk_levels, plan.max_rep, c == 0U, last, rep_index);
+        }
+        level_at = level_end;
+        item_at += values_here;
+    }
+    return true;
+}
+
+// The page's dictionary: indices InlineBitpacking(32), the dictionary Variable{Flat(32 or 64)} stored raw --
+// the same block the flat string path writes (dictionary::encode_variable) -- or, for an Arrow dictionary
+// under a struct or list, LZ4-framed as one block, pylance's shape.
+bool describe_nested_dictionary(const ColumnValues& values, const NestedPagePlan& plan, descriptor::MiniBlock& mini,
+                                std::vector<std::uint8_t>& dictionary_out, std::string& error) {
+    const bool large = values.variable.large;
+    mini.value_compression = descriptor::inline_bitpacking(32U);
+    mini.num_dictionary_items = plan.distinct.size();
+    if (plan.arrow_dictionary) {
+        const auto raw = dictionary::encode_variable(plan.distinct, large);
+        if (!general::lz4_frame(raw, dictionary_out, error)) {
+            return false;
+        }
+        mini.dictionary =
+            descriptor::general(descriptor::kLz4, descriptor::variable(descriptor::flat(offset_bits_token(large))));
+    } else {
+        mini.dictionary = descriptor::variable(descriptor::flat(offset_bits_token(large)));
+        dictionary_out = dictionary::encode_variable(plan.distinct, large);
+    }
+    return true;
+}
+
+bool describe_nested_page(const LanceField& field, const ColumnValues& values, const repdef::Serialized& ser,
+                          const NestedPagePlan& plan, NestedPageBuffers& page, std::string& error) {
+    descriptor::MiniBlock mini;
+    if (ser.has_rep) {
+        mini.rep_compression = levels_encoding(plan.rep_width);
+        mini.repetition_index_depth = 1U;
+    }
+    if (ser.has_def) {
+        mini.def_compression = levels_encoding(plan.def_width);
+    }
+    if (plan.dictionary) {
+        if (!describe_nested_dictionary(values, plan, mini, page.dictionary, error)) {
+            return false;
+        }
+    } else if (plan.fsst) {
+        mini.value_compression =
+            descriptor::fsst(plan.fsst_table, item_value_encoding(plan.encoding, field, values.variable.large));
+    } else if (plan.element_validity) {
+        const auto element_bits = plan.fsl_element == "bool"
+                                      ? 1U
+                                      : static_cast<std::uint32_t>(lance_logical_type_value_bytes(plan.fsl_element) * 8U);
+        mini.value_compression = descriptor::fixed_size_list(plan.fsl_items, descriptor::flat(element_bits), true);
+    } else {
+        mini.value_compression = item_value_encoding(plan.encoding, field, values.variable.large);
+    }
+    mini.layers.assign(ser.layers.begin(), ser.layers.end());
+    mini.num_buffers = plan.element_validity ? 2U : 1U;
+    mini.num_items = ser.items.size();
+    mini.has_large_chunk = true;
+    page.descriptor = descriptor::page_encoding(mini);
+    return true;
+}
+
+}  // namespace
+
 bool build_nested_page(const LanceField& field, const ColumnValues& values, const repdef::Serialized& ser,
                        std::uint64_t rows, const fsst::Encoder* fsst_encoder, bool plain, NestedPageBuffers& page,
                        bool& too_big, std::string& error) {
-    constexpr std::size_t kValuesPerChunk = 1024U;  // 2^10: the log in every non-final chunk's word
-    constexpr std::size_t kMaxChunkLevelBytes = 65535U;
+    (void)rows;
     too_big = false;
     // Emptied, not replaced: the caller reuses one set across pages, and keeping the capacity saves
     // faulting a fresh payload in for every page.
@@ -1447,263 +1801,23 @@ bool build_nested_page(const LanceField& field, const ColumnValues& values, cons
     page.dictionary.clear();
     page.rep_index.clear();
     page.descriptor.clear();
-    const auto encoding = item_encoding_for(field, values);
-    std::vector<std::string_view> distinct;
-    std::vector<std::uint32_t> indices;
-    // `plain`: the caller asked for no structural encoding (set_structural_encoding(false)), so the
-    // values are written as they are -- no page dictionary here, and no FSST (it passes none).
-    // An Arrow dictionary leaf (W1k2) keeps its own dictionary, in its order and with its unused entries, as
-    // pylance writes it; its items are looked up in that dictionary. Any other leaf may get a page dictionary.
-    const bool arrow_dictionary = !field.dictionary_index_format.empty();
-    const bool dictionary =
-        arrow_dictionary ? (values.kind == ColumnValues::Kind::VariableWidth && values.dictionary != nullptr &&
-                            plan_arrow_item_dictionary(values, ser.items, distinct, indices))
-                         : !plain && encoding == ItemEncoding::kVariable &&
-                               plan_item_dictionary(values, ser.items, distinct, indices);
-    if (arrow_dictionary && !dictionary) {
-        error = "dictionary column '" + field.name + "' inside a struct or list has no dictionary to write";
+    NestedPagePlan plan;
+    if (!plan_nested_page(field, values, ser, fsst_encoder, plain, plan, error)) {
         return false;
     }
-    // Not repetitive enough for a dictionary: FSST, when it pays. Its chunks are ordinary Variable
-    // chunks of the COMPRESSED values, gathered from `fsst_values` in page order.
-    ColumnValues fsst_values;
-    std::vector<std::uint8_t> fsst_table;
-    std::vector<std::uint64_t> fsst_items;
-    const bool fsst = encoding == ItemEncoding::kVariable && !dictionary && fsst_encoder != nullptr &&
-                      plan_item_fsst(*fsst_encoder, values, ser.items, fsst_values);
-    if (fsst) {
-        fsst_table = fsst::serialize(*fsst_encoder);
-        fsst_items.resize(ser.items.size());
-        for (std::size_t k = 0; k < fsst_items.size(); ++k) {
-            fsst_items[k] = k;
-        }
-    }
-    // Null elements of a fixed_size_list leaf (W1k2): each chunk carries its items' element validity bits as a
-    // second buffer ahead of the values, as at the top level (write_fixed_size_list_column) and as pylance writes
-    // it under a list or struct: FixedSizeList{N x Flat, validity}, two buffers per chunk.
-    const bool element_validity = !values.item_validity.empty();
-    std::string fsl_element;
-    std::uint64_t fsl_items = 0;
-    if (element_validity && (!lance_fixed_size_list_parts(field.logical_type, fsl_element, fsl_items) || fsl_items == 0U)) {
-        error = "element validity on a column that is not a fixed_size_list: " + field.name;
-        return false;
-    }
-    std::vector<std::uint8_t> element_bits;
-    const auto rep_width = ser.has_rep ? level_width(ser.rep) : 0U;
-    const auto def_width = ser.has_def ? level_width(ser.def) : 0U;
-    const std::uint16_t max_rep = ser.has_rep ? *std::max_element(ser.rep.begin(), ser.rep.end()) : 0U;
-    const auto num_levels = ser.has_rep ? ser.rep.size() : ser.has_def ? ser.def.size() : ser.items.size();
-
-    std::size_t level_at = 0;
-    std::size_t item_at = 0;
-    std::vector<std::uint8_t> rep_bytes;
-    std::vector<std::uint8_t> def_bytes;
-    std::vector<std::uint8_t> value_bytes;
+    const auto num_chunks =
+        std::max<std::size_t>(1U, (ser.items.size() + kNestedValuesPerChunk - 1U) / kNestedValuesPerChunk);
+    reserve_nested_payload(field, values, ser, plan, num_chunks, page.payload);
     std::vector<std::uint64_t> rep_index;
-    const auto num_chunks = std::max<std::size_t>(1U, (ser.items.size() + kValuesPerChunk - 1U) / kValuesPerChunk);
-    {
-        // The payload in one allocation: values (an upper bound for bit-packed ones), levels, and a
-        // chunk header and padding apiece. Growing it chunk by chunk re-copied it every doubling.
-        std::size_t estimate = num_chunks * 64U + (ser.has_rep ? num_levels * 2U : 0U) +
-                               (ser.has_def ? num_levels * 2U : 0U);
-        if (encoding == ItemEncoding::kVariable && !dictionary) {
-            const auto& v = fsst ? fsst_values : values;
-            const auto& its = fsst ? fsst_items : ser.items;
-            const bool large = v.variable.large;
-            const auto* raw = v.variable.offsets.data();
-            const auto entries = v.variable.offsets.size() / (large ? 8U : 4U);
-            const auto at = [&](std::uint64_t i) -> std::uint64_t {
-                if (large) {
-                    std::uint64_t x = 0;
-                    std::memcpy(&x, raw + i * 8U, 8U);
-                    return x;
-                }
-                std::uint32_t x = 0;
-                std::memcpy(&x, raw + i * 4U, 4U);
-                return x;
-            };
-            for (const auto item : its) {
-                if (item + 1U < entries) {
-                    estimate += static_cast<std::size_t>(at(item + 1U) - at(item)) + (large ? 8U : 4U);
-                }
-            }
-        } else if (encoding != ItemEncoding::kBool) {
-            estimate += ser.items.size() * std::max<std::size_t>(4U, lance_logical_type_value_bytes(field.logical_type));
-        }
-        page.payload.reserve(estimate);
-    }
-    for (std::size_t c = 0; c < num_chunks; ++c) {
-        const bool last = c + 1U == num_chunks;
-        const auto values_here = last ? ser.items.size() - item_at : kValuesPerChunk;
-        // This chunk's levels: up to and including its last value slot (all the rest, if final).
-        std::size_t level_end = level_at;
-        if (last) {
-            level_end = num_levels;
-        } else if (ser.is_slot.empty()) {
-            level_end = level_at + values_here;
-        } else {
-            std::size_t taken = 0;
-            while (taken < values_here) {
-                taken += ser.is_slot[level_end] ? 1U : 0U;
-                ++level_end;
-            }
-        }
-        const auto chunk_levels = level_end - level_at;
-        if (ser.has_rep) {
-            pack_levels(ser.rep.data() + level_at, chunk_levels, rep_width, rep_bytes);
-        }
-        if (ser.has_def) {
-            pack_levels(ser.def.data() + level_at, chunk_levels, def_width, def_bytes);
-        }
-        if (chunk_levels > 0xFFFFU || rep_bytes.size() > kMaxChunkLevelBytes || def_bytes.size() > kMaxChunkLevelBytes) {
-            too_big = true;
-            return false;
-        }
-        if (dictionary) {
-            // The chunk holds its items' dictionary indices, bit-packed like any u32 column.
-            bitpack::encode_block(reinterpret_cast<const std::uint8_t*>(indices.data() + item_at), values_here, 4U,
-                                  value_bytes);
-        }
-        // Chunk: [u16 levels][u16 rep bytes][u16 def bytes][u32 value bytes] padded to 8, then each
-        // buffer padded to 8. Values other than dictionary indices are gathered in place, after the
-        // levels, and their size patched into the header.
-        const auto chunk_start = page.payload.size();
-        auto& chunk = page.payload;
-        append_le16(chunk, static_cast<std::uint16_t>(ser.has_rep || ser.has_def ? chunk_levels : 0U));
-        if (ser.has_rep) {
-            append_le16(chunk, static_cast<std::uint16_t>(rep_bytes.size()));
-        }
-        if (ser.has_def) {
-            append_le16(chunk, static_cast<std::uint16_t>(def_bytes.size()));
-        }
-        // With element validity the element bits are a buffer of their own, ahead of the values: the header then
-        // holds the validity buffer's size and the values' size.
-        if (element_validity) {
-            element_bits.assign((values_here * fsl_items + 7U) / 8U, 0U);
-            for (std::size_t k = 0; k < values_here * fsl_items; ++k) {
-                const auto at = ser.items[item_at + k / fsl_items] * fsl_items + k % fsl_items;
-                if ((values.item_validity[at >> 3U] >> (at & 7U)) & 1U) {
-                    element_bits[k >> 3U] |= static_cast<std::uint8_t>(1U << (k & 7U));
-                }
-            }
-        }
-        const auto value_size_at = chunk.size();
-        append_le32(chunk, 0U);
-        if (element_validity) {
-            append_le32(chunk, 0U);
-        }
-        pad8(chunk);
-        if (ser.has_rep) {
-            chunk.insert(chunk.end(), rep_bytes.begin(), rep_bytes.end());
-            pad8(chunk);
-        }
-        if (ser.has_def) {
-            chunk.insert(chunk.end(), def_bytes.begin(), def_bytes.end());
-            pad8(chunk);
-        }
-        if (element_validity) {
-            chunk.insert(chunk.end(), element_bits.begin(), element_bits.end());
-            pad8(chunk);
-        }
-        const auto values_at = chunk.size();
-        if (dictionary) {
-            chunk.insert(chunk.end(), value_bytes.begin(), value_bytes.end());
-        } else if (!gather_chunk_values(field, fsst ? fsst_values : values, encoding, fsst ? fsst_items : ser.items,
-                                        item_at, values_here, chunk, error)) {
-            return false;
-        }
-        const auto value_size = static_cast<std::uint32_t>(chunk.size() - values_at);
-        if (element_validity) {
-            const auto bits_size = static_cast<std::uint32_t>(element_bits.size());
-            std::memcpy(chunk.data() + value_size_at, &bits_size, 4U);  // little-endian, as append_le32
-            std::memcpy(chunk.data() + value_size_at + 4U, &value_size, 4U);
-        } else {
-            std::memcpy(chunk.data() + value_size_at, &value_size, 4U);  // little-endian, as append_le32
-        }
-        pad8(chunk);
-        const auto footprint = chunk.size() - chunk_start;
-        const std::uint32_t log_values = last ? 0U : 10U;
-        append_le32(page.control, static_cast<std::uint32_t>(((footprint / 8U - 1U) << 4U) | log_values));
-
-        // Repetition index, depth 1, as Lance's encoder computes it: rows that FINISH in this chunk,
-        // and the levels left over after the last row start (0 in the final chunk). A chunk that
-        // begins a row turns the previous chunk's leftovers into one more finished row.
-        if (ser.has_rep) {
-            const auto* r = ser.rep.data() + level_at;
-            std::uint64_t finished = 0;
-            for (std::size_t i = 1; i < chunk_levels; ++i) {
-                finished += r[i] == max_rep ? 1U : 0U;
-            }
-            std::uint64_t leftovers = 0;
-            if (!last) {
-                leftovers = chunk_levels;
-                for (std::size_t i = chunk_levels; i-- > 0;) {
-                    if (r[i] == max_rep) {
-                        leftovers = chunk_levels - i;
-                        break;
-                    }
-                }
-            }
-            if (c != 0U && chunk_levels != 0U && r[0] == max_rep && rep_index.back() != 0U) {
-                rep_index[rep_index.size() - 2U] += 1U;
-                rep_index.back() = 0U;
-            }
-            if (last) {
-                finished += 1U;
-            }
-            rep_index.push_back(finished);
-            rep_index.push_back(leftovers);
-        }
-        level_at = level_end;
-        item_at += values_here;
+    if (!append_nested_chunks(field, values, ser, plan, num_chunks, page, rep_index, too_big, error)) {
+        return false;
     }
     for (const auto v : rep_index) {
         for (int b = 0; b < 8; ++b) {
             page.rep_index.push_back(static_cast<std::uint8_t>((v >> (8 * b)) & 0xFFU));
         }
     }
-    (void)rows;
-
-    descriptor::MiniBlock mini;
-    if (ser.has_rep) {
-        mini.rep_compression = levels_encoding(rep_width);
-        mini.repetition_index_depth = 1U;
-    }
-    if (ser.has_def) {
-        mini.def_compression = levels_encoding(def_width);
-    }
-    if (dictionary) {
-        // Indices: InlineBitpacking(32). Dictionary: Variable{Flat(32 or 64)}, stored raw -- the same
-        // block the flat string path writes (dictionary::encode_variable).
-        const bool large = values.variable.large;
-        mini.value_compression = descriptor::inline_bitpacking(32U);
-        mini.num_dictionary_items = distinct.size();
-        if (arrow_dictionary) {
-            // pylance's shape for a dictionary under a struct or list: the dictionary LZ4-framed as one block.
-            const auto raw = dictionary::encode_variable(distinct, large);
-            if (!general::lz4_frame(raw, page.dictionary, error)) {
-                return false;
-            }
-            mini.dictionary = descriptor::general(descriptor::kLz4, descriptor::variable(descriptor::flat(offset_bits_token(large))));
-        } else {
-            mini.dictionary = descriptor::variable(descriptor::flat(offset_bits_token(large)));
-            page.dictionary = dictionary::encode_variable(distinct, large);
-        }
-    } else if (fsst) {
-        mini.value_compression =
-            descriptor::fsst(fsst_table, item_value_encoding(encoding, field, values.variable.large));
-    } else if (element_validity) {
-        mini.value_compression =
-            descriptor::fixed_size_list(fsl_items, descriptor::flat(fsl_element == "bool" ? 1U : static_cast<std::uint32_t>(lance_logical_type_value_bytes(fsl_element) * 8U)), true);
-    } else {
-        mini.value_compression = item_value_encoding(encoding, field, values.variable.large);
-    }
-    mini.layers.assign(ser.layers.begin(), ser.layers.end());
-    mini.num_buffers = element_validity ? 2U : 1U;
-    mini.num_items = ser.items.size();
-    mini.has_large_chunk = true;
-    page.descriptor = descriptor::page_encoding(mini);
-    return true;
+    return describe_nested_page(field, values, ser, plan, page, error);
 }
 
 bool write_nested_column(std::ostream& out, const LanceField& field, const ColumnValues& values, std::uint64_t rows,

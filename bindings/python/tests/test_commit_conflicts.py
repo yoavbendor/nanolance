@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Yoav Bendor
-"""Lost races decided as Lance 12 decides them (docs/tasks/CONFLICTS.md, C1b).
+"""Lost races decided as Lance 12 decides them (notes/tasks/CONFLICTS.md, C1b).
 
 Each row is a change made from a stale handle (opened at version 1) after another writer committed. The
 same row is run through pylance and through nanolance.lance: the outcome (an OSError with pylance's

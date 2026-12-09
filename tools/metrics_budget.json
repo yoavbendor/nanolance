@@ -1,0 +1,1329 @@
+{
+ "comment": "Functions over the limits in tools/metrics.py. This list may only shrink.",
+ "limits": {
+  "lines": 60,
+  "cc": 15
+ },
+ "functions": {
+  "include/nanolance/path_safety.hpp::safe_join_under": {
+   "lines": 74,
+   "cc": 21
+  },
+  "include/nanolance/schema_mapper.hpp::lance_logical_type_value_bytes": {
+   "lines": 56,
+   "cc": 21
+  },
+  "include/nanolance/typed_writer.hpp::fill_blob_column": {
+   "lines": 68,
+   "cc": 4
+  },
+  "src/api/lance_c.cpp::borrow_model": {
+   "lines": 95,
+   "cc": 41
+  },
+  "src/api/lance_c.cpp::code_for": {
+   "lines": 31,
+   "cc": 24
+  },
+  "src/api/lance_c.cpp::execute": {
+   "lines": 57,
+   "cc": 21
+  },
+  "src/api/lance_c.cpp::guarded#5": {
+   "lines": 67,
+   "cc": 14
+  },
+  "src/api/lance_c.cpp::lance_dataset_create_scalar_index": {
+   "lines": 42,
+   "cc": 16
+  },
+  "src/api/lance_c.cpp::lance_dataset_create_vector_index": {
+   "lines": 73,
+   "cc": 31
+  },
+  "src/api/lance_c.cpp::lance_dataset_merge_insert": {
+   "lines": 80,
+   "cc": 29
+  },
+  "src/api/lance_c.cpp::lance_index_segment_builder_new_vector": {
+   "lines": 131,
+   "cc": 44
+  },
+  "src/api/lance_c.cpp::lance_scanner_nearest": {
+   "lines": 47,
+   "cc": 17
+  },
+  "src/api/lance_c.cpp::open_scan": {
+   "lines": 164,
+   "cc": 45
+  },
+  "src/api/lance_c.cpp::open_search": {
+   "lines": 141,
+   "cc": 25
+  },
+  "src/api/lance_c.cpp::prepare_fts": {
+   "lines": 82,
+   "cc": 24
+  },
+  "src/api/lance_c.cpp::take_blobs": {
+   "lines": 103,
+   "cc": 27
+  },
+  "src/api/lance_c.cpp::vector_options": {
+   "lines": 51,
+   "cc": 26
+  },
+  "src/api/lance_c.cpp::write_impl": {
+   "lines": 163,
+   "cc": 53
+  },
+  "src/api/nano_lance_reader.cpp::fill_from_manifest": {
+   "lines": 110,
+   "cc": 21
+  },
+  "src/arrow/array_accessor.cpp::append_bits": {
+   "lines": 47,
+   "cc": 18
+  },
+  "src/arrow/array_accessor.cpp::append_dictionary_values": {
+   "lines": 111,
+   "cc": 48
+  },
+  "src/arrow/array_accessor.cpp::append_fixed_size_list": {
+   "lines": 74,
+   "cc": 26
+  },
+  "src/arrow/array_accessor.cpp::append_variable_width": {
+   "lines": 76,
+   "cc": 13
+  },
+  "src/arrow/array_accessor.cpp::walk_nested": {
+   "lines": 177,
+   "cc": 60
+  },
+  "src/arrow/arrow_views.cpp::convert_node": {
+   "lines": 110,
+   "cc": 34
+  },
+  "src/arrow/blob_builder.cpp::build_epb_table_array": {
+   "lines": 77,
+   "cc": 17
+  },
+  "src/arrow/jsonb.cpp::decode_number": {
+   "lines": 61,
+   "cc": 24
+  },
+  "src/arrow/jsonb.cpp::encode_number": {
+   "lines": 48,
+   "cc": 17
+  },
+  "src/arrow/jsonb.cpp::number": {
+   "lines": 103,
+   "cc": 46
+  },
+  "src/arrow/jsonb.cpp::object": {
+   "lines": 53,
+   "cc": 21
+  },
+  "src/arrow/jsonb.cpp::select": {
+   "lines": 114,
+   "cc": 44
+  },
+  "src/arrow/jsonb.cpp::string": {
+   "lines": 55,
+   "cc": 25
+  },
+  "src/arrow/jsonb.cpp::text": {
+   "lines": 59,
+   "cc": 18
+  },
+  "src/arrow/schema_mapper.cpp::infer_arrow_format_from_internal": {
+   "lines": 180,
+   "cc": 57
+  },
+  "src/arrow/schema_mapper.cpp::lance_schema_mapping_from_manifest": {
+   "lines": 105,
+   "cc": 28
+  },
+  "src/arrow/schema_mapper.cpp::parse_fixed_size_list": {
+   "lines": 67,
+   "cc": 29
+  },
+  "src/arrow/schema_mapper.cpp::parse_format": {
+   "lines": 208,
+   "cc": 60
+  },
+  "src/base/float_text.hpp::to_text": {
+   "lines": 59,
+   "cc": 23
+  },
+  "src/base/fts_json.hpp::string": {
+   "lines": 46,
+   "cc": 20
+  },
+  "src/base/fts_json.hpp::value": {
+   "lines": 84,
+   "cc": 31
+  },
+  "src/base/roaring_bitmap.cpp::decode_prefix": {
+   "lines": 114,
+   "cc": 35
+  },
+  "src/base/unicode.cpp::decode": {
+   "lines": 30,
+   "cc": 20
+  },
+  "src/dataset/dataset.cpp::commit_next_version": {
+   "lines": 116,
+   "cc": 25
+  },
+  "src/dataset/dataset.cpp::dataset_data_stats": {
+   "lines": 72,
+   "cc": 23
+  },
+  "src/dataset/dataset.cpp::merge_deletion_vectors": {
+   "lines": 72,
+   "cc": 17
+  },
+  "src/dataset/dataset_ops.cpp::dataset_add_columns_stream": {
+   "lines": 84,
+   "cc": 20
+  },
+  "src/dataset/dataset_ops.cpp::dataset_alter_columns_once": {
+   "lines": 128,
+   "cc": 33
+  },
+  "src/dataset/dataset_ops.cpp::dataset_compact_commit": {
+   "lines": 244,
+   "cc": 57
+  },
+  "src/dataset/dataset_ops.cpp::key_of": {
+   "lines": 52,
+   "cc": 19
+  },
+  "src/dataset/dataset_ops.cpp::merge_insert_once": {
+   "lines": 263,
+   "cc": 70
+  },
+  "src/dataset/dataset_ops.cpp::plan_bins": {
+   "lines": 121,
+   "cc": 38
+  },
+  "src/dataset/dataset_ops.cpp::rewrite_members": {
+   "lines": 69,
+   "cc": 20
+  },
+  "src/dataset/dataset_ops.cpp::update_if_passes": {
+   "lines": 113,
+   "cc": 27
+  },
+  "src/dataset/dataset_ops.cpp::update_once": {
+   "lines": 127,
+   "cc": 39
+  },
+  "src/dataset/dataset_ops.cpp::write_sql_columns": {
+   "lines": 89,
+   "cc": 25
+  },
+  "src/dataset/dataset_stitcher.cpp::stitch_datasets": {
+   "lines": 101,
+   "cc": 19
+  },
+  "src/dataset/index_optimize.cpp::optimize_indices_once": {
+   "lines": 72,
+   "cc": 17
+  },
+  "src/dataset/index_optimize.cpp::optimize_one": {
+   "lines": 353,
+   "cc": 97
+  },
+  "src/dataset/index_optimize.cpp::target_partition_size": {
+   "lines": 43,
+   "cc": 17
+  },
+  "src/dataset/index_segments.cpp::dataset_build_index_segment": {
+   "lines": 92,
+   "cc": 28
+  },
+  "src/dataset/index_segments.cpp::dataset_commit_index_segments": {
+   "lines": 238,
+   "cc": 64
+  },
+  "src/dataset/index_segments.cpp::dataset_merge_index_segments": {
+   "lines": 180,
+   "cc": 56
+  },
+  "src/dataset/write_session.cpp::finish": {
+   "lines": 54,
+   "cc": 17
+  },
+  "src/dataset/write_session.cpp::open": {
+   "lines": 84,
+   "cc": 22
+  },
+  "src/dataset/write_session.cpp::read_encoding_options": {
+   "lines": 40,
+   "cc": 19
+  },
+  "src/encoding/blob_v2_layout.cpp::blob_v2_control_buffer_to_row_sizes": {
+   "lines": 47,
+   "cc": 17
+  },
+  "src/encoding/column_slice.cpp::check_layers": {
+   "lines": 40,
+   "cc": 16
+  },
+  "src/encoding/column_slice.cpp::compact_leaf_runs": {
+   "lines": 195,
+   "cc": 50
+  },
+  "src/encoding/column_slice.cpp::cut_layers": {
+   "lines": 65,
+   "cc": 18
+  },
+  "src/encoding/column_slice.cpp::gather_leaf_runs": {
+   "lines": 119,
+   "cc": 33
+  },
+  "src/encoding/column_slice.cpp::merge_column_rows": {
+   "lines": 109,
+   "cc": 38
+  },
+  "src/encoding/column_slice.cpp::slice_leaf": {
+   "lines": 160,
+   "cc": 39
+  },
+  "src/encoding/encoding_choice.cpp::fixed_dict_plan": {
+   "lines": 174,
+   "cc": 38
+  },
+  "src/encoding/encoding_choice.cpp::rle_runs_beneficial": {
+   "lines": 68,
+   "cc": 18
+  },
+  "src/encoding/encoding_choice.cpp::variable_column_dict_beneficial": {
+   "lines": 117,
+   "cc": 20
+  },
+  "src/encoding/encoding_choice.cpp::variable_column_dict_rle_beneficial": {
+   "lines": 93,
+   "cc": 24
+  },
+  "src/encoding/fsst_avx512.cpp::kernel_unroll4": {
+   "lines": 113,
+   "cc": 2
+  },
+  "src/encoding/lance_column_decoder.cpp::append_flat_values": {
+   "lines": 69,
+   "cc": 21
+  },
+  "src/encoding/lance_column_decoder.cpp::blob_descriptor_uri_encoding": {
+   "lines": 36,
+   "cc": 18
+  },
+  "src/encoding/lance_column_decoder.cpp::cached_whole_column": {
+   "lines": 76,
+   "cc": 21
+  },
+  "src/encoding/lance_column_decoder.cpp::decode_blob_v2_column": {
+   "lines": 91,
+   "cc": 24
+  },
+  "src/encoding/lance_column_decoder.cpp::decode_column_impl": {
+   "lines": 137,
+   "cc": 26
+  },
+  "src/encoding/lance_column_decoder.cpp::decode_constant_column": {
+   "lines": 75,
+   "cc": 16
+  },
+  "src/encoding/lance_column_decoder.cpp::decode_dict_column": {
+   "lines": 230,
+   "cc": 53
+  },
+  "src/encoding/lance_column_decoder.cpp::decode_dict_rle_column": {
+   "lines": 192,
+   "cc": 41
+  },
+  "src/encoding/lance_column_decoder.cpp::decode_fixed_width_column": {
+   "lines": 248,
+   "cc": 63
+  },
+  "src/encoding/lance_column_decoder.cpp::decode_flat_column_selected": {
+   "lines": 49,
+   "cc": 16
+  },
+  "src/encoding/lance_column_decoder.cpp::decode_full_zip_column": {
+   "lines": 214,
+   "cc": 57
+  },
+  "src/encoding/lance_column_decoder.cpp::decode_lance_physical_column_range_impl": {
+   "lines": 114,
+   "cc": 29
+  },
+  "src/encoding/lance_column_decoder.cpp::decode_lance_physical_column_rows_impl": {
+   "lines": 248,
+   "cc": 73
+  },
+  "src/encoding/lance_column_decoder.cpp::decode_nested_blob_column": {
+   "lines": 95,
+   "cc": 24
+  },
+  "src/encoding/lance_column_decoder.cpp::decode_nested_chunk_levels": {
+   "lines": 46,
+   "cc": 17
+  },
+  "src/encoding/lance_column_decoder.cpp::decode_nested_column": {
+   "lines": 131,
+   "cc": 30
+  },
+  "src/encoding/lance_column_decoder.cpp::decode_nested_constant_items": {
+   "lines": 64,
+   "cc": 15
+  },
+  "src/encoding/lance_column_decoder.cpp::decode_nested_mini_block_levels": {
+   "lines": 72,
+   "cc": 14
+  },
+  "src/encoding/lance_column_decoder.cpp::decode_nested_rows": {
+   "lines": 91,
+   "cc": 29
+  },
+  "src/encoding/lance_column_decoder.cpp::decode_variable_column": {
+   "lines": 135,
+   "cc": 28
+  },
+  "src/encoding/lance_column_decoder.cpp::decode_variable_width_page": {
+   "lines": 88,
+   "cc": 14
+  },
+  "src/encoding/lance_column_decoder.cpp::full_zip_page_params": {
+   "lines": 226,
+   "cc": 76
+  },
+  "src/encoding/lance_column_decoder.cpp::full_zip_row_starts": {
+   "lines": 49,
+   "cc": 18
+  },
+  "src/encoding/lance_column_decoder.cpp::legacy_blob_inner_shape": {
+   "lines": 51,
+   "cc": 21
+  },
+  "src/encoding/lance_column_decoder.cpp::miniblock_page_index": {
+   "lines": 72,
+   "cc": 20
+  },
+  "src/encoding/lance_column_decoder.cpp::packed_struct_column": {
+   "lines": 61,
+   "cc": 21
+  },
+  "src/encoding/lance_column_decoder.cpp::take_full_zip_rows": {
+   "lines": 96,
+   "cc": 24
+  },
+  "src/encoding/lance_column_decoder.cpp::take_variable_packed_child": {
+   "lines": 111,
+   "cc": 30
+  },
+  "src/encoding/lance_v20_decoder.cpp::append_page": {
+   "lines": 108,
+   "cc": 40
+  },
+  "src/encoding/lance_v20_decoder.cpp::decode": {
+   "lines": 159,
+   "cc": 49
+  },
+  "src/encoding/lance_v20_decoder.cpp::decode_binary": {
+   "lines": 51,
+   "cc": 18
+  },
+  "src/encoding/lance_v20_decoder.cpp::decode_column": {
+   "lines": 60,
+   "cc": 17
+  },
+  "src/encoding/lance_v20_decoder.cpp::decode_column_rows": {
+   "lines": 52,
+   "cc": 17
+  },
+  "src/encoding/lance_v20_decoder.cpp::decode_dictionary": {
+   "lines": 79,
+   "cc": 22
+  },
+  "src/encoding/lance_v20_decoder.cpp::decode_list_layer": {
+   "lines": 65,
+   "cc": 18
+  },
+  "src/encoding/lance_v20_decoder.cpp::parse_enc": {
+   "lines": 127,
+   "cc": 42
+  },
+  "src/encoding/layout/sparse.cpp::materialize_positions": {
+   "lines": 71,
+   "cc": 24
+  },
+  "src/encoding/layout/sparse.cpp::unravel": {
+   "lines": 218,
+   "cc": 62
+  },
+  "src/encoding/page_layout.cpp::convert": {
+   "lines": 101,
+   "cc": 24
+  },
+  "src/encoding/page_layout.cpp::convert_constant": {
+   "lines": 58,
+   "cc": 16
+  },
+  "src/encoding/page_layout.cpp::convert_packed_fixed": {
+   "lines": 82,
+   "cc": 26
+  },
+  "src/encoding/page_layout.cpp::convert_variable_packed": {
+   "lines": 88,
+   "cc": 28
+  },
+  "src/encoding/page_layout.cpp::describe": {
+   "lines": 102,
+   "cc": 26
+  },
+  "src/encoding/page_layout.cpp::describe_compressive": {
+   "lines": 78,
+   "cc": 22
+  },
+  "src/encoding/page_layout.cpp::parse_layer": {
+   "lines": 64,
+   "cc": 36
+  },
+  "src/encoding/page_layout.cpp::parse_positions": {
+   "lines": 45,
+   "cc": 21
+  },
+  "src/encoding/page_layout.cpp::parse_sparse_layout": {
+   "lines": 43,
+   "cc": 19
+  },
+  "src/encoding/repdef.cpp::alignas": {
+   "lines": 274,
+   "cc": 72
+  },
+  "src/encoding/repdef.cpp::serialize": {
+   "lines": 74,
+   "cc": 18
+  },
+  "src/encoding/repdef.cpp::unravel": {
+   "lines": 220,
+   "cc": 64
+  },
+  "src/encoding/values/child_block.cpp::decode": {
+   "lines": 126,
+   "cc": 37
+  },
+  "src/encoding/values/child_block.cpp::decode_rle_runs_impl": {
+   "lines": 64,
+   "cc": 21
+  },
+  "src/encoding/values/dictionary.cpp::decode": {
+   "lines": 84,
+   "cc": 18
+  },
+  "src/encoding/values/general.cpp::decompress": {
+   "lines": 70,
+   "cc": 20
+  },
+  "src/encoding/values/general.cpp::zstd_unframe": {
+   "lines": 93,
+   "cc": 20
+  },
+  "src/encoding/values/rle.cpp::decode_levels": {
+   "lines": 59,
+   "cc": 19
+  },
+  "src/expr/expr.cpp::append_value": {
+   "lines": 183,
+   "cc": 71
+  },
+  "src/expr/expr.cpp::arith": {
+   "lines": 44,
+   "cc": 21
+  },
+  "src/expr/expr.cpp::arith_typed": {
+   "lines": 66,
+   "cc": 27
+  },
+  "src/expr/expr.cpp::bind_node": {
+   "lines": 119,
+   "cc": 42
+  },
+  "src/expr/expr.cpp::build_typed": {
+   "lines": 189,
+   "cc": 53
+  },
+  "src/expr/expr.cpp::cast_integer": {
+   "lines": 42,
+   "cc": 22
+  },
+  "src/expr/expr.cpp::cast_value": {
+   "lines": 83,
+   "cc": 58
+  },
+  "src/expr/expr.cpp::coerce": {
+   "lines": 101,
+   "cc": 55
+  },
+  "src/expr/expr.cpp::compare": {
+   "lines": 59,
+   "cc": 44
+  },
+  "src/expr/expr.cpp::compare_column": {
+   "lines": 108,
+   "cc": 54
+  },
+  "src/expr/expr.cpp::conditions": {
+   "lines": 146,
+   "cc": 64
+  },
+  "src/expr/expr.cpp::eval": {
+   "lines": 332,
+   "cc": 168
+  },
+  "src/expr/expr.cpp::eval_json": {
+   "lines": 185,
+   "cc": 78
+  },
+  "src/expr/expr.cpp::eval_typed": {
+   "lines": 129,
+   "cc": 41
+  },
+  "src/expr/expr.cpp::fast_arith_compare": {
+   "lines": 63,
+   "cc": 43
+  },
+  "src/expr/expr.cpp::fast_eval": {
+   "lines": 153,
+   "cc": 79
+  },
+  "src/expr/expr.cpp::format_value": {
+   "lines": 44,
+   "cc": 18
+  },
+  "src/expr/expr.cpp::guess": {
+   "lines": 120,
+   "cc": 74
+  },
+  "src/expr/expr.cpp::in_list_hit": {
+   "lines": 57,
+   "cc": 22
+  },
+  "src/expr/expr.cpp::like": {
+   "lines": 72,
+   "cc": 27
+  },
+  "src/expr/expr.cpp::like_bytes": {
+   "lines": 30,
+   "cc": 19
+  },
+  "src/expr/expr.cpp::op_text": {
+   "lines": 23,
+   "cc": 19
+  },
+  "src/expr/expr.cpp::parse_datetime": {
+   "lines": 62,
+   "cc": 32
+  },
+  "src/expr/expr.cpp::parse_decimal_text": {
+   "lines": 61,
+   "cc": 28
+  },
+  "src/expr/expr.cpp::parse_predicate": {
+   "lines": 84,
+   "cc": 37
+  },
+  "src/expr/expr.cpp::parse_primary": {
+   "lines": 172,
+   "cc": 70
+  },
+  "src/expr/expr.cpp::print": {
+   "lines": 41,
+   "cc": 26
+  },
+  "src/expr/expr.cpp::read_column": {
+   "lines": 61,
+   "cc": 16
+  },
+  "src/expr/expr.cpp::read_scalar": {
+   "lines": 57,
+   "cc": 29
+  },
+  "src/expr/expr.cpp::result_type": {
+   "lines": 53,
+   "cc": 22
+  },
+  "src/expr/expr.cpp::rewrite_function": {
+   "lines": 131,
+   "cc": 54
+  },
+  "src/expr/expr.cpp::routes_to_json_index": {
+   "lines": 35,
+   "cc": 18
+  },
+  "src/expr/expr.cpp::scalar_type": {
+   "lines": 32,
+   "cc": 26
+  },
+  "src/expr/expr.cpp::temporal_arith": {
+   "lines": 42,
+   "cc": 28
+  },
+  "src/expr/expr.cpp::temporal_result": {
+   "lines": 30,
+   "cc": 16
+  },
+  "src/expr/expr.cpp::to_string": {
+   "lines": 57,
+   "cc": 28
+  },
+  "src/expr/expr.cpp::tokenize": {
+   "lines": 111,
+   "cc": 46
+  },
+  "src/file/blob_v2_external.cpp::place": {
+   "lines": 76,
+   "cc": 21
+  },
+  "src/file/data_file_reader.cpp::find_or_open_data_file": {
+   "lines": 52,
+   "cc": 17
+  },
+  "src/file/data_file_reader.cpp::read_lance_data_file_bytes": {
+   "lines": 61,
+   "cc": 11
+  },
+  "src/file/data_file_reader.cpp::read_lance_data_file_footer_and_descriptor": {
+   "lines": 139,
+   "cc": 36
+  },
+  "src/file/data_file_writer.cpp::build_file_descriptor": {
+   "lines": 64,
+   "cc": 10
+  },
+  "src/file/data_file_writer.cpp::encode_column": {
+   "lines": 244,
+   "cc": 68
+  },
+  "src/file/data_file_writer.cpp::encode_columns": {
+   "lines": 73,
+   "cc": 17
+  },
+  "src/file/data_file_writer.cpp::fsst_blob_uris": {
+   "lines": 64,
+   "cc": 13
+  },
+  "src/file/data_file_writer.cpp::gather_chunk_values": {
+   "lines": 139,
+   "cc": 33
+  },
+  "src/file/data_file_writer.cpp::plan_item_dictionary": {
+   "lines": 165,
+   "cc": 31
+  },
+  "src/file/data_file_writer.cpp::plan_item_fsst": {
+   "lines": 88,
+   "cc": 12
+  },
+  "src/file/data_file_writer.cpp::write_blob_v2_column": {
+   "lines": 74,
+   "cc": 15
+  },
+  "src/file/data_file_writer.cpp::write_dict_column": {
+   "lines": 124,
+   "cc": 19
+  },
+  "src/file/data_file_writer.cpp::write_dict_fixed_column": {
+   "lines": 100,
+   "cc": 21
+  },
+  "src/file/data_file_writer.cpp::write_dict_rle_column": {
+   "lines": 100,
+   "cc": 11
+  },
+  "src/file/data_file_writer.cpp::write_dictionary_column": {
+   "lines": 106,
+   "cc": 24
+  },
+  "src/file/data_file_writer.cpp::write_fixed_size_list_column": {
+   "lines": 66,
+   "cc": 15
+  },
+  "src/file/data_file_writer.cpp::write_fixed_size_list_of_fixed_size_list_column": {
+   "lines": 76,
+   "cc": 18
+  },
+  "src/file/data_file_writer.cpp::write_fixed_width_column": {
+   "lines": 61,
+   "cc": 19
+  },
+  "src/file/data_file_writer.cpp::write_full_zip_fixed_column": {
+   "lines": 74,
+   "cc": 17
+  },
+  "src/file/data_file_writer.cpp::write_full_zip_fixed_size_list_of_fixed_size_list_column": {
+   "lines": 80,
+   "cc": 16
+  },
+  "src/file/data_file_writer.cpp::write_full_zip_variable_column": {
+   "lines": 87,
+   "cc": 22
+  },
+  "src/file/data_file_writer.cpp::write_nested_blob_column": {
+   "lines": 102,
+   "cc": 30
+  },
+  "src/file/data_file_writer.cpp::write_nested_column": {
+   "lines": 143,
+   "cc": 32
+  },
+  "src/file/data_file_writer.cpp::write_nested_full_zip_fixed_column": {
+   "lines": 113,
+   "cc": 35
+  },
+  "src/file/data_file_writer.cpp::write_packed_fixed_column": {
+   "lines": 98,
+   "cc": 22
+  },
+  "src/file/data_file_writer.cpp::write_rle_column": {
+   "lines": 64,
+   "cc": 7
+  },
+  "src/file/data_file_writer.cpp::write_zstd_variable_column": {
+   "lines": 84,
+   "cc": 17
+  },
+  "src/index/fts/fts_fst.cpp::compile_node": {
+   "lines": 54,
+   "cc": 25
+  },
+  "src/index/fts/fts_fst.cpp::node": {
+   "lines": 51,
+   "cc": 22
+  },
+  "src/index/fts/fts_index_build.cpp::create_inverted_index": {
+   "lines": 216,
+   "cc": 65
+  },
+  "src/index/fts/fts_index_build.cpp::void": {
+   "lines": 73,
+   "cc": 18
+  },
+  "src/index/fts/fts_index_build.cpp::write_postings": {
+   "lines": 133,
+   "cc": 43
+  },
+  "src/index/fts/fts_jieba.cpp::cut_block": {
+   "lines": 72,
+   "cc": 21
+  },
+  "src/index/fts/fts_jieba.cpp::find_skip": {
+   "lines": 31,
+   "cc": 16
+  },
+  "src/index/fts/fts_jieba.cpp::hmm_cut_han": {
+   "lines": 74,
+   "cc": 22
+  },
+  "src/index/fts/fts_jieba.cpp::is_cjk": {
+   "lines": 5,
+   "cc": 16
+  },
+  "src/index/fts/fts_jieba.cpp::load": {
+   "lines": 74,
+   "cc": 21
+  },
+  "src/index/fts/fts_jieba.cpp::load_dict": {
+   "lines": 51,
+   "cc": 16
+  },
+  "src/index/fts/fts_jieba.cpp::tokenize_search": {
+   "lines": 67,
+   "cc": 15
+  },
+  "src/index/fts/fts_lindera.cpp::build": {
+   "lines": 129,
+   "cc": 52
+  },
+  "src/index/fts/fts_lindera.cpp::flow": {
+   "lines": 139,
+   "cc": 72
+  },
+  "src/index/fts/fts_lindera.cpp::key_colon": {
+   "lines": 31,
+   "cc": 24
+  },
+  "src/index/fts/fts_lindera.cpp::load_character_definition": {
+   "lines": 42,
+   "cc": 19
+  },
+  "src/index/fts/fts_lindera.cpp::mapping": {
+   "lines": 49,
+   "cc": 22
+  },
+  "src/index/fts/fts_lindera.cpp::parse": {
+   "lines": 46,
+   "cc": 20
+  },
+  "src/index/fts/fts_lindera.cpp::read_csv": {
+   "lines": 67,
+   "cc": 22
+  },
+  "src/index/fts/fts_lindera.cpp::resolve_plain": {
+   "lines": 35,
+   "cc": 24
+  },
+  "src/index/fts/fts_lindera.cpp::run": {
+   "lines": 94,
+   "cc": 23
+  },
+  "src/index/fts/fts_lindera.cpp::strip_comment": {
+   "lines": 19,
+   "cc": 18
+  },
+  "src/index/fts/fts_lindera.cpp::tokenize": {
+   "lines": 76,
+   "cc": 20
+  },
+  "src/index/fts/fts_posting.cpp::decode_posting": {
+   "lines": 91,
+   "cc": 40
+  },
+  "src/index/fts/fts_search.cpp::dataset_full_text_search": {
+   "lines": 204,
+   "cc": 59
+  },
+  "src/index/fts/fts_search.cpp::load": {
+   "lines": 90,
+   "cc": 21
+  },
+  "src/index/fts/fts_search.cpp::load_inverted": {
+   "lines": 83,
+   "cc": 38
+  },
+  "src/index/fts/fts_search.cpp::load_partition": {
+   "lines": 91,
+   "cc": 26
+  },
+  "src/index/fts/fts_search.cpp::load_positions": {
+   "lines": 79,
+   "cc": 17
+  },
+  "src/index/fts/fts_search.cpp::match": {
+   "lines": 445,
+   "cc": 142
+  },
+  "src/index/fts/fts_search.cpp::match_pruned": {
+   "lines": 163,
+   "cc": 43
+  },
+  "src/index/fts/fts_search.cpp::phrase_matches": {
+   "lines": 54,
+   "cc": 19
+  },
+  "src/index/fts/fts_search.cpp::query_from": {
+   "lines": 113,
+   "cc": 41
+  },
+  "src/index/fts/fts_search.cpp::run": {
+   "lines": 189,
+   "cc": 65
+  },
+  "src/index/fts/fts_search.cpp::scan_flat": {
+   "lines": 138,
+   "cc": 41
+  },
+  "src/index/fts/fts_tokenizer.cpp::init": {
+   "lines": 80,
+   "cc": 35
+  },
+  "src/index/fts/fts_tokenizer.cpp::is_code_operator_char": {
+   "lines": 9,
+   "cc": 16
+  },
+  "src/index/fts/fts_tokenizer.cpp::parse_params": {
+   "lines": 82,
+   "cc": 38
+  },
+  "src/index/fts/fts_tokenizer.cpp::tokenize": {
+   "lines": 69,
+   "cc": 17
+  },
+  "src/index/index_files.cpp::bloom_value_width": {
+   "lines": 38,
+   "cc": 20
+  },
+  "src/index/index_search.cpp::decoded_bytes": {
+   "lines": 23,
+   "cc": 18
+  },
+  "src/index/index_search.cpp::match_window": {
+   "lines": 65,
+   "cc": 17
+  },
+  "src/index/index_search.cpp::predicate": {
+   "lines": 118,
+   "cc": 39
+  },
+  "src/index/index_search.cpp::prune_by_bounds": {
+   "lines": 143,
+   "cc": 51
+  },
+  "src/index/index_search.cpp::search_bitmap": {
+   "lines": 79,
+   "cc": 28
+  },
+  "src/index/index_search.cpp::search_bloomfilter": {
+   "lines": 120,
+   "cc": 39
+  },
+  "src/index/index_search.cpp::search_btree": {
+   "lines": 69,
+   "cc": 21
+  },
+  "src/index/index_search.cpp::search_btree_in": {
+   "lines": 91,
+   "cc": 28
+  },
+  "src/index/index_search.cpp::search_ngram": {
+   "lines": 112,
+   "cc": 28
+  },
+  "src/index/index_search.cpp::search_zonemap": {
+   "lines": 45,
+   "cc": 17
+  },
+  "src/index/scalar/scalar_index.cpp::create_scalar_index": {
+   "lines": 348,
+   "cc": 111
+  },
+  "src/index/scalar/scalar_index.cpp::dataset_list_indices": {
+   "lines": 83,
+   "cc": 25
+  },
+  "src/index/scalar/scalar_index.cpp::extract_json_values": {
+   "lines": 121,
+   "cc": 29
+  },
+  "src/index/scalar/scalar_index.cpp::gather": {
+   "lines": 130,
+   "cc": 34
+  },
+  "src/index/scalar/scalar_index.cpp::json_value_at": {
+   "lines": 51,
+   "cc": 17
+  },
+  "src/index/scalar/scalar_index.cpp::key_kind_of": {
+   "lines": 45,
+   "cc": 20
+  },
+  "src/index/scalar/scalar_index.cpp::sort_items": {
+   "lines": 71,
+   "cc": 11
+  },
+  "src/index/scalar/scalar_index.cpp::write_bloomfilter": {
+   "lines": 72,
+   "cc": 13
+  },
+  "src/index/scalar/scalar_index.cpp::zone_extrema_of": {
+   "lines": 70,
+   "cc": 10
+  },
+  "src/index/vector/hnsw_build.cpp::connect_stranded": {
+   "lines": 121,
+   "cc": 32
+  },
+  "src/index/vector/vector_index_build.cpp::adjust_partitions": {
+   "lines": 199,
+   "cc": 51
+  },
+  "src/index/vector/vector_index_build.cpp::assign": {
+   "lines": 62,
+   "cc": 15
+  },
+  "src/index/vector/vector_index_build.cpp::create_vector_index": {
+   "lines": 1023,
+   "cc": 288
+  },
+  "src/index/vector/vector_index_build.cpp::for_each": {
+   "lines": 71,
+   "cc": 16
+  },
+  "src/index/vector/vector_index_build.cpp::kmeans_flat": {
+   "lines": 61,
+   "cc": 16
+  },
+  "src/index/vector/vector_index_build.cpp::rq_pack_block": {
+   "lines": 53,
+   "cc": 18
+  },
+  "src/index/vector/vector_search.cpp::bool": {
+   "lines": 72,
+   "cc": 23
+  },
+  "src/index/vector/vector_search.cpp::dataset_nearest": {
+   "lines": 363,
+   "cc": 121
+  },
+  "src/index/vector/vector_search.cpp::decode_ivf": {
+   "lines": 50,
+   "cc": 18
+  },
+  "src/index/vector/vector_search.cpp::decode_tensor": {
+   "lines": 59,
+   "cc": 17
+  },
+  "src/index/vector/vector_search.cpp::flat_search": {
+   "lines": 74,
+   "cc": 24
+  },
+  "src/index/vector/vector_search.cpp::load_graph": {
+   "lines": 89,
+   "cc": 21
+  },
+  "src/index/vector/vector_search.cpp::load_ivf": {
+   "lines": 191,
+   "cc": 65
+  },
+  "src/index/vector/vector_search.cpp::load_rq_metadata": {
+   "lines": 61,
+   "cc": 29
+  },
+  "src/index/vector/vector_search.cpp::load_rq_partition": {
+   "lines": 61,
+   "cc": 18
+  },
+  "src/index/vector/vector_search.cpp::partition": {
+   "lines": 98,
+   "cc": 29
+  },
+  "src/index/vector/vector_search.cpp::pq_distances": {
+   "lines": 61,
+   "cc": 17
+  },
+  "src/index/vector/vector_search.cpp::probe_counts": {
+   "lines": 48,
+   "cc": 20
+  },
+  "src/index/vector/vector_search.cpp::rescore": {
+   "lines": 91,
+   "cc": 26
+  },
+  "src/index/vector/vector_search.cpp::rq_unpack_group": {
+   "lines": 78,
+   "cc": 24
+  },
+  "src/index/vector/vector_search.cpp::search_segment": {
+   "lines": 236,
+   "cc": 69
+  },
+  "src/io/external_blob.cpp::fetch_external_blob": {
+   "lines": 94,
+   "cc": 20
+  },
+  "src/scan/lance_table_reader.cpp::append_blob_v2_row": {
+   "lines": 118,
+   "cc": 38
+  },
+  "src/scan/lance_table_reader.cpp::append_column_value_at_row": {
+   "lines": 61,
+   "cc": 15
+  },
+  "src/scan/lance_table_reader.cpp::apply_fragment_overlays": {
+   "lines": 70,
+   "cc": 21
+  },
+  "src/scan/lance_table_reader.cpp::build_batch_from_schema": {
+   "lines": 465,
+   "cc": 127
+  },
+  "src/scan/lance_table_reader.cpp::fill_dictionary_column": {
+   "lines": 130,
+   "cc": 40
+  },
+  "src/scan/lance_table_reader.cpp::fill_nested_nodes": {
+   "lines": 119,
+   "cc": 35
+  },
+  "src/scan/lance_table_reader.cpp::filter_decoded_rows": {
+   "lines": 62,
+   "cc": 16
+  },
+  "src/scan/lance_table_reader.cpp::init_blob_schema": {
+   "lines": 61,
+   "cc": 15
+  },
+  "src/scan/lance_table_reader.cpp::init_schema_from_field": {
+   "lines": 173,
+   "cc": 48
+  },
+  "src/scan/lance_table_reader.cpp::null_column_values": {
+   "lines": 73,
+   "cc": 17
+  },
+  "src/scan/lance_table_reader.cpp::open_file_plan": {
+   "lines": 127,
+   "cc": 29
+  },
+  "src/scan/lance_table_reader.cpp::open_read_plan_from_manifest": {
+   "lines": 338,
+   "cc": 86
+  },
+  "src/scan/lance_table_reader.cpp::plan_morsels": {
+   "lines": 139,
+   "cc": 34
+  },
+  "src/scan/lance_table_reader.cpp::size#2": {
+   "lines": 80,
+   "cc": 27
+  },
+  "src/table/commit_conflicts.cpp::check_txn": {
+   "lines": 30,
+   "cc": 19
+  },
+  "src/table/commit_conflicts.cpp::create_index_check": {
+   "lines": 42,
+   "cc": 22
+  },
+  "src/table/commit_conflicts.cpp::delete_check": {
+   "lines": 28,
+   "cc": 18
+  },
+  "src/table/commit_conflicts.cpp::overwrite_check": {
+   "lines": 23,
+   "cc": 17
+  },
+  "src/table/commit_conflicts.cpp::rewrite_check": {
+   "lines": 34,
+   "cc": 21
+  },
+  "src/table/commit_conflicts.cpp::update_check": {
+   "lines": 34,
+   "cc": 20
+  },
+  "src/table/commit_conflicts.cpp::update_config_check": {
+   "lines": 27,
+   "cc": 19
+  },
+  "src/table/dataset_operation.cpp::decode_operation": {
+   "lines": 200,
+   "cc": 113
+  },
+  "src/table/dataset_refs.cpp::check_valid_branch": {
+   "lines": 42,
+   "cc": 17
+  },
+  "src/table/dataset_refs.cpp::deep_manifest": {
+   "lines": 70,
+   "cc": 19
+  },
+  "src/table/dataset_refs.cpp::delete_branch": {
+   "lines": 64,
+   "cc": 17
+  },
+  "src/table/dataset_refs.cpp::list_branches": {
+   "lines": 67,
+   "cc": 29
+  },
+  "src/table/dataset_refs.cpp::parse_duration": {
+   "lines": 55,
+   "cc": 16
+  },
+  "src/table/dataset_refs.cpp::protect_fork": {
+   "lines": 62,
+   "cc": 20
+  },
+  "src/table/dataset_refs.cpp::read_tag": {
+   "lines": 37,
+   "cc": 18
+  },
+  "src/table/dataset_refs.cpp::removable_kind": {
+   "lines": 71,
+   "cc": 24
+  },
+  "src/table/dataset_refs.cpp::shallow_manifest": {
+   "lines": 59,
+   "cc": 16
+  },
+  "src/table/dataset_transaction.cpp::apply_operation": {
+   "lines": 362,
+   "cc": 102
+  },
+  "src/table/dataset_transaction.cpp::data_replacement": {
+   "lines": 95,
+   "cc": 26
+  },
+  "src/table/dataset_transaction.cpp::merge_valid": {
+   "lines": 63,
+   "cc": 14
+  },
+  "src/table/dataset_transaction.cpp::rebase_operation": {
+   "lines": 65,
+   "cc": 22
+  },
+  "src/table/deletion_vector.cpp::materialize_ipc_buffer": {
+   "lines": 69,
+   "cc": 15
+  },
+  "src/table/deletion_vector.cpp::parse_arrow_ipc_uint32_column": {
+   "lines": 215,
+   "cc": 47
+  },
+  "src/table/deletion_vector.cpp::parse_roaring_bitmap": {
+   "lines": 212,
+   "cc": 37
+  },
+  "src/table/deletion_vector.cpp::write_deletion_file": {
+   "lines": 102,
+   "cc": 19
+  },
+  "src/table/frag_reuse.cpp::build_step": {
+   "lines": 65,
+   "cc": 15
+  },
+  "src/table/frag_reuse.cpp::fragment_reuse_index_entry": {
+   "lines": 71,
+   "cc": 14
+  },
+  "src/table/frag_reuse.cpp::from_details": {
+   "lines": 71,
+   "cc": 24
+  },
+  "src/table/manifest_writer.cpp::commit_dataset_version_once": {
+   "lines": 162,
+   "cc": 51
+  },
+  "src/table/manifest_writer.cpp::publish_manifest": {
+   "lines": 104,
+   "cc": 16
+  },
+  "src/table/overlays.cpp::decode_overlay": {
+   "lines": 44,
+   "cc": 19
+  },
+  "src/table/row_ids.cpp::decode_encoded_array": {
+   "lines": 53,
+   "cc": 19
+  },
+  "src/table/row_ids.cpp::decode_segment": {
+   "lines": 82,
+   "cc": 31
+  },
+  "src/table/row_ids.cpp::encode_segment": {
+   "lines": 73,
+   "cc": 19
+  },
+  "src/table/row_ids.cpp::resolve_row_ids": {
+   "lines": 65,
+   "cc": 20
+  },
+  "src/table/transaction_file.cpp::operation": {
+   "lines": 232,
+   "cc": 77
+  }
+ }
+}

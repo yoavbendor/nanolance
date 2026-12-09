@@ -1,0 +1,54 @@
+# Cheap checks on every PR: the code-size ratchet, docs snippets = compiled code, the docs site build,
+# and the AI eval's reference solutions.
+# pages.yml builds the site only on main, so a broken link used to surface after the merge.
+name: hygiene
+
+on:
+  push:
+    # Branches other than main run through pull_request only, so a PR push is not checked twice.
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  metrics:
+    name: size ratchet & doc snippets
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      # No new function over 60 lines or complexity 15; listed ones may not grow (tools/metrics.py).
+      - run: python3 tools/metrics.py --check
+      - run: python3 tools/metrics.py --top 5
+      # Every C++ block in README.md and docs/ equals its region of tests/recipes.cpp (run by ctest).
+      - run: python3 tools/check_snippets.py
+      # Every header in include/nanolance/ is classified in docs/HEADERS.md; nanolance.hpp has the public ones.
+      - run: python3 tools/check_headers.py
+
+  docs:
+    name: docs site builds (mkdocs --strict)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install --upgrade mkdocs-material
+      - name: build exactly as pages.yml does
+        run: |
+          sed "s|](docs/|](|g" AGENTS.md > docs/agents.md  # its docs/ links, relative to docs/
+          cp bench/linux-ci-results.md docs/bench-write-read.md
+          cp bench/read_parity_results.md docs/bench-trusted-parity.md
+          mkdocs build --strict
+
+  eval-reference:
+    name: AI benchmark reference solutions (eval/README.md)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake ninja-build g++-13
+      # Builds nanolance once as a subproject (NANOLANCE_FETCH_DEPS=ON), then each task's checker.
+      - run: CXX=g++-13 CC=gcc-13 python3 eval/run.py --work "$RUNNER_TEMP/nl_eval"

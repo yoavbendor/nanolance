@@ -290,7 +290,7 @@ def test_approx_modes_with_filters_and_deletions(lance, variants, tmp_path, mode
     shutil.copytree(path, copy)
     lance.dataset(copy).delete("id IN (7, 8, 9) OR g = 2")
     # Explicit nprobes: pylance's adaptive count (minimum_nprobes 1, no maximum) differs from nanolance's
-    # once rows are deleted (see the R1c outcome in docs/tasks/IVF_RQ.md), in every mode, not only these.
+    # once rows are deleted (see the R1c outcome in notes/tasks/IVF_RQ.md), in every mode, not only these.
     for k in (1, 10, 100):
         for nprobes in (1, 16):
             nearest = {"column": "vec", "q": q, "k": k, "nprobes": nprobes, "approx_mode": mode}

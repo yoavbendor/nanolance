@@ -15,6 +15,9 @@ import argparse
 import sys
 from pathlib import Path
 
+# docs/LAYERS.md is published by MkDocs, where ../src/ is outside the site: link the READMEs on GitHub.
+SRC_URL = "https://github.com/yoavbendor/nanolance/blob/main/src"
+
 import check_layers
 
 HERE = Path(__file__).resolve().parent
@@ -87,7 +90,7 @@ def layers_md(layout, names, uses, used_by):
     for name in top_first:
         description = what[name].replace("|", "\\|")
         out.append(
-            f"| {number[name]} | [{name}](../src/{dirs[name]}/README.md) | {description} "
+            f"| {number[name]} | [{name}]({SRC_URL}/{dirs[name]}/README.md) | {description} "
             f"| {listed(names, uses[name])} | {listed(names, used_by[name])} |")
     out += ["", "```mermaid", "graph TD"]
     for name in top_first:

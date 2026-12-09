@@ -1,6 +1,6 @@
 """Float columns take the integer layouts on their raw bits (W1s): a float64 dictionary, RLE over values or indices, and
 InlineBitpacking for values whose sign bit is clear, as pylance 12 writes them. Measured layouts are in
-docs/tasks/SPEC_GAPS.md ("Measured for W1s"). Floats are compared bit for bit: NaN payloads and -0.0 survive."""
+notes/tasks/SPEC_GAPS.md ("Measured for W1s"). Floats are compared bit for bit: NaN payloads and -0.0 survive."""
 
 from __future__ import annotations
 

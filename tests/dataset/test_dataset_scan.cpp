@@ -236,15 +236,17 @@ void test_version_fragments_and_projection(const std::filesystem::path& path) {
     Scan with_addr;
     require(scan_ok(path, addresses, with_addr, error), "row address scan: " + error);
     require(with_addr.schema.n_children == 2, "with_row_address adds one column after the data columns");
-    const ArrowArray& addr = *with_addr.batches.front().children[1];
-    require(addr.length == kRowsPerFragment, "the first batch holds one fragment");
-    const auto* a = static_cast<const std::uint64_t*>(addr.buffers[1]) + addr.offset;
-    require(a[0] == 0 && a[kRowsPerFragment - 1] == kRowsPerFragment - 1,
+    // Every batch, in order: a fragment may come back as several batches (AGENTS.md 6a).
+    std::vector<std::uint64_t> all;
+    for (const ArrowArray& batch : with_addr.batches) {
+        const ArrowArray& addr = *batch.children[1];
+        const auto* a = static_cast<const std::uint64_t*>(addr.buffers[1]) + addr.offset + batch.offset;
+        all.insert(all.end(), a, a + batch.length);
+    }
+    require(all.size() == 4 * kRowsPerFragment, "every row has an address");
+    require(all[0] == 0 && all[kRowsPerFragment - 1] == kRowsPerFragment - 1,
             "fragment 0's row addresses must be 0 .. 499");
-    const ArrowArray& last_batch = with_addr.batches.back();
-    const auto* b = static_cast<const std::uint64_t*>(last_batch.children[1]->buffers[1]) +
-                    last_batch.children[1]->offset;
-    require(b[0] == (std::uint64_t{3} << 32), "fragment 3's first row address is 3 << 32");
+    require(all[3 * kRowsPerFragment] == (std::uint64_t{3} << 32), "fragment 3's first row address is 3 << 32");
 }
 
 void test_filter_and_index_default(const std::filesystem::path& path) {

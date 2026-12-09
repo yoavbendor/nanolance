@@ -1,6 +1,6 @@
 """Fixed-width FullZip pages: Lance 12's 256-byte rule, lance-encoding:structural-encoding, and their reads.
 
-What pylance 12.0.0 writes (measured with `build/nlance-pagelayout`, docs/tasks/SPEC_GAPS.md "Measured for
+What pylance 12.0.0 writes (measured with `build/nlance-pagelayout`, notes/tasks/SPEC_GAPS.md "Measured for
 W1i"): a fixed-width value of 256 bytes or more is FullZip, a narrower one mini-block; the structural option
 overrides that. A wide fixed_size_list is `FullZip{values=FixedSizeList{NxFlat(b)}}`, a fixed_size_binary
 `FullZip{values=Flat(b)}`, with `def_bits=1` when rows are null. Pylance's page split is not reproduced: pylance
@@ -166,7 +166,7 @@ def test_unknown_structural_encoding_is_refused(tmp_path):
 
 def test_fullzip_on_a_bool_column_is_refused_until_nanolance_writes_it(tmp_path):
     # pylance 12 writes a bool column as FullZip{Flat(8)} when asked; nanolance keeps bools bit-packed and says so
-    # by name instead of writing another layout (docs/tasks/SPEC_GAPS.md, "Measured for W1i": left).
+    # by name instead of writing another layout (notes/tasks/SPEC_GAPS.md, "Measured for W1i": left).
     arr = pa.array(np.arange(ROWS) % 2 == 0)
     with pytest.raises(Exception, match="not written yet"):
         nl_write_dataset(_table(arr, "fullzip"), str(tmp_path / "nl.lance"))

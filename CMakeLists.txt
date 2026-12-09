@@ -126,9 +126,15 @@ include(FetchContent)
 # NANOLANCE_GIT_BASE and NANOLANCE_GIT_URL_*: where the dependencies below are cloned from (GitHub, or a mirror).
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/NanolanceDeps.cmake")
 
+# Fetch nanoarrow, zstd and CLI11 when they are missing. A standalone build always does. Embedded with
+# add_subdirectory, nanolance skips itself when its parent does not provide them, unless the parent sets
+# NANOLANCE_FETCH_DEPS=ON.
+option(NANOLANCE_FETCH_DEPS "Fetch nanoarrow, zstd and CLI11 when the parent project does not provide them"
+       ${NANOLANCE_STANDALONE})
+
 # --- nanoarrow ---
 if(NOT TARGET nanoarrow_static OR NOT DEFINED nanoarrow_SOURCE_DIR)
-    if(NOT NANOLANCE_STANDALONE)
+    if(NOT NANOLANCE_FETCH_DEPS)
         message(STATUS "nanolance: skipped (nanoarrow IPC targets missing)")
         return()
     endif()
@@ -176,7 +182,7 @@ else()
     endif()
 endif()
 
-if(NOT NANOLANCE_ZSTD_TARGET AND NANOLANCE_STANDALONE)
+if(NOT NANOLANCE_ZSTD_TARGET AND NANOLANCE_FETCH_DEPS)
     set(ZSTD_BUILD_PROGRAMS OFF CACHE BOOL "" FORCE)
     set(ZSTD_BUILD_TESTS OFF CACHE BOOL "" FORCE)
     FetchContent_Declare(_nanolance_zstd
@@ -206,7 +212,7 @@ endif()
 # --- CLI11 (tools only) ---
 if(NANOLANCE_BUILD_TOOLS)
     if(NOT TARGET CLI11::CLI11)
-        if(NOT NANOLANCE_STANDALONE)
+        if(NOT NANOLANCE_FETCH_DEPS)
             message(FATAL_ERROR "nanolance: CLI11::CLI11 missing; set NANOLANCE_BUILD_TOOLS=OFF or add CLI11 to parent")
         endif()
         FetchContent_Declare(_nanolance_cli11
@@ -370,6 +376,7 @@ add_library(nanolance STATIC
     src/encoding/lance_v20_decoder.cpp
     src/encoding/blob_v2_layout.cpp
     src/scan/lance_table_reader.cpp
+    src/scan/read_result.cpp
     src/base/parallel.cpp
     src/encoding/repdef.cpp
     src/api/nano_lance_table_reader_c.cpp
@@ -837,6 +844,19 @@ add_executable(nano_lance_lz4_block_test tests/encoding/test_lz4_block.cpp)
 target_link_libraries(nano_lance_lz4_block_test PRIVATE nanolance)
 target_compile_features(nano_lance_lz4_block_test PRIVATE cxx_std_20)
 
+# The public C++ API, pinned: fails to compile when a documented name or signature changes.
+add_executable(nano_lance_api_surface_test tests/api/api_surface.cpp)
+target_compile_features(nano_lance_api_surface_test PRIVATE cxx_std_20)
+target_link_libraries(nano_lance_api_surface_test PRIVATE nanolance)
+add_test(NAME nano_lance_api_surface COMMAND $<TARGET_FILE:nano_lance_api_surface_test>)
+set_tests_properties(nano_lance_api_surface PROPERTIES LABELS smoke)
+
+# The C++ recipes in docs/RECIPES.md, compiled and run (tools/check_snippets.py keeps the docs equal).
+add_executable(nano_lance_recipes_test tests/recipes.cpp)
+target_compile_features(nano_lance_recipes_test PRIVATE cxx_std_20)
+target_link_libraries(nano_lance_recipes_test PRIVATE nanolance)
+add_test(NAME nano_lance_recipes COMMAND $<TARGET_FILE:nano_lance_recipes_test> "${CMAKE_CURRENT_BINARY_DIR}/recipes_tmp")
+set_tests_properties(nano_lance_recipes PROPERTIES LABELS smoke)
 add_executable(nano_lance_readme_quickstart_test tests/test_readme_quickstart.c)
 target_link_libraries(nano_lance_readme_quickstart_test PRIVATE nanolance)
 set_property(TARGET nano_lance_readme_quickstart_test PROPERTY C_STANDARD 99)
@@ -998,6 +1018,10 @@ target_link_libraries(nano_lance_frag_reuse_test PRIVATE nanolance)
 add_executable(nano_lance_lance_table_reader_test tests/scan/test_lance_table_reader.cpp)
 target_compile_features(nano_lance_lance_table_reader_test PRIVATE cxx_std_20)
 target_link_libraries(nano_lance_lance_table_reader_test PRIVATE nanolance)
+
+add_executable(nano_lance_read_result_test tests/scan/test_read_result.cpp)
+target_compile_features(nano_lance_read_result_test PRIVATE cxx_std_20)
+target_link_libraries(nano_lance_read_result_test PRIVATE nanolance)
 
 add_executable(nano_lance_write_session_test tests/dataset/test_write_session.cpp)
 target_compile_features(nano_lance_write_session_test PRIVATE cxx_std_20)
@@ -1372,6 +1396,7 @@ set_tests_properties(nano_lance_mem_wal PROPERTIES LABELS "smoke")
 add_test(NAME nano_lance_frag_reuse COMMAND $<TARGET_FILE:nano_lance_frag_reuse_test>)
 set_tests_properties(nano_lance_frag_reuse PROPERTIES LABELS "smoke")
 add_test(NAME nano_lance_lance_table_reader COMMAND $<TARGET_FILE:nano_lance_lance_table_reader_test>)
+add_test(NAME nano_lance_read_result COMMAND $<TARGET_FILE:nano_lance_read_result_test>)
 set_tests_properties(nano_lance_lance_table_reader PROPERTIES LABELS "smoke")
 add_test(NAME nano_lance_write_session COMMAND $<TARGET_FILE:nano_lance_write_session_test>)
 set_tests_properties(nano_lance_write_session PROPERTIES LABELS "smoke")
@@ -1559,6 +1584,8 @@ foreach(_nl_layer_dir IN ITEMS base io arrow encoding file table expr scan index
 endforeach()
 # One example per layer (examples/layers/): built and run as tests, labelled example and layer:<layer>.
 include("${CMAKE_CURRENT_SOURCE_DIR}/examples/layers/examples.cmake")
+# Task-shaped examples (examples/tasks/): one per common job, public headers only.
+include("${CMAKE_CURRENT_SOURCE_DIR}/examples/tasks/examples.cmake")
 # Layer benchmarks (bench/<layer>/): built, and run with --quick as tests labelled bench and bench:<layer>.
 include("${CMAKE_CURRENT_SOURCE_DIR}/bench/layers.cmake")
 

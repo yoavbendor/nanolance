@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Yoav Bendor
-"""``LanceDataset.sql``: one SELECT over one dataset (docs/tasks/SQL_SURFACE.md, S2).
+"""``LanceDataset.sql``: one SELECT over one dataset (notes/tasks/SQL_SURFACE.md, S2).
 
 Statements: ``SELECT <items> FROM <table> [WHERE <expr>] [ORDER BY <name> [ASC|DESC] [NULLS FIRST|LAST],
 ...] [LIMIT n] [OFFSET n]``, and ``SELECT count(*) [AS name] FROM <table> [WHERE <expr>]``. The select

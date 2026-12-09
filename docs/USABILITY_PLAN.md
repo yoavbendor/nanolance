@@ -63,11 +63,11 @@ By directory, the functions over the limits are in `src/index` (81), `src/encodi
 In nanom, the AI baseline was taken after the first docs changes, so their effect was never
 measured. Here the baseline comes first.
 
-- [ ] **Metrics ratchet.**
+- [x] **Metrics ratchet.** Done: `tools/metrics.py`, `tools/metrics_budget.json` (334), CI `hygiene.yml`.
   - Give nanom's `tools/metrics.py` a root argument (or copy it), and run it on `include/` + `src/`.
   - Record today's 334 over-limit functions in `tools/metrics_budget.json`; that list may only shrink.
   - Add a CI step: no new function over 60 lines or complexity 15.
-- [ ] **AI first-try eval** (`eval/`, the same harness as nanom). About 10 tasks, each with a
+- [x] **AI first-try eval** (`eval/`, the same harness as nanom). About 10 tasks, each with a
   reference solution and a checking test:
   - write a table with external-blob rows;
   - read it back with a filter and a projection;
@@ -82,45 +82,66 @@ measured. Here the baseline comes first.
 
   One fresh agent per task gets the repository without `eval/` and `.git`, and no compiler for
   attempt 1.
-- [ ] **Publish the baseline score** under `eval/runs/<date>-baseline/`, before any Phase 1 change.
+
+  **Done** 2026-12-08: 15 tasks, checks and reference solutions; `python3 eval/run.py`; CI runs the references (`hygiene.yml`).
+- [x] **Publish the baseline score** under `eval/runs/<date>-baseline/`, before any Phase 1 change.
+  Done 2026-12-08: `eval/runs/2026-12-08-baseline/`: 15/15 pass on attempt 1, 13/15 use the intended API, 7.5 tool calls per task; the gaps are in its `NOTES.md`.
 
 ## Phase 1: docs people and agents can trust
 
 - [x] Fix the site build first (done 2026-12-08, links now point at GitHub): make the `LAYERS.md` links to `src/*/README.md` point at GitHub
   URLs, or copy those READMEs in at build time the way `pages.yml` copies `AGENTS.md`.
-- [ ] Move working notes out of the published docs (to `docs/archive/` or `notes/`, kept out of
+- [x] Move working notes out of the published docs (to `docs/archive/` or `notes/`, kept out of
   `llms.txt`):
   - `NEXT_WEEK.md`, `STATUS_*.md`, `PROGRESS.md`
   - `tasks/`
   - `*_plan.md` and `*_notes.md`, except the ones the site links to on purpose
 
   Fold anything still true into the current pages.
-- [ ] Split `AGENTS.md`:
+
+  Done 2026-12-08: moved to `notes/` (not `docs/archive/`, so `docs/` is all user-facing); every path that cited them was rewritten.
+- [x] Split `AGENTS.md`:
   - **`AGENTS.md`** becomes the contributor guide: what is where, how to build and test, the rules,
     adding an encoding (today's §7), and CI. Add `CLAUDE.md` containing `@AGENTS.md`.
   - **`docs/USING.md`** (or `getting-started.md`) gets the user content: API lifecycle, compression
     table, data model, interop check. The "what changed" list moves to a changelog.
-- [ ] Compiled snippets:
+
+  **Done** 2026-12-09: `AGENTS.md` is the contributor guide (what is where, build and test, rules) and `CLAUDE.md` holds `@AGENTS.md`; the user content is in `docs/USING.md`; the "what changed" list is `CHANGELOG.md`.
+- [x] Compiled snippets:
   - Every C, C++ and Python block in the README, `docs/` and the user guide becomes a region of a
     source file that is compiled and run (`tests/recipes.cpp`, `tests/recipes.py`).
   - A `check_snippets.py` CI step (nanom has one) fails when a block drifts from its source.
-- [ ] Shorten the README (363 lines) to what nanolance is, one quick start per language, where to
+
+  **Done** 2026-12-09: `tests/recipes.cpp` (ctest `nano_lance_recipes`) holds every C++ block in the README and `docs/`; `tools/check_snippets.py` runs in `hygiene.yml`. Python blocks are still plain: they show pylance's API, which the pylance suite covers.
+- [x] Shorten the README (363 lines) to what nanolance is, one quick start per language, where to
   go next, and the safety and interop claims with links.
-- [ ] Add `GOTCHAS.md` and `RECIPES.md`, task-shaped and built from the eval tasks and the "Things
+
+  **Done** 2026-12-09: 363 to 271 lines: types, configuration, build options and testing moved to `docs/TYPES.md`, `docs/CONFIGURATION.md`, `docs/USING.md` and `AGENTS.md`; a "Where to go next" table.
+- [x] Add `GOTCHAS.md` and `RECIPES.md`, task-shaped and built from the eval tasks and the "Things
   to know" section.
-- [ ] Have `tools/gen_llms.py` generate `llms-full.txt`, as nanom does.
+
+  **Done** 2026-12-09: both in `docs/`, from the eval tasks and the baseline notes; the headers now say who owns a written batch, that search results are row addresses, and what a delete matching nothing does.
+- [x] Have `tools/gen_llms.py` generate `llms-full.txt`, as nanom does.
+
+  **Done** 2026-12-09: `tools/gen_llms.py`; the Pages workflow publishes `llms-full.txt` beside `llms.txt`.
 
 ## Phase 2: a clear public API
 
-- [ ] Decide which of the 66 headers in `include/nanolance/` are public.
+- [x] Decide which of the 66 headers in `include/nanolance/` are public.
   - Public: the C ABI (`nano_lance_writer.h`, `nano_lance_reader.h`), `lance_table_reader.hpp`,
     `writer.hpp`, `dataset.hpp`, and whatever else examples and bindings need.
   - Internal (`writer_internal.hpp`, encoders, kernels, caches): move to `src/` or
     `include/nanolance/detail/`. Leave a forwarding header wherever a downstream project includes
     the old path.
-- [ ] Add `docs/HEADERS.md`, one row per public header.
-- [ ] Add `tests/api/api_surface.cpp` to pin the public names and signatures. It must fail to
+
+  **Done** 2026-12-09: 16 public, 27 extension, 24 internal, in `docs/HEADERS.md`, with `nanolance/nanolance.hpp` as the one include for the public API. Nothing was moved: the bindings, lance-c and the tools include 21 of the extension and internal headers, and the docs already steer users to the public tier, so a move would churn every include for no gain to a user. `tools/check_headers.py` (CI) keeps every new header classified.
+- [x] Add `docs/HEADERS.md`, one row per public header.
+
+  **Done** 2026-12-09: one row per header with its tier.
+- [x] Add `tests/api/api_surface.cpp` to pin the public names and signatures. It must fail to
   compile when one changes.
+
+  **Done** 2026-12-09: every documented function as a pointer of its exact type, the `Writer` members, and the option and result fields the docs use (ctest `nano_lance_api_surface`).
 
 ## Phase 3: split the largest functions
 
@@ -139,11 +160,51 @@ Each split must show:
 A function that is long on purpose (a dispatch table, a state machine) can stay, with a one-line
 reason in the budget file.
 
+Progress:
+
+- [x] 2026-12-09 `cleanup_old_versions` (`src/table/dataset_refs.cpp`, 308 lines, cc 90): now 50 lines
+  of named steps (policy check, branch and tags, fork protection, manifest walk, file listing per
+  store, removal). Off the read and write paths, so no benchmark applies; checked with every Python
+  test file that runs a cleanup, S3 included (moto, as in CI): 375 passed before and after, none
+  skipped. Budget 334 → 333.
+- [x] 2026-12-09 `build_nested_page` (`src/file/data_file_writer.cpp`, 269 lines, cc 81): a 30-line
+  function over named steps (plan the page: dictionary, FSST, element validity; reserve the payload;
+  per chunk: level span, element bits, header and buffers, repetition-index entry; the descriptor).
+  Same output: 50 shapes (the encoding matrix plus 14 nested ones) x 3 write modes, every data file
+  byte-identical before and after; each branch shown to be reached by breaking it and seeing the
+  hashes of exactly its shapes change (FSST 11, element validity 3, repetition index 42, page and
+  Arrow dictionaries 9). Interop: 15 nested-write pytest files against pylance, 650 passed, none
+  skipped. Cost: callgrind inside the function on 4 x 200k-row nested writes, 271.3 M → 272.0 M
+  instructions (+0.26%). Budget 333 → 332.
+- [x] 2026-12-09 `classify_from_descriptor` (`src/encoding/lance_column_decoder.cpp`, 323 lines,
+  cc 89): a 20-line function over named classifiers (other layouts, chunk shape, dictionary, general
+  compression, FSST, RLE, flat, fixed-size lists). Same reads: 250 datasets (the writer corpus in 3
+  modes plus 100 written by pylance), every table's Arrow IPC hash and every error text identical
+  before and after; each classifier shown to be reached by breaking it (byte-stream-split 17, FSST 18,
+  fixed-width dictionary 11, RLE 10, nested fixed-size lists 5, dictionary index widths 40,
+  dictionary schemes 12, boolean fixed-size lists 8). Full pytest 5431 passed, 24 skipped (optional
+  dependencies); the read tests again under 8 threads and 1 KiB morsels, 712 passed. The classifier
+  runs once per column, so it is off the per-row path. Budget 332 → 331.
+  Found on the way: `tests/dataset/test_dataset_scan.cpp` assumed one batch per fragment and failed
+  under the stress settings (before this change too); it now checks row addresses over every batch.
+- [x] 2026-12-09 `commit_pending` (`src/dataset/write_session.cpp`, 432 lines, cc 132): a 35-line
+  function over named steps (check the state, create the directories, the blob schema, tag the
+  encodings, gather the columns, choose each column's structural encoding: constant, 128-bit
+  dictionary, integers and floats, strings; write and commit). Same output: the 150 records of the
+  writer corpus, plus 276 new records reaching what the encoding matrix does not (RLE without a
+  dictionary, incompressible integers, 64- and 128-bit and float dictionaries, the caller's own
+  `lance-encoding:compression`, the encoding knobs and their refusals), every data file and error text
+  identical; a C API probe of declared encodings (84 cases, the four type refusals included) identical.
+  Each branch shown to be reached by breaking it (own codec on strings 12, 128-bit dictionary 22,
+  bss-zstd skip 9, incompressible integers 12, RLE 23, encoding knobs 30, own codec with nulls 4,
+  constant 6, float bitpacking 1, dictionary+RLE 4, FSST 8). Full pytest 5407 passed, 24 skipped
+  (optional dependencies); ctest 187 normally and under the stress settings. Budget 331 → 330.
+
 ## Phase 4: examples that check themselves
 
 There are 4 example programs today (`fuselance`, `layers`, `ndjson2lance`, `pcapng2lance`).
 
-- [ ] Add about 8 small, task-shaped examples. Each must check its own result and be run by ctest:
+- [x] Add about 8 small, task-shaped examples. Each must check its own result and be run by ctest:
   - external blobs;
   - filtered read;
   - append and time travel;
@@ -152,15 +213,28 @@ There are 4 example programs today (`fuselance`, `layers`, `ndjson2lance`, `pcap
   - a scalar index;
   - Arrow C stream in and out;
   - reading untrusted files safely.
-- [ ] Add `examples/README.md` with one line per example, linked from the README and the recipes.
+
+  Done 2026-12-09: `examples/tasks/`, ctest label `example`. Writing them found a real trap: a scan
+  returns the projected columns in the dataset's schema order, not the order of
+  `LanceScanRequest::columns`, and the docs said otherwise. Fixed in the header comment, USING.md,
+  GOTCHAS.md and the recipes (which now find columns by name and pin the order with a check).
+- [x] Add `examples/README.md` with one line per example, linked from the README and the recipes.
 
 ## Phase 5: rerun the eval and publish
 
-- [ ] Rerun the Phase 0 tasks on the new docs. Use the same model, then a second model family.
-- [ ] Turn every failure into a docs fix, or a library fix if the API invited the mistake (as
+- [x] Rerun the Phase 0 tasks on the new docs. Use the same model, then a second model family.
+  Same model done 2026-12-09 ([eval/runs/2026-12-09-after](https://github.com/yoavbendor/nanolance/blob/main/eval/runs/2026-12-09-after/results.md)):
+  15/15 pass, intended API 15/15 (was 13/15), 6.6 tool calls (was 7.5), 14 of 15 answers from
+  RECIPES.md. A second model family is still to do.
+- [x] Turn every failure into a docs fix, or a library fix if the API invited the mistake (as
   `NANOM_DESCRIBE` in a namespace did in nanom).
-- [ ] Publish the baseline and final scores in `eval/README.md` and the README.
-- [ ] Add 5 harder tasks so the score is not at its ceiling.
+  No answer failed; the gaps the agents named are fixed in the docs (RECIPES.md now defines the
+  column helper it uses and links the whole external-payloads task). The library fix: every answer
+  wrote its own nanoarrow loop to read one column, so `nano_lance::ReadResult` (`read_result.hpp`)
+  now owns a read's result and reads a column by name; the recipes and examples use it.
+- [x] Publish the baseline and final scores in `eval/README.md` and the README.
+- [x] Add 5 harder tasks so the score is not at its ceiling.
+  Done 2026-12-08: tasks 11–15 (upsert, compact, vector index, computed column, restore). The baseline still passed them all, so the plan now judges docs changes by intended-API use and tool calls (`eval/README.md`).
 - [ ] One human check: a C++ developer new to nanolance gets the README and one task. Time it and
   note where they get stuck.
 

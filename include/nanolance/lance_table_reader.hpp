@@ -113,7 +113,8 @@ bool decode_row_addr_treemap(const std::uint8_t* data, std::size_t size, RowAddr
 
 struct LanceScanRequest {
     /// Top-level columns to read (their children come along). Null reads every column; an empty list
-    /// reads none, which is only useful with a row id column.
+    /// reads none, which is only useful with a row id column. The result keeps the dataset's schema
+    /// order, not the order of this list: find a column by `schema.children[i]->name`.
     const std::vector<std::string>* columns = nullptr;
     /// Logical rows (deleted rows not counted) over the fragments read.
     LanceRowRange range;
@@ -278,7 +279,7 @@ bool lance_table_count_rows(const std::filesystem::path& dataset_path, std::uint
 /// What this buys, stated precisely because the plan originally overstated it: **larger-than-memory
 /// datasets and time-to-first-batch**. It does NOT halve peak memory on an ordinary single-fragment
 /// dataset -- there is only one batch there either way. (The 2x peak that used to cost was inside a
-/// single fragment's decode and is gone independently; see docs/PROGRESS.md.)
+/// single fragment's decode and is gone independently; see notes/PROGRESS.md.)
 ///
 /// Usage:
 ///

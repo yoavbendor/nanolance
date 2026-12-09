@@ -48,7 +48,7 @@ FILES = {
               "dataset_refs.cpp", "frag_reuse.cpp", "index_maintenance.cpp", "index_location.hpp",
               "index_location.cpp"],
     "expr": ["expr.cpp"],
-    "scan": ["lance_table_reader.cpp"],
+    "scan": ["lance_table_reader.cpp", "read_result.cpp"],
     "index": ["segment.hpp", "index_files.cpp", "index_files.hpp", "index_search.cpp",
               "scalar/scalar_index.cpp", "scalar/bloom_filter.cpp", "scalar/scalar_segment.hpp",
               "fts/fts_tokenizer.cpp", "fts/fts_jieba.cpp", "fts/fts_jieba_hmm_data.inc", "fts/fts_lindera.cpp",
@@ -77,12 +77,12 @@ HEADERS = {
               "dataset_commit", "dataset_transaction", "mem_wal", "dataset_refs", "frag_reuse",
               "index_maintenance", "commit_backoff"],
     "expr": ["expr"],
-    "scan": ["lance_table_reader"],
+    "scan": ["lance_table_reader", "read_result"],
     "index": ["index_search", "scalar_index", "bloom_filter", "fts_tokenizer", "fts_lindera", "fts_search", "fts_index_build",
               "vector_search", "vector_index_build"],
     "dataset": ["dataset", "dataset_ops", "dataset_stitcher", "index_optimize", "index_segments"],
     "api": ["writer", "writer_internal", "typed_writer", "nano_lance_reader", "nano_lance_writer", "nano_lance_external_blob",
-            "lance_c"],
+            "lance_c", "nanolance"],
 }
 
 
