@@ -65,7 +65,11 @@ nav:
   - Home: index.md
   - Memory safety & Rust reviewers: SAFETY.md
   - Getting started: getting-started.md
-  - AI agent integration: agents.md
+  - User guide: USING.md
+  - Recipes: RECIPES.md
+  - Gotchas: GOTCHAS.md
+  - Types: TYPES.md
+  - Configuration: CONFIGURATION.md
   - Benchmarks:
       - Overview: bench.md
       - Write/read vs Parquet & Rust lance: bench-write-read.md
@@ -73,6 +77,7 @@ nav:
   - Roadmap & review: OPTIMIZATION_PLAN.md
   - Usability plan: USABILITY_PLAN.md
   - Internals:
+      - Working on nanolance (AGENTS.md): agents.md
       - Layers: LAYERS.md
       - S3 reader notes: s3_reader_notes.md
       - Disk LRU block cache: disk-lru-block-cache.md

@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0
  * Copyright (c) 2026 Yoav Bendor
  *
- * The C quick start from README.md / AGENTS.md / docs, compiled and run verbatim.
+ * The C quick start from README.md / docs (getting-started.md, USING.md), compiled and run verbatim.
  *
  * Two things rot independently and both mislead a first-time user: the snippet itself (a renamed
  * function, a setter that no longer exists, an option that must move), and the claim that the C API

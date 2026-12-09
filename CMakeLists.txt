@@ -843,6 +843,12 @@ add_executable(nano_lance_lz4_block_test tests/encoding/test_lz4_block.cpp)
 target_link_libraries(nano_lance_lz4_block_test PRIVATE nanolance)
 target_compile_features(nano_lance_lz4_block_test PRIVATE cxx_std_20)
 
+# The C++ recipes in docs/RECIPES.md, compiled and run (tools/check_snippets.py keeps the docs equal).
+add_executable(nano_lance_recipes_test tests/recipes.cpp)
+target_compile_features(nano_lance_recipes_test PRIVATE cxx_std_20)
+target_link_libraries(nano_lance_recipes_test PRIVATE nanolance)
+add_test(NAME nano_lance_recipes COMMAND $<TARGET_FILE:nano_lance_recipes_test> "${CMAKE_CURRENT_BINARY_DIR}/recipes_tmp")
+set_tests_properties(nano_lance_recipes PROPERTIES LABELS smoke)
 add_executable(nano_lance_readme_quickstart_test tests/test_readme_quickstart.c)
 target_link_libraries(nano_lance_readme_quickstart_test PRIVATE nanolance)
 set_property(TARGET nano_lance_readme_quickstart_test PROPERTY C_STANDARD 99)

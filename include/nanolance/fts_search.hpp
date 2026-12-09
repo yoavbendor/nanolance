@@ -90,7 +90,9 @@ struct FtsSearchRequest {
 };
 
 struct FtsSearchResult {
-    std::vector<std::uint64_t> row_ids;  // row addresses, best first (ties by row id)
+    /// Row addresses (fragment id << 32 | offset), best first (ties by row id); not a column of yours.
+    /// lance_dataset_take_rows (addresses sorted ascending) reads the rows' columns: docs/RECIPES.md.
+    std::vector<std::uint64_t> row_ids;
     std::vector<float> scores;           // BM25
     /// With a list-element index: the element (its position in the list) of each hit; empty otherwise.
     bool has_doc_indices = false;        // list-element documents were searched: doc_indices has one per hit

@@ -78,14 +78,54 @@ or `nano_lance_table_read_dataset` / `nano_lance_table_read_dataset_ex` (C ABI,
 [`nano_lance_reader.h`](https://github.com/yoavbendor/nanolance/blob/main/include/nanolance/nano_lance_reader.h)) — the
 `_ex` variant takes an explicit `trusted_input` flag (see [Memory safety](SAFETY.md)).
 
+## Quick start (C++)
+
+<!-- snippet: tests/recipes.cpp#write -->
+```cpp
+ArrowArray batch{};
+ArrowSchema schema{};
+if (!make_people(0, 1000, &batch, &schema)) return;
+
+nano_lance::Writer writer;  // namespace nano_lance; headers and CMake target are "nanolance"
+bool ok = writer.open(path, {.compression = true})  // zstd for string/binary pages
+          && writer.write_batch(&batch, &schema)     // may be called many times
+          && writer.commit();                         // one commit = one dataset version
+if (!ok) std::fprintf(stderr, "write failed: %s\n", writer.error());  // error() is a const char*
+
+// write_batch copies what it needs: the caller still owns both and releases them.
+batch.release(&batch);
+schema.release(&schema);
+```
+
+<!-- snippet: tests/recipes.cpp#scan -->
+```cpp
+const std::vector<std::string> columns = {"id", "name"};  // projection; null = every column
+const std::string filter = "id >= 100 AND id < 110 OR name = 'user-7'";  // SQL, see expr.hpp
+nano_lance::LanceScanRequest request;
+request.columns = &columns;
+request.filter = &filter;
+
+ArrowSchema schema{};
+std::vector<ArrowArray> batches;
+std::string error;
+if (!nano_lance::lance_dataset_scan(path, request, schema, batches, error)) {
+    std::fprintf(stderr, "scan failed: %s\n", error.c_str());
+    return;
+}
+std::vector<std::int64_t> ids = int64_column(schema, batches, 0);  // releases batches and schema
+```
+
+`make_people` and `int64_column` are short nanoarrow helpers shown in the [user guide](USING.md); every
+other task (append, delete, merge-insert, indexes, search, versions) is in [Recipes](RECIPES.md).
+
 ## Gotchas & lifecycle
 
 - **Schema locks after the first `write_batch`** — every batch in a session shares it.
 - **Call all `set_*` options before the first `write_batch`** (compression, nullability, URI
   dictionary).
 - **`bool` columns are written bit-packed**, one bit a value, as Lance writes them; nulls are stored too.
-- **Compression is off by default.** One switch (`set_compression`) picks the right Lance encoding per
-  column.
+- **Structural encodings are on by default; zstd is not.** `compression = true` adds zstd for
+  high-cardinality strings and byte-stream split + zstd for floats.
 - **To get small files, model external refs as plain `uri`/`position`/`size` columns**, not the packed
   `lance.blob.v2` descriptor (~41 B/row vs ~3.4 B/row).
 - **The reader is hardened against untrusted files** — see [Memory safety](SAFETY.md) for the threat
@@ -101,6 +141,5 @@ or `nano_lance_table_read_dataset` / `nano_lance_table_read_dataset_ex` (C ABI,
   `nanolance --help` lists them. The original names (`arrowipc2lance`, `nlance_info`,
   `nlance2table`, `nlance_stitch`) are still built and behave identically.
 
-For the full integration guide — API lifecycle, the measured per-column compression table, the
-data-model recipe for small files, and interop verification — see
-[AI agent integration](agents.md) (also useful for humans).
+More: the [user guide](USING.md) (API lifecycle, ownership, the measured per-column compression table,
+the data model for small files, interop checks), [Recipes](RECIPES.md) and [Gotchas](GOTCHAS.md).

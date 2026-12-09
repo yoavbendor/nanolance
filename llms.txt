@@ -18,15 +18,19 @@ CMake targets are `nanolance` (writer + reader), `nanolance_reader` (reader only
 external blobs), and `nanolance_proto`. All source is Apache-2.0 at
 https://github.com/yoavbendor/nanolance.
 
-**Start here:** the documentation site — getting-started, the memory-safety model, the AI-agent
-integration guide, and benchmarks, all as flat crawlable HTML — is at
-**https://yoavbendor.github.io/nanolance/** (this file is its machine-readable index).
+**Start here:** in C++ the namespace is `nano_lance`, the headers `nanolance/...`, the CMake target
+`nanolance::nanolance`. Read the user guide, then the recipe for your task. The documentation site
+(getting-started, user guide, recipes, gotchas, memory safety, benchmarks) is at
+**https://yoavbendor.github.io/nanolance/**, as flat crawlable HTML (this file is its machine-readable index).
 
 ## Documentation
 
-- [Documentation site](https://yoavbendor.github.io/nanolance/): **start here** — getting-started, memory safety, AI-agent integration, benchmarks
-- [README](https://raw.githubusercontent.com/yoavbendor/nanolance/main/README.md): overview, quick start (C and Python), library layout, gotchas
-- [AGENTS.md](https://raw.githubusercontent.com/yoavbendor/nanolance/main/AGENTS.md): **integration guide written for AI agents** — API lifecycle, the measured per-type compression table, the data-model recipe for small files, interop verification
+- [llms-full.txt](https://yoavbendor.github.io/nanolance/llms-full.txt): everything below inlined in one file: gotchas, recipes, user guide, README, and the public C++ headers
+- [User guide](https://raw.githubusercontent.com/yoavbendor/nanolance/main/docs/USING.md): **start here** — names, linking, the C++/C/Python APIs, ownership of Arrow data, what a read returns, compression, the data model for small files
+- [Recipes](https://raw.githubusercontent.com/yoavbendor/nanolance/main/docs/RECIPES.md): one compiled C++ recipe per task — write, append, filtered scan, time travel, delete/update, merge-insert, add column, compact, restore, scalar/vector/full-text index and search, search results back to rows, external payloads, untrusted reads
+- [Gotchas](https://raw.githubusercontent.com/yoavbendor/nanolance/main/docs/GOTCHAS.md): the mistakes AI assistants make with nanolance, each with the fix
+- [Documentation site](https://yoavbendor.github.io/nanolance/): the same docs as HTML, plus types, configuration and benchmarks
+- [README](https://raw.githubusercontent.com/yoavbendor/nanolance/main/README.md): overview, quick start (Python, C, C++), library layout
 - [Memory safety](https://raw.githubusercontent.com/yoavbendor/nanolance/main/docs/SAFETY.md): threat model, defenses and where they live in source, how they're proven (fuzzing, sanitizer CI, negative-corpus tests), reviewer checklist for Rust users, the trusted-input read-throughput parity benchmark
 
 ## Benchmarks (falsifiable)
@@ -36,9 +40,11 @@ integration guide, and benchmarks, all as flat crawlable HTML — is at
 
 ## Source (headers)
 
+- [writer.hpp](https://raw.githubusercontent.com/yoavbendor/nanolance/main/include/nanolance/writer.hpp): the C++ writer, `nano_lance::Writer` (open / write_batch / commit; the caller keeps ownership of the Arrow data)
+- [dataset_ops.hpp](https://raw.githubusercontent.com/yoavbendor/nanolance/main/include/nanolance/dataset_ops.hpp): delete, update, merge-insert, add columns, compaction
 - [nano_lance_writer.h](https://raw.githubusercontent.com/yoavbendor/nanolance/main/include/nanolance/nano_lance_writer.h): the C ABI write API — init/set_*/write_batch/commit/close
 - [nano_lance_reader.h](https://raw.githubusercontent.com/yoavbendor/nanolance/main/include/nanolance/nano_lance_reader.h): the C ABI read API (table read, external blob fetch, S3 block cache), including the trusted_input variant
-- [lance_table_reader.hpp](https://raw.githubusercontent.com/yoavbendor/nanolance/main/include/nanolance/lance_table_reader.hpp): the C++ table-read entry points (`lance_table_read_dataset[_projected]`, `trusted_input` parameter)
+- [lance_table_reader.hpp](https://raw.githubusercontent.com/yoavbendor/nanolance/main/include/nanolance/lance_table_reader.hpp): the C++ table-read entry points (`lance_dataset_scan` with columns / filter / version, `lance_dataset_take[_rows]`, `trusted_input`)
 - [read_safety.hpp](https://raw.githubusercontent.com/yoavbendor/nanolance/main/include/nanolance/read_safety.hpp): checked_add/checked_mul/range_in_bounds/load_le, ReadLimits, trusted-mode substrate
 - [path_safety.hpp](https://raw.githubusercontent.com/yoavbendor/nanolance/main/include/nanolance/path_safety.hpp): safe_join_under — confines untrusted manifest-derived paths under the dataset directory
 - [version.hpp](https://raw.githubusercontent.com/yoavbendor/nanolance/main/include/nanolance/version.hpp): library version macros
@@ -54,5 +60,7 @@ integration guide, and benchmarks, all as flat crawlable HTML — is at
 - [bindings/python/README.md](https://raw.githubusercontent.com/yoavbendor/nanolance/main/bindings/python/README.md): `pip install -e bindings/python`, zero-copy via the Arrow PyCapsule interface, does not shadow `import lance`
 
 ## Optional
+
+- [AGENTS.md](https://raw.githubusercontent.com/yoavbendor/nanolance/main/AGENTS.md): for changing nanolance itself — layout, build and tests, rules, adding an encoding
 
 - [Third-party licenses](https://raw.githubusercontent.com/yoavbendor/nanolance/main/THIRD-PARTY-LICENSES.md)

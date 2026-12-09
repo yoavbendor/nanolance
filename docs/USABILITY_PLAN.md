@@ -100,20 +100,30 @@ measured. Here the baseline comes first.
   Fold anything still true into the current pages.
 
   Done 2026-12-08: moved to `notes/` (not `docs/archive/`, so `docs/` is all user-facing); every path that cited them was rewritten.
-- [ ] Split `AGENTS.md`:
+- [x] Split `AGENTS.md`:
   - **`AGENTS.md`** becomes the contributor guide: what is where, how to build and test, the rules,
     adding an encoding (today's §7), and CI. Add `CLAUDE.md` containing `@AGENTS.md`.
   - **`docs/USING.md`** (or `getting-started.md`) gets the user content: API lifecycle, compression
     table, data model, interop check. The "what changed" list moves to a changelog.
-- [ ] Compiled snippets:
+
+  **Done** 2026-12-09: `AGENTS.md` is the contributor guide (what is where, build and test, rules) and `CLAUDE.md` holds `@AGENTS.md`; the user content is in `docs/USING.md`; the "what changed" list is `CHANGELOG.md`.
+- [x] Compiled snippets:
   - Every C, C++ and Python block in the README, `docs/` and the user guide becomes a region of a
     source file that is compiled and run (`tests/recipes.cpp`, `tests/recipes.py`).
   - A `check_snippets.py` CI step (nanom has one) fails when a block drifts from its source.
-- [ ] Shorten the README (363 lines) to what nanolance is, one quick start per language, where to
+
+  **Done** 2026-12-09: `tests/recipes.cpp` (ctest `nano_lance_recipes`) holds every C++ block in the README and `docs/`; `tools/check_snippets.py` runs in `hygiene.yml`. Python blocks are still plain: they show pylance's API, which the pylance suite covers.
+- [x] Shorten the README (363 lines) to what nanolance is, one quick start per language, where to
   go next, and the safety and interop claims with links.
-- [ ] Add `GOTCHAS.md` and `RECIPES.md`, task-shaped and built from the eval tasks and the "Things
+
+  **Done** 2026-12-09: 363 to 271 lines: types, configuration, build options and testing moved to `docs/TYPES.md`, `docs/CONFIGURATION.md`, `docs/USING.md` and `AGENTS.md`; a "Where to go next" table.
+- [x] Add `GOTCHAS.md` and `RECIPES.md`, task-shaped and built from the eval tasks and the "Things
   to know" section.
-- [ ] Have `tools/gen_llms.py` generate `llms-full.txt`, as nanom does.
+
+  **Done** 2026-12-09: both in `docs/`, from the eval tasks and the baseline notes; the headers now say who owns a written batch, that search results are row addresses, and what a delete matching nothing does.
+- [x] Have `tools/gen_llms.py` generate `llms-full.txt`, as nanom does.
+
+  **Done** 2026-12-09: `tools/gen_llms.py`; the Pages workflow publishes `llms-full.txt` beside `llms.txt`.
 
 ## Phase 2: a clear public API
 

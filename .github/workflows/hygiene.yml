@@ -1,4 +1,5 @@
-# Cheap checks on every PR, in seconds, no build: the code-size ratchet and the docs site build.
+# Cheap checks on every PR: the code-size ratchet, docs snippets = compiled code, the docs site build,
+# and the AI eval's reference solutions.
 # pages.yml builds the site only on main, so a broken link used to surface after the merge.
 name: hygiene
 
@@ -14,13 +15,15 @@ permissions:
 
 jobs:
   metrics:
-    name: size & complexity ratchet
+    name: size ratchet & doc snippets
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       # No new function over 60 lines or complexity 15; listed ones may not grow (tools/metrics.py).
       - run: python3 tools/metrics.py --check
       - run: python3 tools/metrics.py --top 5
+      # Every C++ block in README.md and docs/ equals its region of tests/recipes.cpp (run by ctest).
+      - run: python3 tools/check_snippets.py
 
   docs:
     name: docs site builds (mkdocs --strict)
@@ -30,7 +33,7 @@ jobs:
       - run: python3 -m pip install --upgrade mkdocs-material
       - name: build exactly as pages.yml does
         run: |
-          cp AGENTS.md docs/agents.md
+          sed "s|](docs/|](|g" AGENTS.md > docs/agents.md  # its docs/ links, relative to docs/
           cp bench/linux-ci-results.md docs/bench-write-read.md
           cp bench/read_parity_results.md docs/bench-trusted-parity.md
           mkdocs build --strict

@@ -81,7 +81,7 @@ Differences worth knowing before you switch:
   constant, RLE, dictionary -- are on by default and independent of it.
 - Types nanolance will not round-trip are **refused at write time**, by name, rather than written in
   a shape it cannot read back: a union, a `timestamp` with a UTC-offset zone, a `fixed_size_list` of a list,
-  large list or map, and a few nested shapes (the root [README "Types"](../../README.md#types) has the table).
+  large list or map, and a few nested shapes (the root [docs/TYPES.md](../../docs/TYPES.md) has the table).
 
 Already have parquet files? Convert one and compare:
 
@@ -172,7 +172,7 @@ dictionary / dict-RLE) is **on by default** (`structural_encoding=True`) and nee
 **zstd** for high-cardinality string/binary columns is opt-in via `compression=True` (off by default,
 with `compression_level`). Set `structural_encoding=False` for plain "raw" pages. Both stay
 stock-`lance`-readable. See the root [README compression section](../../README.md#compression-lance-compatible)
-and [AGENTS.md §3](../../AGENTS.md#3-enabling-the-compression-that-was-measured) for per-type encodings.
+and [docs/USING.md](../../docs/USING.md#compression) for per-type encodings.
 
 ### Read (`read_table`, `open_stream`)
 

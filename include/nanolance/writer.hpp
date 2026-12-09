@@ -71,6 +71,9 @@ class Writer {
     /// Open `path`. Closes an already-open writer first, so re-opening is not a leak.
     [[nodiscard]] bool open(const std::filesystem::path& path, const WriteOptions& options = {});
 
+    /// Add one Arrow struct batch. It is copied (unless `borrow_buffers`): the caller still owns `batch`
+    /// and `schema` afterwards, on success and on failure, and releases them. The first batch fixes
+    /// the schema of the session.
     [[nodiscard]] bool write_batch(ArrowArray* batch, ArrowSchema* schema);
 
     /// Commit the pending batches as a fragment. `is_append` defaults to the value `open()` was given.
