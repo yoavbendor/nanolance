@@ -1239,385 +1239,428 @@ bool fill_dictionary_column(ColumnPlan& plan, std::int64_t rows, std::string& er
     return fill_fixed_child(dict, std::move(bytes), n, plan.fmt, error);
 }
 
-bool build_batch_from_schema(const ArrowSchema& batch_schema, const LanceSchemaMapping& mapping,
-                             std::unordered_map<std::int32_t, ColumnValues>& decoded_by_field_id,
-                             const std::int64_t length, ArrowArray& batch, std::string& error) {
-    if (ArrowArrayInitFromSchema(&batch, &batch_schema, nullptr) != NANOARROW_OK) {
-        error = "failed to init batch array from schema";
-        return false;
-    }
-    // NB: ArrowArrayStartAppending is only for the per-row fallback below; the bulk path fills buffers
-    // directly and must NOT call it (StartAppending pre-seeds the leading 0 offset on variable arrays).
-    if (batch_schema.n_children <= 0) {
-        error = "batch schema has no children";
-        ArrowArrayRelease(&batch);
-        return false;
-    }
-
-    // Precompute URI dictionaries for any dictionary-encoded blob columns (nanolance extension).
-    std::unordered_map<std::int32_t, std::vector<std::string>> blob_uri_dicts;
+/// The URI dictionary of each dictionary-encoded blob column (nanolance extension), by field id.
+std::unordered_map<std::int32_t, std::vector<std::string>> blob_uri_dictionaries(const LanceSchemaMapping& mapping) {
+    std::unordered_map<std::int32_t, std::vector<std::string>> out;
     for (const auto& f : mapping.fields) {
         if (f.extension_name == "lance.blob.v2") {
             const auto it = f.metadata.find(kBlobV2UriDictMetadataKey);
             if (it != f.metadata.end()) {
-                blob_uri_dicts.emplace(f.id, blob_v2_parse_uri_dictionary(it->second));
+                out.emplace(f.id, blob_v2_parse_uri_dictionary(it->second));
             }
         }
     }
-    auto dict_for = [&](std::int32_t id) -> const std::vector<std::string>* {
-        const auto it = blob_uri_dicts.find(id);
-        return it == blob_uri_dicts.end() ? nullptr : &it->second;
-    };
+    return out;
+}
 
-    // Resolve every column's decode plan ONCE (field lookup, kind, width, format, dict) so the row
-    // loop does zero per-row metadata/string work — this was ~27% of read instructions (callgrind).
-    //
-    // `plans` is flat over LEAF columns wherever they sit in the schema. A plain struct column
-    // (anything but the lance.blob.v2 extension, which has its own packed representation) is not a
-    // leaf: its data lives in its children's columns, exactly as the writer laid it out, so it
-    // contributes its descendants here and is recorded in `struct_nodes` for its length to be set
-    // once the leaves are filled. The writer already produces a correct, stock-Lance-readable file
-    // for these -- pylance reads a nanolance struct column fine -- so refusing them here (the old
-    // "nested struct children are not supported in this reader build") made nanolance unable to read
-    // back a file it had just written correctly, for a feature README.md advertises.
+/// What a schema node is, as far as choosing its plan goes.
+struct NodeShape {
+    bool is_blob = false;
+    bool is_fsl = false;
+    bool is_struct = false;
+    std::string fsl_element;
+    std::uint64_t fsl_items = 0;
+};
+
+NodeShape node_shape(const LanceField& field, const ArrowSchema& node_schema) {
+    NodeShape shape;
+    shape.is_blob = field.extension_name == "lance.blob.v2" || lance_field_is_legacy_blob(field);
+    shape.is_fsl = lance_fixed_size_list_parts(field.logical_type, shape.fsl_element, shape.fsl_items);
+    shape.is_struct = !shape.is_blob && !shape.is_fsl && node_schema.format != nullptr && node_schema.format[0] == '+';
+    return shape;
+}
+
+bool any_list_node(const std::vector<ColumnPlan::Node>& path) {
+    return std::any_of(path.begin(), path.end(),
+                       [](const ColumnPlan::Node& n) { return n.kind != ColumnPlan::Node::Kind::Struct; });
+}
+
+/// Resolves every column's decode plan ONCE (field lookup, kind, width, format, dict) so the row loop
+/// does zero per-row metadata/string work -- this was ~27% of read instructions (callgrind).
+///
+/// `plans` is flat over LEAF columns wherever they sit in the schema. A plain struct column (anything but
+/// the lance.blob.v2 extension, which has its own packed representation) is not a leaf: its data lives in
+/// its children's columns, exactly as the writer laid it out, so it contributes its descendants here and
+/// is recorded in `struct_nodes` for its length to be set once the leaves are filled. (Refusing them made
+/// nanolance unable to read back a struct column it had just written correctly.)
+struct PlanCollector {
+    const LanceSchemaMapping& mapping;
+    std::unordered_map<std::int32_t, ColumnValues>& decoded;
+    const std::unordered_map<std::int32_t, std::vector<std::string>>& blob_uri_dicts;
     std::vector<ColumnPlan> plans;
     std::vector<ArrowArray*> struct_nodes;
-    plans.reserve(static_cast<std::size_t>(batch_schema.n_children));
+    std::string error;
 
-    std::string collect_error;
-    const auto collect = [&](auto&& self, const ArrowSchema* node_schema, ArrowArray* node_array,
-                             std::int32_t parent_id, std::vector<ColumnPlan::Node> path,
-                             std::size_t occurrence) -> bool {
-        if (node_schema == nullptr || node_schema->name == nullptr || node_array == nullptr) {
-            collect_error = "batch schema child is missing";
-            return false;
-        }
-        const auto* field = find_mapping_field_by_name_under(mapping, node_schema->name, parent_id, occurrence);
-        if (field == nullptr) {
-            collect_error = "mapping field not found for schema child ";
-            collect_error += node_schema->name;
-            return false;
-        }
-        const bool is_blob = field->extension_name == "lance.blob.v2" || lance_field_is_legacy_blob(*field);
-        std::string fsl_element;
-        std::uint64_t fsl_items = 0;
-        const bool is_fsl = lance_fixed_size_list_parts(field->logical_type, fsl_element, fsl_items);
-        const bool is_struct =
-            !is_blob && !is_fsl && node_schema->format != nullptr && node_schema->format[0] == '+';
+    bool collect(const ArrowSchema* node_schema, ArrowArray* node_array, std::int32_t parent_id,
+                 std::vector<ColumnPlan::Node> path, std::size_t occurrence);
+    bool collect_list(const LanceField& field, const ArrowSchema& node_schema, ArrowArray& node_array,
+                      std::vector<ColumnPlan::Node> path);
+    bool collect_struct(const LanceField& field, const ArrowSchema& node_schema, ArrowArray& node_array,
+                        std::vector<ColumnPlan::Node> path);
+    bool collect_leaf(const LanceField& field, const ArrowSchema& node_schema, ArrowArray& node_array,
+                      std::vector<ColumnPlan::Node> path, const NodeShape& shape);
+    bool collect_fsl_of_struct(const LanceField& field, const ArrowSchema& node_schema, ArrowArray& node_array,
+                               std::vector<ColumnPlan::Node> path, const NodeShape& shape);
+    bool classify_leaf(ColumnPlan& plan, const LanceField& field, const ArrowSchema& node_schema,
+                       const NodeShape& shape);
+    bool plan_fixed_size_list(ColumnPlan& plan, const LanceField& field, const ArrowSchema& node_schema,
+                              const NodeShape& shape);
+};
 
-        if (lance_logical_type_is_list(field->logical_type)) {
-            // A list array is not a leaf: its data lives in the element's column, which carries every
-            // list layer above it.
-            if (node_schema->n_children != 1 || node_array->n_children != 1 || node_schema->children[0] == nullptr) {
-                collect_error = "list array has no element child for " + field->name;
-                return false;
-            }
-            path.push_back({lance_logical_type_is_large_list(field->logical_type) ? ColumnPlan::Node::Kind::LargeList
-                                                                                  : ColumnPlan::Node::Kind::List,
-                            node_array});
-            return self(self, node_schema->children[0], node_array->children[0], field->id, std::move(path), 0U);
-        }
-
-        if (is_struct && node_schema->n_children == 0) {  // an empty struct: valid in every row
-            if (std::any_of(path.begin(), path.end(),
-                            [](const ColumnPlan::Node& n) { return n.kind != ColumnPlan::Node::Kind::Struct; })) {
-                collect_error = "column '" + field->name + "': an empty struct in a list is not read yet";
-                return false;
-            }
-            struct_nodes.push_back(node_array);
-            return true;
-        }
-        if (is_struct) {
-            const bool under_list = std::any_of(path.begin(), path.end(), [](const ColumnPlan::Node& n) {
-                return n.kind != ColumnPlan::Node::Kind::Struct;
-            });
-            if (!under_list) {
-                struct_nodes.push_back(node_array);  // one entry per row; a struct in a list is sized by its layer
-            }
-            path.push_back({ColumnPlan::Node::Kind::Struct, node_array});
-            for (std::int64_t i = 0; i < node_schema->n_children; ++i) {
-                if (node_array->children == nullptr || i >= node_array->n_children) {
-                    collect_error = "struct array is missing children for ";
-                    collect_error += field->name;
-                    return false;
-                }
-                if (!self(self, node_schema->children[i], node_array->children[i], field->id, path,
-                          same_name_occurrence(node_schema, i))) {
-                    return false;
-                }
-            }
-            return true;
-        }
-
-        ColumnPlan plan;
-        plan.array = node_array;
-        plan.field = field;
-        plan.nodes = std::move(path);
-        // A fixed_size_list of structs has no column of its own, and is read under a list as the W1k4 branch below
-        // reads it (a list's offsets count its rows, and the layer of its elements is the struct's).
-        const bool fsl_of_struct_under_list = is_fsl && fsl_element == "struct";
-        if (plan.under_list() && !is_blob && field->column_index < 0 && !fsl_of_struct_under_list) {
-            collect_error = "column '" + field->name + "': a list of " + field->logical_type + " is not read yet";
-            return false;
-        }
-        if (is_fsl && field->column_index < 0) {
-            // fixed_size_list<struct> (W1k4): the elements live in the struct's leaf columns, under a layer with
-            // no repetition that counts elements; the list node is sized and made valid from it.
-            if (fsl_element != "struct" || node_schema->n_children != 1 || node_array->n_children != 1 ||
-                node_schema->children[0] == nullptr || node_array->children[0] == nullptr) {
-                collect_error = "column '" + field->name + "': a " + field->logical_type + " is not read yet";
-                return false;
-            }
-            // The path so far is in plan.nodes (moved there above): the lists above this node stay on it.
-            plan.nodes.push_back({ColumnPlan::Node::Kind::FixedSizeList, node_array, fsl_items});
-            return self(self, node_schema->children[0], node_array->children[0], field->id, std::move(plan.nodes), 0U);
-        }
-        if (!is_blob && field->column_index < 0) {
-            plan.kind = ColumnPlan::Kind::Skip;
-            plans.push_back(plan);
-            return true;
-        }
-        const auto col_it = decoded_by_field_id.find(field->id);
-        if (col_it == decoded_by_field_id.end()) {
-            collect_error = "missing decoded column for ";
-            collect_error += field->name;
-            return false;
-        }
-        plan.values = &col_it->second;
-        if (is_blob) {
-            plan.kind = ColumnPlan::Kind::Blob;
-            plan.dict = dict_for(field->id);
-            const std::string format = node_schema->format != nullptr ? node_schema->format : "";
-            plan.blob_shape = format == "Z"                   ? BlobHandling::Binary
-                              : node_schema->n_children == 6  ? BlobHandling::Locations
-                              : node_schema->n_children == 5  ? BlobHandling::Descriptions
-                              : node_schema->n_children == 2 && lance_field_is_legacy_blob(*field)
-                                  ? BlobHandling::Descriptions
-                                                              : BlobHandling::Ingest;
-        } else if (!field->dictionary_index_format.empty()) {
-            plan.kind = ColumnPlan::Kind::Dictionary;  // the values, given back as indices
-            plan.width = lance_logical_type_value_bytes(field->logical_type);
-            plan.fmt = fixed_fmt_code(field->arrow_format);
-        } else if (is_fsl) {
-            // One physical column of N-element rows. The decoded bytes ARE the child's values buffer:
-            // N elements per row, back to back.
-            plan.kind = ColumnPlan::Kind::FixedSizeList;
-            plan.width = static_cast<std::size_t>(fsl_items);
-            plan.fmt = fixed_fmt_code(node_schema->children != nullptr && node_schema->n_children == 1
-                                          ? node_schema->children[0]->format
-                                          : "");
-            std::string inner_element;
-            std::uint64_t inner_items = 0;
-            if (fsl_element.rfind("fixed_size_list:", 0) == 0) {
-                // fixed_size_list<fixed_size_list<T, a>, b> (W1a): the values are the inner list's child.
-                if (!lance_fixed_size_list_parts(fsl_element, inner_element, inner_items) ||
-                    node_schema->n_children != 1 || node_schema->children[0]->n_children != 1 ||
-                    node_schema->children[0]->children[0] == nullptr) {
-                    collect_error = "column '" + field->name + "': a " + field->logical_type + " is not read yet";
-                    return false;
-                }
-                plan.inner_width = static_cast<std::size_t>(inner_items);
-                plan.fmt = fixed_fmt_code(node_schema->children[0]->children[0]->format);
-            }
-        } else if (lance_field_is_variable_width(field->logical_type)) {
-            plan.kind = ColumnPlan::Kind::Variable;
-        } else {
-            plan.kind = ColumnPlan::Kind::Fixed;
-            plan.width = lance_logical_type_value_bytes(field->logical_type);
-            plan.fmt = fixed_fmt_code(field->arrow_format);
-        }
-        plans.push_back(plan);
-        return true;
-    };
-
-    for (int64_t c = 0; c < batch_schema.n_children; ++c) {
-        if (!collect(collect, batch_schema.children[c], batch.children[c], -1, {},
-                     same_name_occurrence(&batch_schema, c))) {
-            error = collect_error;
-            ArrowArrayRelease(&batch);
-            return false;
-        }
+bool PlanCollector::collect(const ArrowSchema* node_schema, ArrowArray* node_array, std::int32_t parent_id,
+                            std::vector<ColumnPlan::Node> path, std::size_t occurrence) {
+    if (node_schema == nullptr || node_schema->name == nullptr || node_array == nullptr) {
+        error = "batch schema child is missing";
+        return false;
     }
-
-    // Fast path: when every column is a plain fixed/variable leaf (no blob struct, no skipped logical
-    // field), build each child's Arrow buffers in one bulk copy from the decoded column and skip the
-    // per-row append/FinishElement entirely.
-    bool bulk_ok = true;
-    for (const auto& plan : plans) {
-        if (plan.kind != ColumnPlan::Kind::Fixed && plan.kind != ColumnPlan::Kind::Variable &&
-            plan.kind != ColumnPlan::Kind::FixedSizeList && plan.kind != ColumnPlan::Kind::Dictionary &&
-            plan.kind != ColumnPlan::Kind::Blob) {
-            bulk_ok = false;
-            break;
-        }
+    const auto* field = find_mapping_field_by_name_under(mapping, node_schema->name, parent_id, occurrence);
+    if (field == nullptr) {
+        error = "mapping field not found for schema child ";
+        error += node_schema->name;
+        return false;
     }
-    if (bulk_ok) {
-        std::map<ArrowArray*, FilledNode> filled;
-        for (auto& plan : plans) {
-            // A nested column's leaf holds ITEMS: as many as its innermost layer has children.
-            std::int64_t leaf_length = length;
-            // A leaf under fixed_size_lists and structs alone, none of them ever null (W1k4): the decoder gives it
-            // no layers, so each node gets an all-valid one of the leaf's element count (fill_nested_nodes sizes
-            // the lists).
-            const bool fsl_only = !plan.nodes.empty() &&
-                                  std::all_of(plan.nodes.begin(), plan.nodes.end(), [](const ColumnPlan::Node& n) {
-                                      return n.kind == ColumnPlan::Node::Kind::Struct ||
-                                             n.kind == ColumnPlan::Node::Kind::FixedSizeList;
-                                  }) &&
-                                  std::any_of(plan.nodes.begin(), plan.nodes.end(), [](const ColumnPlan::Node& n) {
-                                      return n.kind == ColumnPlan::Node::Kind::FixedSizeList;
-                                  });
-            if (fsl_only && plan.values->layers.empty()) {
-                // Every layer counts the leaf's elements: the batch's rows times each fixed_size_list's size.
-                std::uint64_t elements = static_cast<std::uint64_t>(length);
-                for (const auto& node : plan.nodes) {
-                    if (node.kind == ColumnPlan::Node::Kind::FixedSizeList) {
-                        elements *= node.items;
-                    }
-                }
-                plan.values->layers.resize(plan.nodes.size());
-                for (auto& layer : plan.values->layers) {
-                    layer.is_list = false;
-                    layer.length = elements;
-                }
-            }
-            if (!plan.values->layers.empty()) {
-                const auto& inner = plan.values->layers.back();
-                leaf_length = static_cast<std::int64_t>(inner.is_list ? static_cast<std::uint64_t>(inner.offsets.back())
-                                                                      : inner.length);
-                if (!fill_nested_nodes(plan, length, filled, error)) {
-                    ArrowArrayRelease(&batch);
-                    return false;
-                }
-            } else if (plan.under_list()) {
-                error = "column '" + plan.field->name + "' sits under a list but decoded with no list layers";
-                ArrowArrayRelease(&batch);
-                return false;
-            }
-            if (plan.kind == ColumnPlan::Kind::Blob) {
-                // A blob leaf is built value by value (each is read or described where it is stored),
-                // into its own child alone; its nulls and length come from the appends.
-                if (!fill_blob_column(plan, leaf_length, error)) {
-                    ArrowArrayRelease(&batch);
-                    return false;
-                }
-                continue;
-            }
-            // Validity first: nanoarrow expects buffer 0 filled before the data buffers it sizes
-            // against, and both fill_* helpers set child->length/null_count at the end.
-            bool ok = fill_validity(plan.array, *plan.values, leaf_length, error);
-            if (ok && plan.kind == ColumnPlan::Kind::FixedSizeList && plan.inner_width != 0U) {
-                // fixed_size_list<fixed_size_list<T, a>, b> (W1a): the outer child is the inner list array, whose
-                // child holds the a*b values a row. Each level's validity is its own bitmap.
-                ArrowArray* outer = plan.array->n_children == 1 ? plan.array->children[0] : nullptr;
-                ArrowArray* leaf = outer != nullptr && outer->n_children == 1 ? outer->children[0] : nullptr;
-                std::uint64_t outer_length = 0;
-                std::uint64_t leaf_count = 0;
-                if (leaf == nullptr || !checked_mul(static_cast<std::uint64_t>(leaf_length),
-                                                    static_cast<std::uint64_t>(plan.width), outer_length) ||
-                    !checked_mul(outer_length, static_cast<std::uint64_t>(plan.inner_width), leaf_count) ||
-                    leaf_count > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())) {
-                    error = "nested fixed_size_list column has no child arrays or too many elements";
-                    ok = false;
-                } else {
-                    auto& outer_bits = plan.values->outer_item_validity;
-                    outer->null_count = 0;
-                    if (!outer_bits.empty()) {
-                        const auto expected = static_cast<std::size_t>((outer_length + 7U) / 8U);
-                        if (outer_bits.size() < expected) {
-                            error = "nested fixed_size_list outer validity covers fewer elements than the column has";
-                            ok = false;
-                        } else {
-                            outer_bits.resize(expected);
-                            ok = adopt_into_buffer(std::move(outer_bits), ArrowArrayBuffer(outer, 0), error);
-                            outer->null_count = static_cast<std::int64_t>(plan.values->outer_item_null_count);
-                        }
-                    }
-                    auto& bits = plan.values->item_validity;
-                    leaf->null_count = 0;
-                    if (ok && !bits.empty()) {
-                        const auto expected = static_cast<std::size_t>((leaf_count + 7U) / 8U);
-                        if (bits.size() < expected) {
-                            error = "nested fixed_size_list element validity covers fewer elements than the column has";
-                            ok = false;
-                        } else {
-                            bits.resize(expected);
-                            ok = adopt_into_buffer(std::move(bits), ArrowArrayBuffer(leaf, 0), error);
-                            leaf->null_count = static_cast<std::int64_t>(plan.values->item_null_count);
-                        }
-                    }
-                    ok = ok && fill_fixed_child(leaf, std::move(plan.values->fixed), static_cast<std::int64_t>(leaf_count),
-                                                plan.fmt, error);
-                    outer->length = static_cast<std::int64_t>(outer_length);
-                    plan.array->length = leaf_length;
-                }
-            } else if (ok && plan.kind == ColumnPlan::Kind::FixedSizeList) {
-                // Row-level validity sits on the list; the child carries every row's N elements,
-                // including a null row's, which is what Arrow's fixed_size_list layout requires.
-                ArrowArray* child = plan.array->n_children == 1 ? plan.array->children[0] : nullptr;
-                std::uint64_t child_length = 0;
-                if (child == nullptr ||
-                    !checked_mul(static_cast<std::uint64_t>(leaf_length), static_cast<std::uint64_t>(plan.width),
-                                 child_length) ||
-                    child_length > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())) {
-                    error = "fixed_size_list column has no child array or too many elements";
-                    ok = false;
-                } else {
-                    child->null_count = 0;
-                    if (!plan.values->item_validity.empty()) {
-                        auto& bits = plan.values->item_validity;
-                        const auto expected = static_cast<std::size_t>((child_length + 7U) / 8U);
-                        if (bits.size() < expected) {
-                            error = "fixed_size_list element validity covers fewer elements than the column has";
-                            ok = false;
-                        } else {
-                            bits.resize(expected);
-                            ok = adopt_into_buffer(std::move(bits), ArrowArrayBuffer(child, 0), error);
-                            child->null_count = static_cast<std::int64_t>(plan.values->item_null_count);
-                        }
-                    }
-                    ok = ok && fill_fixed_child(child, std::move(plan.values->fixed),
-                                                static_cast<std::int64_t>(child_length), plan.fmt, error);
-                    plan.array->length = leaf_length;
-                }
-            } else if (ok && plan.kind == ColumnPlan::Kind::Dictionary) {
-                ok = fill_dictionary_column(plan, leaf_length, error);
-            } else if (ok) {
-                ok = plan.kind == ColumnPlan::Kind::Fixed
-                         ? fill_fixed_child(plan.array, std::move(plan.values->fixed), leaf_length, plan.fmt, error)
-                         : fill_variable_child(plan.array, plan.values->variable, leaf_length, error);
-            }
-            if (!ok) {
-                ArrowArrayRelease(&batch);
-                return false;
-            }
-            plan.array->null_count = static_cast<std::int64_t>(plan.values->null_count);
-        }
-        // A struct node owns no buffers of its own -- its leaves were just filled above -- but Arrow
-        // still needs its length, and validation checks it against every child's.
-        for (auto* node : struct_nodes) {
-            node->length = length;
-            if (filled.find(node) == filled.end()) {
-                node->null_count = 0;  // no leaf said it could be null
-            }
-        }
-        batch.length = length;
-        batch.null_count = 0;
-        ArrowError arrow_error;
-        if (ArrowArrayFinishBuildingDefault(&batch, &arrow_error) != NANOARROW_OK) {
-            error = "failed to finish bulk-built batch: ";
-            error += arrow_error.message;
-            ArrowArrayRelease(&batch);
+    if (lance_logical_type_is_list(field->logical_type)) {
+        return collect_list(*field, *node_schema, *node_array, std::move(path));
+    }
+    const auto shape = node_shape(*field, *node_schema);
+    if (shape.is_struct) {
+        return collect_struct(*field, *node_schema, *node_array, std::move(path));
+    }
+    return collect_leaf(*field, *node_schema, *node_array, std::move(path), shape);
+}
+
+/// A list array is not a leaf: its data lives in the element's column, which carries every list layer
+/// above it.
+bool PlanCollector::collect_list(const LanceField& field, const ArrowSchema& node_schema, ArrowArray& node_array,
+                                 std::vector<ColumnPlan::Node> path) {
+    if (node_schema.n_children != 1 || node_array.n_children != 1 || node_schema.children[0] == nullptr) {
+        error = "list array has no element child for " + field.name;
+        return false;
+    }
+    path.push_back({lance_logical_type_is_large_list(field.logical_type) ? ColumnPlan::Node::Kind::LargeList
+                                                                         : ColumnPlan::Node::Kind::List,
+                    &node_array});
+    return collect(node_schema.children[0], node_array.children[0], field.id, std::move(path), 0U);
+}
+
+/// A struct contributes its children. Outside a list it has one entry per row and is sized once its
+/// leaves are filled; a struct in a list is sized by its layer. An empty struct is valid in every row.
+bool PlanCollector::collect_struct(const LanceField& field, const ArrowSchema& node_schema, ArrowArray& node_array,
+                                   std::vector<ColumnPlan::Node> path) {
+    const bool under_list = any_list_node(path);
+    if (node_schema.n_children == 0) {
+        if (under_list) {
+            error = "column '" + field.name + "': an empty struct in a list is not read yet";
             return false;
         }
+        struct_nodes.push_back(&node_array);
         return true;
     }
+    if (!under_list) {
+        struct_nodes.push_back(&node_array);
+    }
+    path.push_back({ColumnPlan::Node::Kind::Struct, &node_array});
+    for (std::int64_t i = 0; i < node_schema.n_children; ++i) {
+        if (node_array.children == nullptr || i >= node_array.n_children) {
+            error = "struct array is missing children for ";
+            error += field.name;
+            return false;
+        }
+        if (!collect(node_schema.children[i], node_array.children[i], field.id, path,
+                     same_name_occurrence(&node_schema, i))) {
+            return false;
+        }
+    }
+    return true;
+}
 
-    // Per-row fallback (blob columns or skipped logical fields): needs the append machinery, which
-    // drives nesting through ArrowArrayFinishElement on the ROOT only. A plain struct column mixed
-    // into such a batch would therefore have its own FinishElement skipped, so refuse that
-    // combination explicitly rather than emit a subtly malformed array. Struct-only batches take the
-    // bulk path above and are fine.
+bool PlanCollector::collect_leaf(const LanceField& field, const ArrowSchema& node_schema, ArrowArray& node_array,
+                                 std::vector<ColumnPlan::Node> path, const NodeShape& shape) {
+    ColumnPlan plan;
+    plan.array = &node_array;
+    plan.field = &field;
+    plan.nodes = std::move(path);
+    // A fixed_size_list of structs has no column of its own, and is read under a list as
+    // collect_fsl_of_struct reads it (a list's offsets count its rows, and the layer of its elements is the
+    // struct's).
+    const bool fsl_of_struct_under_list = shape.is_fsl && shape.fsl_element == "struct";
+    if (plan.under_list() && !shape.is_blob && field.column_index < 0 && !fsl_of_struct_under_list) {
+        error = "column '" + field.name + "': a list of " + field.logical_type + " is not read yet";
+        return false;
+    }
+    if (shape.is_fsl && field.column_index < 0) {
+        return collect_fsl_of_struct(field, node_schema, node_array, std::move(plan.nodes), shape);
+    }
+    if (!shape.is_blob && field.column_index < 0) {
+        plan.kind = ColumnPlan::Kind::Skip;
+        plans.push_back(std::move(plan));
+        return true;
+    }
+    const auto col_it = decoded.find(field.id);
+    if (col_it == decoded.end()) {
+        error = "missing decoded column for ";
+        error += field.name;
+        return false;
+    }
+    plan.values = &col_it->second;
+    if (!classify_leaf(plan, field, node_schema, shape)) {
+        return false;
+    }
+    plans.push_back(std::move(plan));
+    return true;
+}
+
+/// fixed_size_list<struct> (W1k4): the elements live in the struct's leaf columns, under a layer with no
+/// repetition that counts elements; the list node is sized and made valid from it. The lists above this
+/// node stay on the path.
+bool PlanCollector::collect_fsl_of_struct(const LanceField& field, const ArrowSchema& node_schema,
+                                          ArrowArray& node_array, std::vector<ColumnPlan::Node> path,
+                                          const NodeShape& shape) {
+    if (shape.fsl_element != "struct" || node_schema.n_children != 1 || node_array.n_children != 1 ||
+        node_schema.children[0] == nullptr || node_array.children[0] == nullptr) {
+        error = "column '" + field.name + "': a " + field.logical_type + " is not read yet";
+        return false;
+    }
+    path.push_back({ColumnPlan::Node::Kind::FixedSizeList, &node_array, shape.fsl_items});
+    return collect(node_schema.children[0], node_array.children[0], field.id, std::move(path), 0U);
+}
+
+bool PlanCollector::classify_leaf(ColumnPlan& plan, const LanceField& field, const ArrowSchema& node_schema,
+                                  const NodeShape& shape) {
+    if (shape.is_blob) {
+        plan.kind = ColumnPlan::Kind::Blob;
+        const auto dict = blob_uri_dicts.find(field.id);
+        plan.dict = dict == blob_uri_dicts.end() ? nullptr : &dict->second;
+        const std::string format = node_schema.format != nullptr ? node_schema.format : "";
+        plan.blob_shape = format == "Z"                  ? BlobHandling::Binary
+                          : node_schema.n_children == 6  ? BlobHandling::Locations
+                          : node_schema.n_children == 5  ? BlobHandling::Descriptions
+                          : node_schema.n_children == 2 && lance_field_is_legacy_blob(field)
+                              ? BlobHandling::Descriptions
+                                                         : BlobHandling::Ingest;
+    } else if (!field.dictionary_index_format.empty()) {
+        plan.kind = ColumnPlan::Kind::Dictionary;  // the values, given back as indices
+        plan.width = lance_logical_type_value_bytes(field.logical_type);
+        plan.fmt = fixed_fmt_code(field.arrow_format);
+    } else if (shape.is_fsl) {
+        return plan_fixed_size_list(plan, field, node_schema, shape);
+    } else if (lance_field_is_variable_width(field.logical_type)) {
+        plan.kind = ColumnPlan::Kind::Variable;
+    } else {
+        plan.kind = ColumnPlan::Kind::Fixed;
+        plan.width = lance_logical_type_value_bytes(field.logical_type);
+        plan.fmt = fixed_fmt_code(field.arrow_format);
+    }
+    return true;
+}
+
+/// One physical column of N-element rows. The decoded bytes ARE the child's values buffer: N elements per
+/// row, back to back.
+bool PlanCollector::plan_fixed_size_list(ColumnPlan& plan, const LanceField& field, const ArrowSchema& node_schema,
+                                         const NodeShape& shape) {
+    plan.kind = ColumnPlan::Kind::FixedSizeList;
+    plan.width = static_cast<std::size_t>(shape.fsl_items);
+    plan.fmt = fixed_fmt_code(node_schema.children != nullptr && node_schema.n_children == 1
+                                  ? node_schema.children[0]->format
+                                  : "");
+    if (shape.fsl_element.rfind("fixed_size_list:", 0) != 0) {
+        return true;
+    }
+    // fixed_size_list<fixed_size_list<T, a>, b> (W1a): the values are the inner list's child.
+    std::string inner_element;
+    std::uint64_t inner_items = 0;
+    if (!lance_fixed_size_list_parts(shape.fsl_element, inner_element, inner_items) ||
+        node_schema.n_children != 1 || node_schema.children[0]->n_children != 1 ||
+        node_schema.children[0]->children[0] == nullptr) {
+        error = "column '" + field.name + "': a " + field.logical_type + " is not read yet";
+        return false;
+    }
+    plan.inner_width = static_cast<std::size_t>(inner_items);
+    plan.fmt = fixed_fmt_code(node_schema.children[0]->children[0]->format);
+    return true;
+}
+
+/// Whether every column can be built in one bulk copy from its decoded values (no skipped logical field).
+bool bulk_fillable(const std::vector<ColumnPlan>& plans) {
+    return std::all_of(plans.begin(), plans.end(), [](const ColumnPlan& plan) {
+        return plan.kind == ColumnPlan::Kind::Fixed || plan.kind == ColumnPlan::Kind::Variable ||
+               plan.kind == ColumnPlan::Kind::FixedSizeList || plan.kind == ColumnPlan::Kind::Dictionary ||
+               plan.kind == ColumnPlan::Kind::Blob;
+    });
+}
+
+/// A leaf under fixed_size_lists and structs alone, none of them ever null (W1k4): the decoder gives it no
+/// layers, so each node gets an all-valid one counting the leaf's elements -- the batch's rows times each
+/// fixed_size_list's size (fill_nested_nodes sizes the lists).
+void add_fixed_size_list_layers(ColumnPlan& plan, std::int64_t length) {
+    const bool fsl_only =
+        !plan.nodes.empty() &&
+        std::all_of(plan.nodes.begin(), plan.nodes.end(),
+                    [](const ColumnPlan::Node& n) {
+                        return n.kind == ColumnPlan::Node::Kind::Struct ||
+                               n.kind == ColumnPlan::Node::Kind::FixedSizeList;
+                    }) &&
+        std::any_of(plan.nodes.begin(), plan.nodes.end(),
+                    [](const ColumnPlan::Node& n) { return n.kind == ColumnPlan::Node::Kind::FixedSizeList; });
+    if (!fsl_only || !plan.values->layers.empty()) {
+        return;
+    }
+    std::uint64_t elements = static_cast<std::uint64_t>(length);
+    for (const auto& node : plan.nodes) {
+        if (node.kind == ColumnPlan::Node::Kind::FixedSizeList) {
+            elements *= node.items;
+        }
+    }
+    plan.values->layers.resize(plan.nodes.size());
+    for (auto& layer : plan.values->layers) {
+        layer.is_list = false;
+        layer.length = elements;
+    }
+}
+
+/// Adopts `bits` (if any) as the validity of `array`'s `count` elements; `what` names them in an error.
+bool adopt_element_validity(std::vector<std::uint8_t>& bits, std::uint64_t count, std::uint64_t null_count,
+                            ArrowArray* array, const char* what, std::string& error) {
+    array->null_count = 0;
+    if (bits.empty()) {
+        return true;
+    }
+    const auto expected = static_cast<std::size_t>((count + 7U) / 8U);
+    if (bits.size() < expected) {
+        error = std::string(what) + " validity covers fewer elements than the column has";
+        return false;
+    }
+    bits.resize(expected);
+    const bool ok = adopt_into_buffer(std::move(bits), ArrowArrayBuffer(array, 0), error);
+    array->null_count = static_cast<std::int64_t>(null_count);
+    return ok;
+}
+
+/// fixed_size_list<fixed_size_list<T, a>, b> (W1a): the outer child is the inner list array, whose child
+/// holds the a*b values a row. Each level's validity is its own bitmap.
+bool fill_nested_fixed_size_list(ColumnPlan& plan, std::int64_t leaf_length, std::string& error) {
+    ArrowArray* outer = plan.array->n_children == 1 ? plan.array->children[0] : nullptr;
+    ArrowArray* leaf = outer != nullptr && outer->n_children == 1 ? outer->children[0] : nullptr;
+    std::uint64_t outer_length = 0;
+    std::uint64_t leaf_count = 0;
+    if (leaf == nullptr ||
+        !checked_mul(static_cast<std::uint64_t>(leaf_length), static_cast<std::uint64_t>(plan.width), outer_length) ||
+        !checked_mul(outer_length, static_cast<std::uint64_t>(plan.inner_width), leaf_count) ||
+        leaf_count > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())) {
+        error = "nested fixed_size_list column has no child arrays or too many elements";
+        return false;
+    }
+    auto& values = *plan.values;
+    const bool ok = adopt_element_validity(values.outer_item_validity, outer_length, values.outer_item_null_count,
+                                           outer, "nested fixed_size_list outer", error) &&
+                    adopt_element_validity(values.item_validity, leaf_count, values.item_null_count, leaf,
+                                           "nested fixed_size_list element", error) &&
+                    fill_fixed_child(leaf, std::move(values.fixed), static_cast<std::int64_t>(leaf_count), plan.fmt,
+                                     error);
+    outer->length = static_cast<std::int64_t>(outer_length);
+    plan.array->length = leaf_length;
+    return ok;
+}
+
+/// Row-level validity sits on the list; the child carries every row's N elements, including a null row's,
+/// which is what Arrow's fixed_size_list layout requires.
+bool fill_fixed_size_list(ColumnPlan& plan, std::int64_t leaf_length, std::string& error) {
+    ArrowArray* child = plan.array->n_children == 1 ? plan.array->children[0] : nullptr;
+    std::uint64_t child_length = 0;
+    if (child == nullptr ||
+        !checked_mul(static_cast<std::uint64_t>(leaf_length), static_cast<std::uint64_t>(plan.width), child_length) ||
+        child_length > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())) {
+        error = "fixed_size_list column has no child array or too many elements";
+        return false;
+    }
+    auto& values = *plan.values;
+    const bool ok = adopt_element_validity(values.item_validity, child_length, values.item_null_count, child,
+                                           "fixed_size_list element", error) &&
+                    fill_fixed_child(child, std::move(values.fixed), static_cast<std::int64_t>(child_length),
+                                     plan.fmt, error);
+    plan.array->length = leaf_length;
+    return ok;
+}
+
+/// One leaf column of the bulk path: its list and struct nodes, its validity, then its values.
+bool fill_bulk_leaf(ColumnPlan& plan, std::int64_t length, std::map<ArrowArray*, FilledNode>& filled,
+                    std::string& error) {
+    // A nested column's leaf holds ITEMS: as many as its innermost layer has children.
+    std::int64_t leaf_length = length;
+    add_fixed_size_list_layers(plan, length);
+    if (!plan.values->layers.empty()) {
+        const auto& inner = plan.values->layers.back();
+        leaf_length = static_cast<std::int64_t>(inner.is_list ? static_cast<std::uint64_t>(inner.offsets.back())
+                                                              : inner.length);
+        if (!fill_nested_nodes(plan, length, filled, error)) {
+            return false;
+        }
+    } else if (plan.under_list()) {
+        error = "column '" + plan.field->name + "' sits under a list but decoded with no list layers";
+        return false;
+    }
+    if (plan.kind == ColumnPlan::Kind::Blob) {
+        // A blob leaf is built value by value (each is read or described where it is stored), into its own
+        // child alone; its nulls and length come from the appends.
+        return fill_blob_column(plan, leaf_length, error);
+    }
+    // Validity first: nanoarrow expects buffer 0 filled before the data buffers it sizes against, and
+    // both fill_* helpers set child->length/null_count at the end.
+    if (!fill_validity(plan.array, *plan.values, leaf_length, error)) {
+        return false;
+    }
+    bool ok = false;
+    if (plan.kind == ColumnPlan::Kind::FixedSizeList) {
+        ok = plan.inner_width != 0U ? fill_nested_fixed_size_list(plan, leaf_length, error)
+                                    : fill_fixed_size_list(plan, leaf_length, error);
+    } else if (plan.kind == ColumnPlan::Kind::Dictionary) {
+        ok = fill_dictionary_column(plan, leaf_length, error);
+    } else {
+        ok = plan.kind == ColumnPlan::Kind::Fixed
+                 ? fill_fixed_child(plan.array, std::move(plan.values->fixed), leaf_length, plan.fmt, error)
+                 : fill_variable_child(plan.array, plan.values->variable, leaf_length, error);
+    }
+    if (ok) {
+        plan.array->null_count = static_cast<std::int64_t>(plan.values->null_count);
+    }
+    return ok;
+}
+
+/// The bulk path: each child's Arrow buffers built in one copy from the decoded column, no per-row
+/// append/FinishElement. (ArrowArrayStartAppending is for the row path only: it pre-seeds the leading 0
+/// offset on variable arrays.)
+bool fill_bulk(std::vector<ColumnPlan>& plans, const std::vector<ArrowArray*>& struct_nodes, std::int64_t length,
+               ArrowArray& batch, std::string& error) {
+    std::map<ArrowArray*, FilledNode> filled;
+    for (auto& plan : plans) {
+        if (!fill_bulk_leaf(plan, length, filled, error)) {
+            return false;
+        }
+    }
+    // A struct node owns no buffers of its own -- its leaves were just filled above -- but Arrow still
+    // needs its length, and validation checks it against every child's.
+    for (auto* node : struct_nodes) {
+        node->length = length;
+        if (filled.find(node) == filled.end()) {
+            node->null_count = 0;  // no leaf said it could be null
+        }
+    }
+    batch.length = length;
+    batch.null_count = 0;
+    ArrowError arrow_error;
+    if (ArrowArrayFinishBuildingDefault(&batch, &arrow_error) != NANOARROW_OK) {
+        error = "failed to finish bulk-built batch: ";
+        error += arrow_error.message;
+        return false;
+    }
+    return true;
+}
+
+/// The row path drives nesting through ArrowArrayFinishElement on the ROOT only, so it builds no nested
+/// arrays: a fixed_size_list, list or plain struct column in such a batch is refused rather than emitted
+/// subtly malformed. (Struct-only batches take the bulk path and are fine.)
+bool row_path_allowed(const std::vector<ColumnPlan>& plans, const std::vector<ArrowArray*>& struct_nodes,
+                      std::string& error) {
     const bool has_fsl = std::any_of(plans.begin(), plans.end(), [](const ColumnPlan& plan) {
         return plan.kind == ColumnPlan::Kind::FixedSizeList || (plan.values != nullptr && !plan.values->layers.empty());
     });
@@ -1625,86 +1668,118 @@ bool build_batch_from_schema(const ArrowSchema& batch_schema, const LanceSchemaM
         error =
             "a fixed_size_list or list column cannot be read back in the same batch as a lance.blob.v2 column "
             "or a skipped logical field (the per-row append path does not build nested arrays)";
-        ArrowArrayRelease(&batch);
         return false;
     }
     if (!struct_nodes.empty()) {
         error =
             "a plain struct column cannot be read back in the same batch as a lance.blob.v2 column "
             "or a skipped logical field (the per-row append path drives nesting from the root only)";
-        ArrowArrayRelease(&batch);
+        return false;
+    }
+    return true;
+}
+
+/// One column's value at `row` on the row path.
+bool append_plan_row(ColumnPlan& plan, std::int64_t row, std::string& error) {
+    const auto r = static_cast<std::size_t>(row);
+    // A null value, in any column but a blob (whose own append handles it). Without this, every other
+    // column of a batch with a blob column read its nulls back as values.
+    if ((plan.kind == ColumnPlan::Kind::Variable || plan.kind == ColumnPlan::Kind::Fixed) &&
+        !plan.values->validity.empty() && ((plan.values->validity[r / 8U] >> (r % 8U)) & 1U) == 0U) {
+        if (ArrowArrayAppendNull(plan.array, 1) != NANOARROW_OK) {
+            error = "failed to append a null";
+            return false;
+        }
+        return true;
+    }
+    switch (plan.kind) {
+        case ColumnPlan::Kind::Skip:
+        case ColumnPlan::Kind::FixedSizeList:  // refused by row_path_allowed: this path builds no nested arrays
+        case ColumnPlan::Kind::Dictionary:
+            // Dictionary columns are filled only by the bulk path; refuse rather than leave the column
+            // short in a batch that took this one.
+            error = "column '" + plan.field->name +
+                    "': a dictionary-encoded column cannot be read in the same batch as a skipped "
+                    "logical field or a lance.blob.v2 column";
+            return false;
+        case ColumnPlan::Kind::Variable:
+            return append_string_at_row(*plan.array, plan.values->variable, r, error);
+        case ColumnPlan::Kind::Fixed:
+            if (plan.values->fixed.size() < (r + 1U) * plan.width ||
+                !append_fixed_fast(*plan.array, plan.values->fixed.data() + r * plan.width, plan.fmt, plan.width,
+                                   error)) {
+                error += " (fixed column decode)";
+                return false;
+            }
+            return true;
+        case ColumnPlan::Kind::Blob:
+            return append_column_value_at_row(*plan.field, *plan.values, row, plan.dict, *plan.array, error,
+                                              plan.blob_shape);
+    }
+    return true;
+}
+
+/// The row path, for batches with a skipped logical field: values appended row by row.
+bool fill_row_by_row(std::vector<ColumnPlan>& plans, const std::vector<ArrowArray*>& struct_nodes,
+                     std::int64_t length, ArrowArray& batch, std::string& error) {
+    if (!row_path_allowed(plans, struct_nodes, error)) {
         return false;
     }
     if (ArrowArrayStartAppending(&batch) != NANOARROW_OK) {
         error = "failed to start batch append";
-        ArrowArrayRelease(&batch);
         return false;
     }
     for (std::int64_t row = 0; row < length; ++row) {
         for (auto& plan : plans) {
-            // A null value, in any column but a blob (whose own append handles it). Without this, every
-            // other column of a batch with a blob column read its nulls back as values.
-            if ((plan.kind == ColumnPlan::Kind::Variable || plan.kind == ColumnPlan::Kind::Fixed) &&
-                !plan.values->validity.empty() &&
-                ((plan.values->validity[static_cast<std::size_t>(row) / 8U] >> (static_cast<std::size_t>(row) % 8U)) &
-                 1U) == 0U) {
-                if (ArrowArrayAppendNull(plan.array, 1) != NANOARROW_OK) {
-                    error = "failed to append a null";
-                    ArrowArrayRelease(&batch);
-                    return false;
-                }
-                continue;
-            }
-            switch (plan.kind) {
-                case ColumnPlan::Kind::Skip:
-                case ColumnPlan::Kind::FixedSizeList:  // refused above: this path builds no nested arrays
-                case ColumnPlan::Kind::Dictionary:
-                    // Dictionary columns are filled only by the bulk path; refuse rather than leave
-                    // the column short in a batch that took this one.
-                    error = "column '" + plan.field->name +
-                            "': a dictionary-encoded column cannot be read in the same batch as a skipped "
-                            "logical field or a lance.blob.v2 column";
-                    ArrowArrayRelease(&batch);
-                    return false;
-                case ColumnPlan::Kind::Variable:
-                    if (!append_string_at_row(*plan.array, plan.values->variable, static_cast<std::size_t>(row),
-                                              error)) {
-                        ArrowArrayRelease(&batch);
-                        return false;
-                    }
-                    break;
-                case ColumnPlan::Kind::Fixed:
-                    if (plan.values->fixed.size() < (static_cast<std::size_t>(row) + 1U) * plan.width ||
-                        !append_fixed_fast(*plan.array,
-                                           plan.values->fixed.data() + static_cast<std::size_t>(row) * plan.width,
-                                           plan.fmt, plan.width, error)) {
-                        error += " (fixed column decode)";
-                        ArrowArrayRelease(&batch);
-                        return false;
-                    }
-                    break;
-                case ColumnPlan::Kind::Blob:
-                    if (!append_column_value_at_row(*plan.field, *plan.values, row, plan.dict, *plan.array, error,
-                                                    plan.blob_shape)) {
-                        ArrowArrayRelease(&batch);
-                        return false;
-                    }
-                    break;
+            if (!append_plan_row(plan, row, error)) {
+                return false;
             }
         }
         if (ArrowArrayFinishElement(&batch) != NANOARROW_OK) {
             error = "failed to finish batch struct row";
-            ArrowArrayRelease(&batch);
             return false;
         }
     }
     if (ArrowArrayFinishBuildingDefault(&batch, nullptr) != NANOARROW_OK) {
         error = "failed to finish building batch";
-        ArrowArrayRelease(&batch);
         return false;
     }
     batch.length = length;
     return true;
+}
+
+bool build_batch_from_schema(const ArrowSchema& batch_schema, const LanceSchemaMapping& mapping,
+                             std::unordered_map<std::int32_t, ColumnValues>& decoded_by_field_id,
+                             const std::int64_t length, ArrowArray& batch, std::string& error) {
+    if (ArrowArrayInitFromSchema(&batch, &batch_schema, nullptr) != NANOARROW_OK) {
+        error = "failed to init batch array from schema";
+        return false;
+    }
+    if (batch_schema.n_children <= 0) {
+        error = "batch schema has no children";
+        ArrowArrayRelease(&batch);
+        return false;
+    }
+    const auto blob_uri_dicts = blob_uri_dictionaries(mapping);
+    PlanCollector collector{mapping, decoded_by_field_id, blob_uri_dicts, {}, {}, {}};
+    collector.plans.reserve(static_cast<std::size_t>(batch_schema.n_children));
+    bool ok = true;
+    for (int64_t c = 0; ok && c < batch_schema.n_children; ++c) {
+        ok = collector.collect(batch_schema.children[c], batch.children[c], -1, {},
+                               same_name_occurrence(&batch_schema, c));
+        if (!ok) {
+            error = collector.error;
+        }
+    }
+    if (ok) {
+        ok = bulk_fillable(collector.plans)
+                 ? fill_bulk(collector.plans, collector.struct_nodes, length, batch, error)
+                 : fill_row_by_row(collector.plans, collector.struct_nodes, length, batch, error);
+    }
+    if (!ok) {
+        ArrowArrayRelease(&batch);
+    }
+    return ok;
 }
 
 /// One fragment, and which of its rows this read wants.

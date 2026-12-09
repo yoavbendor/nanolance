@@ -1137,10 +1137,6 @@
    "lines": 70,
    "cc": 21
   },
-  "src/scan/lance_table_reader.cpp::build_batch_from_schema": {
-   "lines": 465,
-   "cc": 127
-  },
   "src/scan/lance_table_reader.cpp::fill_dictionary_column": {
    "lines": 130,
    "cc": 40
