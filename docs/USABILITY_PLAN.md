@@ -211,6 +211,16 @@ Progress:
   Found on the way: no test reaches the row-by-row path at all (making it fail outright fails no C++
   or Python test), so its null handling and its two refusals are unchecked; the split moved that code
   unchanged.
+- [x] 2026-12-09 `eval` (`src/expr/expr.cpp`, 332 lines, cc 168): now a 39-line dispatch over the
+  operator, one helper per kind (AND, OR, NOT, comparisons, IS TRUE/FALSE, IN, BETWEEN, LIKE,
+  negation, concatenation, CAST) and per function family (regexp, coalesce, and_/or_/equal, the
+  array_has family, abs, the string functions). The dispatch stays on the budget list (cc 35: one per
+  `case`), as a dispatch table may. Same results: 250 filters and projections over every operator and
+  function, error texts included, identical before and after; each helper shown to be reached by
+  breaking it (21 mutations, each changing 1 to 10 results; three first changed nothing and showed
+  the corpus lacked a case -- nulls on different rows, a case-sensitive NOT ILIKE -- which it now
+  has). Cost: row-wise evaluation over that set, 101.40 M → 100.91 M instructions (projections) and
+  45.99 M → 45.49 M (filters).
 
 ## Phase 4: examples that check themselves
 

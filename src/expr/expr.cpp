@@ -2778,335 +2778,400 @@ Value eval_json(const Node& n, int64_t row, Context& ctx) {
     return ctx.fail("function '" + f + "' is not supported in nanolance filters");
 }
 
+Value eval_and(const Node& n, int64_t row, Context& ctx) {
+    const Value a = truth(eval(*n.args[0], row, ctx), ctx);
+    if (a.kind == Kind::Bool && !a.b) {
+        return a;
+    }
+    const Value b = truth(eval(*n.args[1], row, ctx), ctx);
+    if (b.kind == Kind::Bool && !b.b) {
+        return b;
+    }
+    return a.is_null() || b.is_null() ? Value::null() : Value::boolean(true);
+}
+
+Value eval_or(const Node& n, int64_t row, Context& ctx) {
+    const Value a = truth(eval(*n.args[0], row, ctx), ctx);
+    if (a.kind == Kind::Bool && a.b) {
+        return a;
+    }
+    const Value b = truth(eval(*n.args[1], row, ctx), ctx);
+    if (b.kind == Kind::Bool && b.b) {
+        return b;
+    }
+    return a.is_null() || b.is_null() ? Value::null() : Value::boolean(false);
+}
+
+/// NOT, and invert(): a NULL stays NULL.
+Value eval_not(const Node& n, int64_t row, Context& ctx) {
+    const Value a = truth(eval(*n.args[0], row, ctx), ctx);
+    return a.is_null() ? a : Value::boolean(!a.b);
+}
+
+Value eval_compare(const Node& n, int64_t row, Context& ctx) {
+    const Value a = eval(*n.args[0], row, ctx);
+    const Value b = eval(*n.args[1], row, ctx);
+    if (a.is_null() || b.is_null()) {
+        return Value::null();
+    }
+    const auto c = compare(a, b);
+    if (!c) {
+        return ctx.fail(std::string("cannot compare ") + kind_name(a.kind) + " with " + kind_name(b.kind));
+    }
+    switch (n.op) {
+        case Op::Eq: return Value::boolean(*c == 0);
+        case Op::Ne: return Value::boolean(*c != 0);
+        case Op::Lt: return Value::boolean(*c < 0);
+        case Op::Le: return Value::boolean(*c <= 0);
+        case Op::Gt: return Value::boolean(*c > 0);
+        default: return Value::boolean(*c >= 0);
+    }
+}
+
+/// IS [NOT] TRUE / FALSE: never NULL.
+Value eval_is_bool(const Node& n, int64_t row, Context& ctx) {
+    const Value a = truth(eval(*n.args[0], row, ctx), ctx);
+    const bool is_true = a.kind == Kind::Bool && a.b;
+    const bool is_false = a.kind == Kind::Bool && !a.b;
+    switch (n.op) {
+        case Op::IsTrue: return Value::boolean(is_true);
+        case Op::IsFalse: return Value::boolean(is_false);
+        case Op::IsNotTrue: return Value::boolean(!is_true);
+        default: return Value::boolean(!is_false);
+    }
+}
+
+/// [NOT] IN: a NULL in the list makes a miss NULL.
+Value eval_in(const Node& n, int64_t row, Context& ctx) {
+    const Value a = eval(*n.args[0], row, ctx);
+    if (a.is_null()) {
+        return a;
+    }
+    bool saw_null = false;
+    for (std::size_t k = 1; k < n.args.size(); ++k) {
+        const Value b = eval(*n.args[k], row, ctx);
+        if (b.is_null()) {
+            saw_null = true;
+            continue;
+        }
+        const auto c = compare(a, b);
+        if (!c) {
+            return ctx.fail(std::string("cannot compare ") + kind_name(a.kind) + " with " + kind_name(b.kind));
+        }
+        if (*c == 0) {
+            return Value::boolean(n.op == Op::In);
+        }
+    }
+    return saw_null ? Value::null() : Value::boolean(n.op == Op::NotIn);
+}
+
+Value eval_between(const Node& n, int64_t row, Context& ctx) {
+    const Value a = eval(*n.args[0], row, ctx);
+    const Value lo = eval(*n.args[1], row, ctx);
+    const Value hi = eval(*n.args[2], row, ctx);
+    if (a.is_null() || lo.is_null() || hi.is_null()) {
+        return Value::null();
+    }
+    const auto c1 = compare(a, lo);
+    const auto c2 = compare(a, hi);
+    if (!c1 || !c2) {
+        return ctx.fail("cannot compare in BETWEEN");
+    }
+    const bool in = *c1 >= 0 && *c2 <= 0;
+    return Value::boolean(n.op == Op::Between ? in : !in);
+}
+
+Value eval_like(const Node& n, int64_t row, Context& ctx) {
+    const Value a = eval(*n.args[0], row, ctx);
+    const Value p = eval(*n.args[1], row, ctx);
+    if (a.is_null() || p.is_null()) {
+        return Value::null();
+    }
+    if ((a.kind != Kind::String && a.kind != Kind::Binary) || p.kind != Kind::String) {
+        return ctx.fail("LIKE needs a string");
+    }
+    const bool m = like(a.s, p.s, n.op == Op::ILike || n.op == Op::NotILike);
+    return Value::boolean((n.op == Op::Like || n.op == Op::ILike) ? m : !m);
+}
+
+Value eval_neg(const Node& n, int64_t row, Context& ctx) {
+    const Value a = eval(*n.args[0], row, ctx);
+    if (a.is_null()) {
+        return a;
+    }
+    if (a.kind == Kind::Int) {
+        return Value::integer(-a.i);
+    }
+    if (a.kind == Kind::Double) {
+        return Value::real(-a.d);
+    }
+    if (a.kind == Kind::UInt) {
+        return Value::integer(-static_cast<std::int64_t>(a.u));
+    }
+    if (a.kind == Kind::Duration && ctx.projection) {
+        return ctx.fail("Invalid user input: Error during planning: Negation only supports numeric, interval "
+                        "and timestamp types");
+    }
+    return ctx.fail("cannot negate a " + std::string(kind_name(a.kind)));
+}
+
+Value eval_concat(const Node& n, int64_t row, Context& ctx) {
+    const Value a = eval(*n.args[0], row, ctx);
+    const Value b = eval(*n.args[1], row, ctx);
+    if (a.is_null() || b.is_null()) {
+        return Value::null();
+    }
+    const Value x = to_string_value(a);
+    const Value y = to_string_value(b);
+    return Value::string(std::string(x.s) + std::string(y.s));
+}
+
+Value eval_cast(const Node& n, int64_t row, Context& ctx) {
+    if (!n.source.empty() && !ctx.projection) {  // a column's arrow_cast to decimal: projections only
+        return ctx.fail("invalid filter: arrow_cast to '" + n.source + "' takes a number literal in nanolance filters");
+    }
+    return cast_value(eval(*n.args[0], row, ctx), n.name, ctx);
+}
+
+/// regexp_match / regexp_like: the pattern compiled once at parse time when it is a literal.
+Value eval_regexp(const Node& n, int64_t row, Context& ctx) {
+    const Value a = eval(*n.args[0], row, ctx);
+    if (a.is_null()) {
+        return a;
+    }
+    if (a.kind != Kind::String) {
+        return ctx.fail(n.name + "() needs a string");
+    }
+    std::shared_ptr<const Regex> re = n.regex;
+    if (!re) {
+        const Value p = eval(*n.args[1], row, ctx);
+        if (p.is_null()) {
+            return p;
+        }
+        try {
+            re = std::make_shared<const Regex>(p.s, false);
+        } catch (const std::regex_error& e) {
+            return ctx.fail("invalid regular expression: " + std::string(e.what()));
+        }
+    }
+    return Value::boolean(re->search(a.s));
+}
+
+Value eval_coalesce(const Node& n, int64_t row, Context& ctx) {
+    for (const auto& a : n.args) {
+        Value v = eval(*a, row, ctx);
+        if (!v.is_null()) {
+            return v;
+        }
+    }
+    return Value::null();
+}
+
+/// equal(), as `=`.
+Value eval_equal_func(const Value& a, const Value& b, Context& ctx) {
+    if (a.is_null() || b.is_null()) {
+        return Value::null();
+    }
+    const auto c = compare(a, b);
+    return c ? Value::boolean(*c == 0) : ctx.fail("cannot compare in equal()");
+}
+
+/// and_(), or_() and equal(), as the operators of the same meaning but with both arguments evaluated.
+Value eval_logical_func(const Node& n, int64_t row, Context& ctx) {
+    const auto& f = n.name;
+    const Value a = eval(*n.args[0], row, ctx);
+    const Value b = eval(*n.args[1], row, ctx);
+    if (f == "equal") {
+        return eval_equal_func(a, b, ctx);
+    }
+    const Value x = truth(a, ctx);
+    const Value y = truth(b, ctx);
+    if (f == "and_") {
+        if ((x.kind == Kind::Bool && !x.b) || (y.kind == Kind::Bool && !y.b)) {
+            return Value::boolean(false);
+        }
+        return x.is_null() || y.is_null() ? Value::null() : Value::boolean(true);
+    }
+    if ((x.kind == Kind::Bool && x.b) || (y.kind == Kind::Bool && y.b)) {
+        return Value::boolean(true);
+    }
+    return x.is_null() || y.is_null() ? Value::null() : Value::boolean(false);
+}
+
+/// Whether `list` holds `v`: a NULL element matches nothing.
+bool list_has(const Value& list, const Value& v) {
+    if (v.is_null()) {
+        return false;
+    }
+    for (const auto& item : *list.items) {
+        if (!item.is_null()) {
+            const auto c = compare(item, v);
+            if (c && *c == 0) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+/// DataFusion's array_has / array_has_any / array_has_all: a NULL list is NULL; a NULL element matches
+/// nothing.
+Value eval_array_func(const Node& n, int64_t row, Context& ctx) {
+    const auto& f = n.name;
+    const Value list = eval(*n.args[0], row, ctx);
+    const Value b = eval(*n.args[1], row, ctx);
+    const bool any = f == "array_has_any" || f == "list_has_any";
+    const bool all = f == "array_has_all" || f == "list_has_all";
+    if (all && b.kind == Kind::List && b.items->empty()) {
+        return Value::boolean(true);  // as DataFusion folds it, a NULL list included
+    }
+    if (list.is_null() || b.is_null()) {
+        return Value::null();
+    }
+    if (list.kind != Kind::List) {
+        return ctx.fail(f + "() needs a list as its first argument");
+    }
+    if (!any && !all) {
+        return Value::boolean(list_has(list, b));
+    }
+    if (b.kind != Kind::List) {
+        return ctx.fail(f + "() needs a list such as ['a', 'b'] as its second argument");
+    }
+    for (const auto& v : *b.items) {
+        if (list_has(list, v) == any) {
+            return Value::boolean(any);
+        }
+    }
+    return Value::boolean(all);
+}
+
+Value eval_abs(const Value& a, Context& ctx) {
+    if (a.kind == Kind::Int) {
+        return Value::integer(a.i < 0 ? -a.i : a.i);
+    }
+    if (a.numeric()) {
+        return a.kind == Kind::UInt ? a : Value::real(std::fabs(a.d));
+    }
+    if (a.kind == Kind::Duration && ctx.projection) {
+        return ctx.fail(std::string("Invalid user input: Error during planning: Function 'abs' expects "
+                                    "Numeric but received Duration(") +
+                        time_unit_abbrev(a.unit) + ")");
+    }
+    return ctx.fail("abs() needs a number");
+}
+
+/// The string functions of a non-NULL string `a`: lower, upper, length, then the two-string ones
+/// (starts_with, ends_with, contains).
+Value eval_string_func(const Node& n, const Value& a, int64_t row, Context& ctx) {
+    const auto& f = n.name;
+    if (f == "lower") {
+        return Value::string(unicode::to_lower(a.s));
+    }
+    if (f == "upper") {
+        return Value::string(unicode::to_upper(a.s));
+    }
+    if (f == "length" || f == "char_length" || f == "character_length") {
+        return Value::integer(static_cast<std::int64_t>(utf8_length(a.s)));
+    }
+    const Value b = eval(*n.args[1], row, ctx);
+    if (b.is_null()) {
+        return b;
+    }
+    if (b.kind != Kind::String) {
+        return ctx.fail(f + "() needs strings");
+    }
+    if (f == "starts_with") {
+        return Value::boolean(a.s.substr(0, b.s.size()) == b.s);
+    }
+    if (f == "ends_with") {
+        return Value::boolean(a.s.size() >= b.s.size() && a.s.substr(a.s.size() - b.s.size()) == b.s);
+    }
+    return Value::boolean(a.s.find(b.s) != std::string_view::npos);  // contains
+}
+
+Value eval_scalar_func(const Node& n, int64_t row, Context& ctx) {
+    const Value a = eval(*n.args[0], row, ctx);
+    if (a.is_null()) {
+        return a;
+    }
+    if (n.name == "abs") {
+        return eval_abs(a, ctx);
+    }
+    if (a.kind != Kind::String) {
+        return ctx.fail(n.name + "() needs a string");
+    }
+    return eval_string_func(n, a, row, ctx);
+}
+
+Value eval_func(const Node& n, int64_t row, Context& ctx) {
+    const auto& f = n.name;
+    if (n.family == Node::Family::Json) {
+        return eval_json(n, row, ctx);
+    }
+    if (f == "_cast_list_f16") {  // the items are rounded to Float16 when they are appended
+        return eval(*n.args[0], row, ctx);
+    }
+    if (n.family == Node::Family::Regexp) {
+        return eval_regexp(n, row, ctx);
+    }
+    if (f == "coalesce") {
+        return eval_coalesce(n, row, ctx);
+    }
+    if (f == "is_null") {
+        return Value::boolean(eval(*n.args[0], row, ctx).is_null());
+    }
+    if (f == "is_valid") {
+        return Value::boolean(!eval(*n.args[0], row, ctx).is_null());
+    }
+    if (f == "invert") {
+        return eval_not(n, row, ctx);
+    }
+    if (f == "and_" || f == "or_" || f == "equal") {
+        return eval_logical_func(n, row, ctx);
+    }
+    if (is_array_function(f)) {
+        return eval_array_func(n, row, ctx);
+    }
+    return eval_scalar_func(n, row, ctx);
+}
+
+/// One row's value of `n`: a dispatch over the operator, one helper per kind.
 Value eval(const Node& n, int64_t row, Context& ctx) {
     switch (n.op) {
         case Op::Literal: return n.literal;
         case Op::Column: return read_column(n.column, row, ctx);
-        case Op::And: {
-            const Value a = truth(eval(*n.args[0], row, ctx), ctx);
-            if (a.kind == Kind::Bool && !a.b) {
-                return a;
-            }
-            const Value b = truth(eval(*n.args[1], row, ctx), ctx);
-            if (b.kind == Kind::Bool && !b.b) {
-                return b;
-            }
-            return a.is_null() || b.is_null() ? Value::null() : Value::boolean(true);
-        }
-        case Op::Or: {
-            const Value a = truth(eval(*n.args[0], row, ctx), ctx);
-            if (a.kind == Kind::Bool && a.b) {
-                return a;
-            }
-            const Value b = truth(eval(*n.args[1], row, ctx), ctx);
-            if (b.kind == Kind::Bool && b.b) {
-                return b;
-            }
-            return a.is_null() || b.is_null() ? Value::null() : Value::boolean(false);
-        }
-        case Op::Not: {
-            const Value a = truth(eval(*n.args[0], row, ctx), ctx);
-            return a.is_null() ? a : Value::boolean(!a.b);
-        }
+        case Op::And: return eval_and(n, row, ctx);
+        case Op::Or: return eval_or(n, row, ctx);
+        case Op::Not: return eval_not(n, row, ctx);
         case Op::Eq:
         case Op::Ne:
         case Op::Lt:
         case Op::Le:
         case Op::Gt:
-        case Op::Ge: {
-            const Value a = eval(*n.args[0], row, ctx);
-            const Value b = eval(*n.args[1], row, ctx);
-            if (a.is_null() || b.is_null()) {
-                return Value::null();
-            }
-            const auto c = compare(a, b);
-            if (!c) {
-                return ctx.fail(std::string("cannot compare ") + kind_name(a.kind) + " with " + kind_name(b.kind));
-            }
-            switch (n.op) {
-                case Op::Eq: return Value::boolean(*c == 0);
-                case Op::Ne: return Value::boolean(*c != 0);
-                case Op::Lt: return Value::boolean(*c < 0);
-                case Op::Le: return Value::boolean(*c <= 0);
-                case Op::Gt: return Value::boolean(*c > 0);
-                default: return Value::boolean(*c >= 0);
-            }
-        }
+        case Op::Ge: return eval_compare(n, row, ctx);
         case Op::IsNull: return Value::boolean(eval(*n.args[0], row, ctx).is_null());
         case Op::IsNotNull: return Value::boolean(!eval(*n.args[0], row, ctx).is_null());
         case Op::IsTrue:
         case Op::IsFalse:
         case Op::IsNotTrue:
-        case Op::IsNotFalse: {
-            const Value a = truth(eval(*n.args[0], row, ctx), ctx);
-            const bool is_true = a.kind == Kind::Bool && a.b;
-            const bool is_false = a.kind == Kind::Bool && !a.b;
-            switch (n.op) {
-                case Op::IsTrue: return Value::boolean(is_true);
-                case Op::IsFalse: return Value::boolean(is_false);
-                case Op::IsNotTrue: return Value::boolean(!is_true);
-                default: return Value::boolean(!is_false);
-            }
-        }
+        case Op::IsNotFalse: return eval_is_bool(n, row, ctx);
         case Op::In:
-        case Op::NotIn: {
-            const Value a = eval(*n.args[0], row, ctx);
-            if (a.is_null()) {
-                return a;
-            }
-            bool saw_null = false;
-            for (std::size_t k = 1; k < n.args.size(); ++k) {
-                const Value b = eval(*n.args[k], row, ctx);
-                if (b.is_null()) {
-                    saw_null = true;
-                    continue;
-                }
-                const auto c = compare(a, b);
-                if (!c) {
-                    return ctx.fail(std::string("cannot compare ") + kind_name(a.kind) + " with " + kind_name(b.kind));
-                }
-                if (*c == 0) {
-                    return Value::boolean(n.op == Op::In);
-                }
-            }
-            return saw_null ? Value::null() : Value::boolean(n.op == Op::NotIn);
-        }
+        case Op::NotIn: return eval_in(n, row, ctx);
         case Op::Between:
-        case Op::NotBetween: {
-            const Value a = eval(*n.args[0], row, ctx);
-            const Value lo = eval(*n.args[1], row, ctx);
-            const Value hi = eval(*n.args[2], row, ctx);
-            if (a.is_null() || lo.is_null() || hi.is_null()) {
-                return Value::null();
-            }
-            const auto c1 = compare(a, lo);
-            const auto c2 = compare(a, hi);
-            if (!c1 || !c2) {
-                return ctx.fail("cannot compare in BETWEEN");
-            }
-            const bool in = *c1 >= 0 && *c2 <= 0;
-            return Value::boolean(n.op == Op::Between ? in : !in);
-        }
+        case Op::NotBetween: return eval_between(n, row, ctx);
         case Op::Like:
         case Op::NotLike:
         case Op::ILike:
-        case Op::NotILike: {
-            const Value a = eval(*n.args[0], row, ctx);
-            const Value p = eval(*n.args[1], row, ctx);
-            if (a.is_null() || p.is_null()) {
-                return Value::null();
-            }
-            if ((a.kind != Kind::String && a.kind != Kind::Binary) || p.kind != Kind::String) {
-                return ctx.fail("LIKE needs a string");
-            }
-            const bool m = like(a.s, p.s, n.op == Op::ILike || n.op == Op::NotILike);
-            return Value::boolean((n.op == Op::Like || n.op == Op::ILike) ? m : !m);
-        }
+        case Op::NotILike: return eval_like(n, row, ctx);
         case Op::Add:
         case Op::Sub:
         case Op::Mul:
         case Op::Div:
-        case Op::Mod:
-            return arith(n.op, eval(*n.args[0], row, ctx), eval(*n.args[1], row, ctx), ctx);
-        case Op::Neg: {
-            const Value a = eval(*n.args[0], row, ctx);
-            if (a.is_null()) {
-                return a;
-            }
-            if (a.kind == Kind::Int) {
-                return Value::integer(-a.i);
-            }
-            if (a.kind == Kind::Double) {
-                return Value::real(-a.d);
-            }
-            if (a.kind == Kind::UInt) {
-                return Value::integer(-static_cast<std::int64_t>(a.u));
-            }
-            if (a.kind == Kind::Duration && ctx.projection) {
-                return ctx.fail("Invalid user input: Error during planning: Negation only supports numeric, interval "
-                                "and timestamp types");
-            }
-            return ctx.fail("cannot negate a " + std::string(kind_name(a.kind)));
-        }
-        case Op::Concat: {
-            const Value a = eval(*n.args[0], row, ctx);
-            const Value b = eval(*n.args[1], row, ctx);
-            if (a.is_null() || b.is_null()) {
-                return Value::null();
-            }
-            const Value x = to_string_value(a);
-            const Value y = to_string_value(b);
-            return Value::string(std::string(x.s) + std::string(y.s));
-        }
-        case Op::Cast:
-            if (!n.source.empty() && !ctx.projection) {  // a column's arrow_cast to decimal: projections only
-                return ctx.fail("invalid filter: arrow_cast to '" + n.source +
-                                "' takes a number literal in nanolance filters");
-            }
-            return cast_value(eval(*n.args[0], row, ctx), n.name, ctx);
-        case Op::Func: {
-            const auto& f = n.name;
-            if (n.family == Node::Family::Json) {
-                return eval_json(n, row, ctx);
-            }
-            if (f == "_cast_list_f16") {  // the items are rounded to Float16 when they are appended
-                return eval(*n.args[0], row, ctx);
-            }
-            if (n.family == Node::Family::Regexp) {
-                const Value a = eval(*n.args[0], row, ctx);
-                if (a.is_null()) {
-                    return a;
-                }
-                if (a.kind != Kind::String) {
-                    return ctx.fail(f + "() needs a string");
-                }
-                std::shared_ptr<const Regex> re = n.regex;
-                if (!re) {
-                    const Value p = eval(*n.args[1], row, ctx);
-                    if (p.is_null()) {
-                        return p;
-                    }
-                    try {
-                        re = std::make_shared<const Regex>(p.s, false);
-                    } catch (const std::regex_error& e) {
-                        return ctx.fail("invalid regular expression: " + std::string(e.what()));
-                    }
-                }
-                return Value::boolean(re->search(a.s));
-            }
-            if (f == "coalesce") {
-                for (const auto& a : n.args) {
-                    Value v = eval(*a, row, ctx);
-                    if (!v.is_null()) {
-                        return v;
-                    }
-                }
-                return Value::null();
-            }
-            if (f == "is_null") {
-                return Value::boolean(eval(*n.args[0], row, ctx).is_null());
-            }
-            if (f == "is_valid") {
-                return Value::boolean(!eval(*n.args[0], row, ctx).is_null());
-            }
-            if (f == "invert") {
-                const Value a = truth(eval(*n.args[0], row, ctx), ctx);
-                return a.is_null() ? a : Value::boolean(!a.b);
-            }
-            if (f == "and_" || f == "or_" || f == "equal") {
-                Node tmp;
-                tmp.op = f == "and_" ? Op::And : (f == "or_" ? Op::Or : Op::Eq);
-                // Evaluate through the operator of the same meaning, borrowing the arguments.
-                const Value a = eval(*n.args[0], row, ctx);
-                const Value b = eval(*n.args[1], row, ctx);
-                if (tmp.op == Op::Eq) {
-                    if (a.is_null() || b.is_null()) {
-                        return Value::null();
-                    }
-                    const auto c = compare(a, b);
-                    return c ? Value::boolean(*c == 0) : ctx.fail("cannot compare in equal()");
-                }
-                const Value x = truth(a, ctx);
-                const Value y = truth(b, ctx);
-                if (tmp.op == Op::And) {
-                    if ((x.kind == Kind::Bool && !x.b) || (y.kind == Kind::Bool && !y.b)) {
-                        return Value::boolean(false);
-                    }
-                    return x.is_null() || y.is_null() ? Value::null() : Value::boolean(true);
-                }
-                if ((x.kind == Kind::Bool && x.b) || (y.kind == Kind::Bool && y.b)) {
-                    return Value::boolean(true);
-                }
-                return x.is_null() || y.is_null() ? Value::null() : Value::boolean(false);
-            }
-            if (is_array_function(f)) {
-                // DataFusion's array_has / array_has_any / array_has_all: a NULL list is NULL; a NULL
-                // element matches nothing.
-                const Value list = eval(*n.args[0], row, ctx);
-                const Value b = eval(*n.args[1], row, ctx);
-                if ((f == "array_has_all" || f == "list_has_all") && b.kind == Kind::List && b.items->empty()) {
-                    return Value::boolean(true);  // as DataFusion folds it, a NULL list included
-                }
-                if (list.is_null() || b.is_null()) {
-                    return Value::null();
-                }
-                if (list.kind != Kind::List) {
-                    return ctx.fail(f + "() needs a list as its first argument");
-                }
-                const auto has = [&](const Value& v) {
-                    if (v.is_null()) {
-                        return false;
-                    }
-                    for (const auto& item : *list.items) {
-                        if (!item.is_null()) {
-                            const auto c = compare(item, v);
-                            if (c && *c == 0) {
-                                return true;
-                            }
-                        }
-                    }
-                    return false;
-                };
-                const bool any = f == "array_has_any" || f == "list_has_any";
-                const bool all = f == "array_has_all" || f == "list_has_all";
-                if (!any && !all) {
-                    return Value::boolean(has(b));
-                }
-                if (b.kind != Kind::List) {
-                    return ctx.fail(f + "() needs a list such as ['a', 'b'] as its second argument");
-                }
-                for (const auto& v : *b.items) {
-                    if (has(v) == any) {
-                        return Value::boolean(any);
-                    }
-                }
-                return Value::boolean(all);
-            }
-            const Value a = eval(*n.args[0], row, ctx);
-            if (a.is_null()) {
-                return a;
-            }
-            if (f == "abs") {
-                if (a.kind == Kind::Int) {
-                    return Value::integer(a.i < 0 ? -a.i : a.i);
-                }
-                if (a.numeric()) {
-                    return a.kind == Kind::UInt ? a : Value::real(std::fabs(a.d));
-                }
-                if (a.kind == Kind::Duration && ctx.projection) {
-                    return ctx.fail(std::string("Invalid user input: Error during planning: Function 'abs' expects "
-                                                "Numeric but received Duration(") +
-                                    time_unit_abbrev(a.unit) + ")");
-                }
-                return ctx.fail("abs() needs a number");
-            }
-            if (a.kind != Kind::String) {
-                return ctx.fail(f + "() needs a string");
-            }
-            if (f == "lower") {
-                return Value::string(unicode::to_lower(a.s));
-            }
-            if (f == "upper") {
-                return Value::string(unicode::to_upper(a.s));
-            }
-            if (f == "length" || f == "char_length" || f == "character_length") {
-                return Value::integer(static_cast<std::int64_t>(utf8_length(a.s)));
-            }
-            const Value b = eval(*n.args[1], row, ctx);
-            if (b.is_null()) {
-                return b;
-            }
-            if (b.kind != Kind::String) {
-                return ctx.fail(f + "() needs strings");
-            }
-            if (f == "starts_with") {
-                return Value::boolean(a.s.substr(0, b.s.size()) == b.s);
-            }
-            if (f == "ends_with") {
-                return Value::boolean(a.s.size() >= b.s.size() && a.s.substr(a.s.size() - b.s.size()) == b.s);
-            }
-            return Value::boolean(a.s.find(b.s) != std::string_view::npos);  // contains
-        }
+        case Op::Mod: return arith(n.op, eval(*n.args[0], row, ctx), eval(*n.args[1], row, ctx), ctx);
+        case Op::Neg: return eval_neg(n, row, ctx);
+        case Op::Concat: return eval_concat(n, row, ctx);
+        case Op::Cast: return eval_cast(n, row, ctx);
+        case Op::Func: return eval_func(n, row, ctx);
     }
     return ctx.fail("unsupported expression");
 }
