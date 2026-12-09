@@ -18,7 +18,7 @@ must stay readable by stock `lance` (checked against `pylance` 12.0.0) unless a 
 | `tests/recipes.cpp` | every C++ block in `docs/` and the README, compiled and run |
 | `bindings/python/` | nanobind bindings, `nanolance.lance` (pylance's API), `nanolance.lancedb`, and the pytest suite that checks interop with pylance |
 | `compat/`, `wasm/`, `examples/` | lance-c's C API over nanolance, the WebAssembly reader, example programs |
-| `tools/` | `metrics.py` (size ratchet), `check_snippets.py` (docs = compiled code), `check_spec.py` (layer READMEs = code), benchmarks |
+| `tools/` | `metrics.py` (size ratchet), `check_snippets.py` (docs = compiled code), `check_headers.py` (every header has a tier in docs/HEADERS.md), `check_spec.py` (layer READMEs = code), benchmarks |
 | `eval/` | the AI first-try benchmark: task prompts, checks, reference solutions, scored runs |
 | `notes/` | planning notes and task specs, kept for history; not user docs |
 
@@ -82,6 +82,8 @@ python3 eval/run.py                        # the eval's reference solutions stil
 4. **A test skips for a missing optional dependency and for nothing else** (§7).
 5. **Read paths go through `io::ByteSource`**, never `std::ifstream` (§8).
 6. **CI builds with `-DNANOLANCE_WERROR=ON`.**
+7. **The public API is pinned.** A new header gets a tier in `docs/HEADERS.md`. Changing a public name or
+   signature fails `tests/api/api_surface.cpp`: update it, the docs and `CHANGELOG.md` together.
 
 ## 6a. Threads: rules for code on the read and write paths
 

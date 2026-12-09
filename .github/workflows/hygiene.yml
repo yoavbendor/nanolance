@@ -24,6 +24,8 @@ jobs:
       - run: python3 tools/metrics.py --top 5
       # Every C++ block in README.md and docs/ equals its region of tests/recipes.cpp (run by ctest).
       - run: python3 tools/check_snippets.py
+      # Every header in include/nanolance/ is classified in docs/HEADERS.md; nanolance.hpp has the public ones.
+      - run: python3 tools/check_headers.py
 
   docs:
     name: docs site builds (mkdocs --strict)

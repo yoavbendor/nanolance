@@ -10,7 +10,7 @@ merge-insert, indexes, search, versions) is in [RECIPES.md](RECIPES.md); the tra
 | what | name |
 |---|---|
 | C++ namespace | `nano_lance` |
-| headers | `#include "nanolance/<header>"` (`include/nanolance/`) |
+| headers | `#include "nanolance/nanolance.hpp"` for the whole public C++ API, or one of the [public headers](HEADERS.md) |
 | CMake target | `nanolance::nanolance` (or `nanolance`); `nanolance_reader` alone to only fetch external blobs |
 | C API | `nano_lance_*` in `nanolance/nano_lance_writer.h`, `nanolance/nano_lance_reader.h` |
 | Python | `import nanolance` (native), `import nanolance.lance` (pylance's API) |

@@ -70,6 +70,7 @@ nav:
   - Gotchas: GOTCHAS.md
   - Types: TYPES.md
   - Configuration: CONFIGURATION.md
+  - Headers: HEADERS.md
   - Benchmarks:
       - Overview: bench.md
       - Write/read vs Parquet & Rust lance: bench-write-read.md

@@ -843,6 +843,13 @@ add_executable(nano_lance_lz4_block_test tests/encoding/test_lz4_block.cpp)
 target_link_libraries(nano_lance_lz4_block_test PRIVATE nanolance)
 target_compile_features(nano_lance_lz4_block_test PRIVATE cxx_std_20)
 
+# The public C++ API, pinned: fails to compile when a documented name or signature changes.
+add_executable(nano_lance_api_surface_test tests/api/api_surface.cpp)
+target_compile_features(nano_lance_api_surface_test PRIVATE cxx_std_20)
+target_link_libraries(nano_lance_api_surface_test PRIVATE nanolance)
+add_test(NAME nano_lance_api_surface COMMAND $<TARGET_FILE:nano_lance_api_surface_test>)
+set_tests_properties(nano_lance_api_surface PROPERTIES LABELS smoke)
+
 # The C++ recipes in docs/RECIPES.md, compiled and run (tools/check_snippets.py keeps the docs equal).
 add_executable(nano_lance_recipes_test tests/recipes.cpp)
 target_compile_features(nano_lance_recipes_test PRIVATE cxx_std_20)

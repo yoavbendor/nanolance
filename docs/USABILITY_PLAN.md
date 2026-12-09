@@ -127,15 +127,21 @@ measured. Here the baseline comes first.
 
 ## Phase 2: a clear public API
 
-- [ ] Decide which of the 66 headers in `include/nanolance/` are public.
+- [x] Decide which of the 66 headers in `include/nanolance/` are public.
   - Public: the C ABI (`nano_lance_writer.h`, `nano_lance_reader.h`), `lance_table_reader.hpp`,
     `writer.hpp`, `dataset.hpp`, and whatever else examples and bindings need.
   - Internal (`writer_internal.hpp`, encoders, kernels, caches): move to `src/` or
     `include/nanolance/detail/`. Leave a forwarding header wherever a downstream project includes
     the old path.
-- [ ] Add `docs/HEADERS.md`, one row per public header.
-- [ ] Add `tests/api/api_surface.cpp` to pin the public names and signatures. It must fail to
+
+  **Done** 2026-12-09: 16 public, 27 extension, 24 internal, in `docs/HEADERS.md`, with `nanolance/nanolance.hpp` as the one include for the public API. Nothing was moved: the bindings, lance-c and the tools include 21 of the extension and internal headers, and the docs already steer users to the public tier, so a move would churn every include for no gain to a user. `tools/check_headers.py` (CI) keeps every new header classified.
+- [x] Add `docs/HEADERS.md`, one row per public header.
+
+  **Done** 2026-12-09: one row per header with its tier.
+- [x] Add `tests/api/api_surface.cpp` to pin the public names and signatures. It must fail to
   compile when one changes.
+
+  **Done** 2026-12-09: every documented function as a pointer of its exact type, the `Writer` members, and the option and result fields the docs use (ctest `nano_lance_api_surface`).
 
 ## Phase 3: split the largest functions
 
