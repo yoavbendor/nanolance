@@ -459,8 +459,8 @@ bool stamp_updated_rows(std::vector<pb::DataFragment>& fragments, const Operatio
     return true;
 }
 
-bool apply_operation(const pb::Manifest* base, const Operation& op, pb::Manifest& next, std::string& error,
-                     bool enable_stable_row_ids = false, std::uint64_t new_version = 0) {
+// The checks an operation must pass before it is applied.
+bool check_operation(const pb::Manifest* base, const Operation& op, std::string& error) {
     if (base == nullptr && op.kind != kOverwrite) {
         error = std::string("Invalid user input: Cannot apply operation ") + operation_name(op.kind) +
                 " to non-existent dataset";
@@ -477,10 +477,11 @@ bool apply_operation(const pb::Manifest* base, const Operation& op, pb::Manifest
     if (op.kind == kUpdate && (!files_have_fields(op.updated_fragments, error) || !files_have_fields(op.fragments, error))) {
         return false;
     }
-    if (op.kind == kMerge && !merge_valid(*base, op, error)) {
-        return false;
-    }
+    return !(op.kind == kMerge && !merge_valid(*base, op, error));
+}
 
+// The manifest the operation starts from: the base's, or a new one; the schema it sets.
+void start_manifest(const pb::Manifest* base, const Operation& op, pb::Manifest& next) {
     if (base != nullptr) {
         next = *base;
     } else {
@@ -494,286 +495,375 @@ bool apply_operation(const pb::Manifest* base, const Operation& op, pb::Manifest
     if (op.has_schema_metadata || op.kind == kOverwrite) {
         next.schema_metadata = op.schema_metadata;
     }
-    std::uint64_t next_id = base != nullptr ? next_fragment_id(*base) : 0U;
-    const bool stable = (next.reader_feature_flags & pb::kFlagStableRowIds) != 0U ||
-                        (enable_stable_row_ids && (base == nullptr || op.kind == kOverwrite));
+}
 
-    switch (op.kind) {
-        case kAppend: {
-            auto added = op.fragments;
-            assign_ids(added, next_id);
-            if (stable && !stamp_missing_row_meta(added, next.next_row_id, new_version, error)) {
-                return false;
-            }
-            next.fragments.insert(next.fragments.end(), added.begin(), added.end());
-            break;
-        }
-        case kDelete: {
-            const std::set<std::uint64_t> deleted(op.removed_ids.begin(), op.removed_ids.end());
-            std::unordered_map<std::uint64_t, const pb::DataFragment*> updated;
-            for (const auto& f : op.updated_fragments) {
-                updated[f.id] = &f;
-            }
-            std::vector<pb::DataFragment> kept;
-            for (auto& f : next.fragments) {
-                if (deleted.count(f.id) != 0U) {
-                    continue;
-                }
-                const auto it = updated.find(f.id);
-                kept.push_back(it != updated.end() ? *it->second : f);
-            }
-            next.fragments = std::move(kept);
-            retain_relevant_indices(next.indices, next.fields, next.fragments);
-            break;
-        }
-        case kUpdate: {
-            const std::set<std::uint64_t> removed(op.removed_ids.begin(), op.removed_ids.end());
-            std::unordered_map<std::uint64_t, const pb::DataFragment*> updated;
-            std::vector<std::uint64_t> updated_ids;
-            for (const auto& f : op.updated_fragments) {
-                updated.emplace(f.id, &f);
-                updated_ids.push_back(f.id);
-            }
-            std::vector<pb::DataFragment> kept;
-            for (auto& f : next.fragments) {
-                if (removed.count(f.id) != 0U) {
-                    continue;
-                }
-                const auto it = updated.find(f.id);
-                kept.push_back(it != updated.end() ? *it->second : f);
-            }
-            next.fragments = std::move(kept);
-            if (stable && op.rewrite_columns && !stamp_updated_rows(next.fragments, op, new_version, error)) {
-                return false;
-            }
-            prune_updated_fields(next.indices, updated_ids, op.fields_modified);
-            auto added = op.fragments;
-            assign_ids(added, next_id);
-            if (stable && !stamp_missing_row_meta(added, next.next_row_id, new_version, error)) {
-                return false;
-            }
-            next.fragments.insert(next.fragments.end(), added.begin(), added.end());
-            retain_relevant_indices(next.indices, next.fields, next.fragments);
-            break;
-        }
-        case kOverwrite: {
-            auto added = op.fragments;
-            for (auto& f : added) {
-                f.id = next_id++;  // every fragment of an overwrite is new, whatever id it came with
-            }
-            if (stable && !stamp_missing_row_meta(added, next.next_row_id, new_version, error)) {
-                return false;
-            }
-            next.fragments = std::move(added);
-            next.indices.clear();
-            next.index_section_error.clear();
-            for (const auto& [k, v] : op.config_upserts) {
-                next.config[k] = v;
-            }
-            if (!op.initial_bases.empty()) {
-                // The bases the dataset registers, ids from 1 in the order given (as Lance numbers them).
-                std::vector<BasePath> bases;
-                for (const auto& message : op.initial_bases) {
-                    BasePath base;
-                    if (!decode_base_path_message(message.data(), message.size(), base, error)) {
-                        return false;
-                    }
-                    base.id = static_cast<std::uint32_t>(bases.size() + 1);
-                    bases.push_back(std::move(base));
-                }
-                write_base_paths(next, bases);
-            }
-            break;
-        }
-        case kRewrite: {
-            // New fragments numbered once, in group order (the order fragments end in is by id).
-            std::vector<RewriteGroup> groups = op.groups;
-            for (auto& g : groups) {
-                assign_ids(g.new_fragments, next_id);
-            }
-            for (const auto& group : groups) {
-                std::set<std::uint64_t> old_ids;
-                for (const auto& f : group.old_fragments) {
-                    const bool present = std::any_of(next.fragments.begin(), next.fragments.end(),
-                                                     [&](const pb::DataFragment& x) { return x.id == f.id; });
-                    if (!present) {
-                        error = "commit conflict: dataset does not contain a fragment a rewrite operation wants to "
-                                "replace: id=" + std::to_string(f.id);
-                        return false;
-                    }
-                    old_ids.insert(f.id);
-                }
-                next.fragments.erase(std::remove_if(next.fragments.begin(), next.fragments.end(),
-                                                    [&](const pb::DataFragment& f) { return old_ids.count(f.id); }),
-                                     next.fragments.end());
-                next.fragments.insert(next.fragments.end(), group.new_fragments.begin(), group.new_fragments.end());
-            }
-            std::set<std::array<std::uint8_t, 16>> seen;
-            for (const auto& ri : op.rewritten_indices) {
-                if (!seen.insert(ri.old_id).second) {
-                    error = "Invalid user input: An invalid compaction plan must have been generated because multiple "
-                            "tasks modified the same index: " + pb::uuid_string(ri.old_id);
-                    return false;
-                }
-                auto it = std::find_if(next.indices.begin(), next.indices.end(),
-                                       [&](const pb::IndexMetadata& i) { return i.uuid == ri.old_id; });
-                if (it == next.indices.end()) {
-                    continue;
-                }
-                auto ids = it->fragment_ids;
-                if (!recalculate_bitmap(ids, groups, error)) {
-                    return false;
-                }
-                *it = pb::make_index_metadata(ri.new_id, it->fields, it->name, it->dataset_version, ids,
-                                              ri.details_type_url.empty() ? it->details_type_url : ri.details_type_url,
-                                              ri.index_version, it->created_at, {},
-                                              ri.details_type_url.empty() ? it->details_value : ri.details_value);
-            }
-            break;
-        }
-        case kMerge: {
-            prune_merge_rewritten(next.indices, base->fragments, op.fragments);
-            next.fragments = op.fragments;
-            retain_relevant_indices(next.indices, next.fields, next.fragments);
-            break;
-        }
-        case kProject: {
-            std::set<std::int32_t> remaining;
-            for (const auto& f : next.fields) {
-                remaining.insert(f.id);
-            }
-            for (auto& fragment : next.fragments) {
-                fragment.files.erase(
-                    std::remove_if(fragment.files.begin(), fragment.files.end(),
-                                   [&](const pb::DataFile& file) {
-                                       return std::none_of(file.fields.begin(), file.fields.end(),
-                                                           [&](std::int32_t id) { return remaining.count(id); });
-                                   }),
-                    fragment.files.end());
-            }
-            retain_relevant_indices(next.indices, next.fields, next.fragments);
-            break;
-        }
-        case kReserveFragments: {
-            next.has_max_fragment_id = true;
-            next.max_fragment_id = static_cast<std::uint32_t>(
-                (base->has_max_fragment_id ? base->max_fragment_id : 0U) + op.reserve);
-            break;
-        }
-        case kUpdateConfig: {
-            auto same = [](const std::string& s) { return s; };
-            if (op.config_updates) apply_update_map(next.config, *op.config_updates, same);
-            if (op.table_metadata_updates) apply_update_map(next.table_metadata, *op.table_metadata_updates, same);
-            auto as_bytes = [](const std::string& s) { return Bytes(s.begin(), s.end()); };
-            if (op.schema_metadata_updates) {
-                apply_update_map(next.schema_metadata, *op.schema_metadata_updates, as_bytes);
-            }
-            for (const auto& [id, update] : op.field_metadata_updates) {
-                auto it = std::find_if(next.fields.begin(), next.fields.end(),
-                                       [&](const pb::Field& f) { return f.id == id; });
-                if (it == next.fields.end()) {
-                    error = "Invalid user input: Field with id " + std::to_string(id) + " does not exist";
-                    return false;
-                }
-                apply_update_map(it->metadata, update, as_bytes);
-            }
-            break;
-        }
-        case kCreateIndex: {
-            // Lance's CreateIndex: the indices it removes go, and the ones it adds replace any of the same
-            // uuid. An index covers only the fragments still present (finish_create_index): the ones the
-            // change read and that another writer removed drop out of its bitmap.
-            for (const auto& gone : op.removed_indices) {
-                next.indices.erase(std::remove_if(next.indices.begin(), next.indices.end(),
-                                                  [&](const pb::IndexMetadata& i) { return i.uuid == gone.uuid; }),
-                                   next.indices.end());
-            }
-            std::set<std::uint64_t> present;
-            for (const auto& f : next.fragments) {
-                present.insert(f.id);
-            }
-            for (const auto& created : op.new_indices) {
-                pb::IndexMetadata index = created;
-                auto ids = index.fragment_ids;
-                ids.erase(std::remove_if(ids.begin(), ids.end(),
-                                         [&](std::uint64_t id) { return present.count(id) == 0U; }),
-                          ids.end());
-                if (ids.size() != index.fragment_ids.size()) {
-                    index.fragment_ids = std::move(ids);
-                    index.fragment_bitmap_changed = true;
-                }
-                auto it = std::find_if(next.indices.begin(), next.indices.end(),
-                                       [&](const pb::IndexMetadata& i) { return i.uuid == index.uuid; });
-                if (index.name == kMemWalIndexName && it == next.indices.end() &&
-                    std::any_of(next.indices.begin(), next.indices.end(),
-                                [](const pb::IndexMetadata& i) { return i.name == kMemWalIndexName; })) {
-                    error = "Invalid user input: MemWAL is already initialized on this dataset.";  // one per dataset
-                    return false;
-                }
-                if (it != next.indices.end()) {
-                    *it = std::move(index);
-                } else {
-                    next.indices.push_back(std::move(index));
-                }
-            }
-            break;
-        }
-        case kDataReplacement:
-            if (!data_replacement(next, op, error)) {
-                return false;
-            }
-            break;
-        case kUpdateBases: {
-            // Lance's UpdateBases: each new base takes the next id after the largest one registered; a
-            // name or a path already registered is a conflict.
-            std::vector<BasePath> bases;
-            if (!read_base_paths(next, bases, error)) {
-                return false;
-            }
-            for (const auto& message : op.new_bases) {
-                BasePath base;
-                if (!decode_base_path_message(message.data(), message.size(), base, error)) {
-                    return false;
-                }
-                for (const auto& known : bases) {
-                    if ((base.has_name && known.has_name && base.name == known.name) || base.path == known.path) {
-                        error = "Invalid user input: Conflict detected: Base path with name '" +
-                                (base.has_name ? base.name : std::string("None")) + "' or path '" + base.path +
-                                "' already exists";
-                        return false;
-                    }
-                }
-                std::uint32_t next_id = 1;
-                for (const auto& known : bases) {
-                    next_id = std::max(next_id, known.id + 1U);
-                }
-                base.id = next_id;
-                bases.push_back(std::move(base));
-            }
-            write_base_paths(next, bases);
-            break;
-        }
-        case kDataOverlay:
-            // Lance's DataOverlay: each group's overlays go after the fragment's own, stamped with
-            // this commit's version.
-            for (const auto& [fragment_id, overlays] : op.overlay_groups) {
-                auto it = std::find_if(next.fragments.begin(), next.fragments.end(),
-                                       [&](const pb::DataFragment& f) { return f.id == fragment_id; });
-                if (it == next.fragments.end()) {
-                    error = "Invalid user input: data overlay for fragment " + std::to_string(fragment_id) +
-                            ", which the dataset does not have";
-                    return false;
-                }
-                if (!append_fragment_overlays(*it, overlays, new_version, error)) {
-                    return false;
-                }
-            }
-            break;
-        default:
-            error = std::string("LanceDataset.commit of ") + operation_name(op.kind) + " is not supported";
-            return false;
+// What each kind of operation needs to change the manifest it builds.
+struct ApplyStep {
+    const pb::Manifest* base;
+    const Operation& op;
+    pb::Manifest& next;
+    std::string& error;
+    bool stable;               // rows get stable ids
+    std::uint64_t next_id;     // the next new fragment's id
+    std::uint64_t new_version;
+};
+
+bool apply_append(ApplyStep& s) {
+    auto added = s.op.fragments;
+    assign_ids(added, s.next_id);
+    if (s.stable && !stamp_missing_row_meta(added, s.next.next_row_id, s.new_version, s.error)) {
+        return false;
     }
+    s.next.fragments.insert(s.next.fragments.end(), added.begin(), added.end());
+    return true;
+}
 
+bool apply_delete(ApplyStep& s) {
+    pb::Manifest& next = s.next;
+    const std::set<std::uint64_t> deleted(s.op.removed_ids.begin(), s.op.removed_ids.end());
+    std::unordered_map<std::uint64_t, const pb::DataFragment*> updated;
+    for (const auto& f : s.op.updated_fragments) {
+        updated[f.id] = &f;
+    }
+    std::vector<pb::DataFragment> kept;
+    for (auto& f : next.fragments) {
+        if (deleted.count(f.id) != 0U) {
+            continue;
+        }
+        const auto it = updated.find(f.id);
+        kept.push_back(it != updated.end() ? *it->second : f);
+    }
+    next.fragments = std::move(kept);
+    retain_relevant_indices(next.indices, next.fields, next.fragments);
+    return true;
+}
+
+bool apply_update(ApplyStep& s) {
+    pb::Manifest& next = s.next;
+    const Operation& op = s.op;
+    const std::set<std::uint64_t> removed(op.removed_ids.begin(), op.removed_ids.end());
+    std::unordered_map<std::uint64_t, const pb::DataFragment*> updated;
+    std::vector<std::uint64_t> updated_ids;
+    for (const auto& f : op.updated_fragments) {
+        updated.emplace(f.id, &f);
+        updated_ids.push_back(f.id);
+    }
+    std::vector<pb::DataFragment> kept;
+    for (auto& f : next.fragments) {
+        if (removed.count(f.id) != 0U) {
+            continue;
+        }
+        const auto it = updated.find(f.id);
+        kept.push_back(it != updated.end() ? *it->second : f);
+    }
+    next.fragments = std::move(kept);
+    if (s.stable && op.rewrite_columns && !stamp_updated_rows(next.fragments, op, s.new_version, s.error)) {
+        return false;
+    }
+    prune_updated_fields(next.indices, updated_ids, op.fields_modified);
+    if (!apply_append(s)) {
+        return false;
+    }
+    retain_relevant_indices(next.indices, next.fields, next.fragments);
+    return true;
+}
+
+// The bases an overwrite registers, ids from 1 in the order given (as Lance numbers them).
+bool register_initial_bases(ApplyStep& s) {
+    std::vector<BasePath> bases;
+    for (const auto& message : s.op.initial_bases) {
+        BasePath base;
+        if (!decode_base_path_message(message.data(), message.size(), base, s.error)) {
+            return false;
+        }
+        base.id = static_cast<std::uint32_t>(bases.size() + 1);
+        bases.push_back(std::move(base));
+    }
+    write_base_paths(s.next, bases);
+    return true;
+}
+
+bool apply_overwrite(ApplyStep& s) {
+    pb::Manifest& next = s.next;
+    auto added = s.op.fragments;
+    for (auto& f : added) {
+        f.id = s.next_id++;  // every fragment of an overwrite is new, whatever id it came with
+    }
+    if (s.stable && !stamp_missing_row_meta(added, next.next_row_id, s.new_version, s.error)) {
+        return false;
+    }
+    next.fragments = std::move(added);
+    next.indices.clear();
+    next.index_section_error.clear();
+    for (const auto& [k, v] : s.op.config_upserts) {
+        next.config[k] = v;
+    }
+    return s.op.initial_bases.empty() || register_initial_bases(s);
+}
+
+// Each group's old fragments replaced by its new ones.
+bool replace_rewritten(ApplyStep& s, const std::vector<RewriteGroup>& groups) {
+    pb::Manifest& next = s.next;
+    for (const auto& group : groups) {
+        std::set<std::uint64_t> old_ids;
+        for (const auto& f : group.old_fragments) {
+            const bool present = std::any_of(next.fragments.begin(), next.fragments.end(),
+                                             [&](const pb::DataFragment& x) { return x.id == f.id; });
+            if (!present) {
+                s.error = "commit conflict: dataset does not contain a fragment a rewrite operation wants to "
+                          "replace: id=" + std::to_string(f.id);
+                return false;
+            }
+            old_ids.insert(f.id);
+        }
+        next.fragments.erase(std::remove_if(next.fragments.begin(), next.fragments.end(),
+                                            [&](const pb::DataFragment& f) { return old_ids.count(f.id); }),
+                             next.fragments.end());
+        next.fragments.insert(next.fragments.end(), group.new_fragments.begin(), group.new_fragments.end());
+    }
+    return true;
+}
+
+// The indices a compaction rewrote: new uuids, and the fragments they cover renumbered.
+bool replace_rewritten_indices(ApplyStep& s, const std::vector<RewriteGroup>& groups) {
+    std::set<std::array<std::uint8_t, 16>> seen;
+    for (const auto& ri : s.op.rewritten_indices) {
+        if (!seen.insert(ri.old_id).second) {
+            s.error = "Invalid user input: An invalid compaction plan must have been generated because multiple "
+                      "tasks modified the same index: " + pb::uuid_string(ri.old_id);
+            return false;
+        }
+        auto it = std::find_if(s.next.indices.begin(), s.next.indices.end(),
+                               [&](const pb::IndexMetadata& i) { return i.uuid == ri.old_id; });
+        if (it == s.next.indices.end()) {
+            continue;
+        }
+        auto ids = it->fragment_ids;
+        if (!recalculate_bitmap(ids, groups, s.error)) {
+            return false;
+        }
+        *it = pb::make_index_metadata(ri.new_id, it->fields, it->name, it->dataset_version, ids,
+                                      ri.details_type_url.empty() ? it->details_type_url : ri.details_type_url,
+                                      ri.index_version, it->created_at, {},
+                                      ri.details_type_url.empty() ? it->details_value : ri.details_value);
+    }
+    return true;
+}
+
+bool apply_rewrite(ApplyStep& s) {
+    // New fragments numbered once, in group order (the order fragments end in is by id).
+    std::vector<RewriteGroup> groups = s.op.groups;
+    for (auto& g : groups) {
+        assign_ids(g.new_fragments, s.next_id);
+    }
+    return replace_rewritten(s, groups) && replace_rewritten_indices(s, groups);
+}
+
+bool apply_merge(ApplyStep& s) {
+    prune_merge_rewritten(s.next.indices, s.base->fragments, s.op.fragments);
+    s.next.fragments = s.op.fragments;
+    retain_relevant_indices(s.next.indices, s.next.fields, s.next.fragments);
+    return true;
+}
+
+bool apply_project(ApplyStep& s) {
+    pb::Manifest& next = s.next;
+    std::set<std::int32_t> remaining;
+    for (const auto& f : next.fields) {
+        remaining.insert(f.id);
+    }
+    for (auto& fragment : next.fragments) {
+        fragment.files.erase(
+            std::remove_if(fragment.files.begin(), fragment.files.end(),
+                           [&](const pb::DataFile& file) {
+                               return std::none_of(file.fields.begin(), file.fields.end(),
+                                                   [&](std::int32_t id) { return remaining.count(id); });
+                           }),
+            fragment.files.end());
+    }
+    retain_relevant_indices(next.indices, next.fields, next.fragments);
+    return true;
+}
+
+bool apply_reserve_fragments(ApplyStep& s) {
+    s.next.has_max_fragment_id = true;
+    s.next.max_fragment_id = static_cast<std::uint32_t>(
+        (s.base->has_max_fragment_id ? s.base->max_fragment_id : 0U) + s.op.reserve);
+    return true;
+}
+
+bool apply_update_config(ApplyStep& s) {
+    pb::Manifest& next = s.next;
+    const Operation& op = s.op;
+    auto same = [](const std::string& v) { return v; };
+    if (op.config_updates) apply_update_map(next.config, *op.config_updates, same);
+    if (op.table_metadata_updates) apply_update_map(next.table_metadata, *op.table_metadata_updates, same);
+    auto as_bytes = [](const std::string& v) { return Bytes(v.begin(), v.end()); };
+    if (op.schema_metadata_updates) {
+        apply_update_map(next.schema_metadata, *op.schema_metadata_updates, as_bytes);
+    }
+    for (const auto& [id, update] : op.field_metadata_updates) {
+        auto it = std::find_if(next.fields.begin(), next.fields.end(), [&](const pb::Field& f) { return f.id == id; });
+        if (it == next.fields.end()) {
+            s.error = "Invalid user input: Field with id " + std::to_string(id) + " does not exist";
+            return false;
+        }
+        apply_update_map(it->metadata, update, as_bytes);
+    }
+    return true;
+}
+
+// One index a CreateIndex adds, covering only the fragments still present; it replaces any of its uuid.
+bool add_created_index(ApplyStep& s, const pb::IndexMetadata& created, const std::set<std::uint64_t>& present) {
+    auto& indices = s.next.indices;
+    pb::IndexMetadata index = created;
+    auto ids = index.fragment_ids;
+    ids.erase(std::remove_if(ids.begin(), ids.end(), [&](std::uint64_t id) { return present.count(id) == 0U; }),
+              ids.end());
+    if (ids.size() != index.fragment_ids.size()) {
+        index.fragment_ids = std::move(ids);
+        index.fragment_bitmap_changed = true;
+    }
+    auto it = std::find_if(indices.begin(), indices.end(),
+                           [&](const pb::IndexMetadata& i) { return i.uuid == index.uuid; });
+    if (index.name == kMemWalIndexName && it == indices.end() &&
+        std::any_of(indices.begin(), indices.end(),
+                    [](const pb::IndexMetadata& i) { return i.name == kMemWalIndexName; })) {
+        s.error = "Invalid user input: MemWAL is already initialized on this dataset.";  // one per dataset
+        return false;
+    }
+    if (it != indices.end()) {
+        *it = std::move(index);
+    } else {
+        indices.push_back(std::move(index));
+    }
+    return true;
+}
+
+bool apply_create_index(ApplyStep& s) {
+    // Lance's CreateIndex: the indices it removes go, and the ones it adds replace any of the same
+    // uuid. An index covers only the fragments still present (finish_create_index): the ones the
+    // change read and that another writer removed drop out of its bitmap.
+    auto& indices = s.next.indices;
+    for (const auto& gone : s.op.removed_indices) {
+        indices.erase(std::remove_if(indices.begin(), indices.end(),
+                                     [&](const pb::IndexMetadata& i) { return i.uuid == gone.uuid; }),
+                      indices.end());
+    }
+    std::set<std::uint64_t> present;
+    for (const auto& f : s.next.fragments) {
+        present.insert(f.id);
+    }
+    for (const auto& created : s.op.new_indices) {
+        if (!add_created_index(s, created, present)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool apply_data_replacement(ApplyStep& s) {
+    return data_replacement(s.next, s.op, s.error);
+}
+
+// One new base, numbered after the largest registered; a name or a path already registered is a conflict.
+bool add_base(std::vector<BasePath>& bases, BasePath base, std::string& error) {
+    for (const auto& known : bases) {
+        if ((base.has_name && known.has_name && base.name == known.name) || base.path == known.path) {
+            error = "Invalid user input: Conflict detected: Base path with name '" +
+                    (base.has_name ? base.name : std::string("None")) + "' or path '" + base.path +
+                    "' already exists";
+            return false;
+        }
+    }
+    std::uint32_t next_id = 1;
+    for (const auto& known : bases) {
+        next_id = std::max(next_id, known.id + 1U);
+    }
+    base.id = next_id;
+    bases.push_back(std::move(base));
+    return true;
+}
+
+bool apply_update_bases(ApplyStep& s) {
+    // Lance's UpdateBases: each new base takes the next id after the largest one registered.
+    std::vector<BasePath> bases;
+    if (!read_base_paths(s.next, bases, s.error)) {
+        return false;
+    }
+    for (const auto& message : s.op.new_bases) {
+        BasePath base;
+        if (!decode_base_path_message(message.data(), message.size(), base, s.error) ||
+            !add_base(bases, std::move(base), s.error)) {
+            return false;
+        }
+    }
+    write_base_paths(s.next, bases);
+    return true;
+}
+
+bool apply_data_overlay(ApplyStep& s) {
+    // Lance's DataOverlay: each group's overlays go after the fragment's own, stamped with
+    // this commit's version.
+    for (const auto& [fragment_id, overlays] : s.op.overlay_groups) {
+        auto it = std::find_if(s.next.fragments.begin(), s.next.fragments.end(),
+                               [&](const pb::DataFragment& f) { return f.id == fragment_id; });
+        if (it == s.next.fragments.end()) {
+            s.error = "Invalid user input: data overlay for fragment " + std::to_string(fragment_id) +
+                      ", which the dataset does not have";
+            return false;
+        }
+        if (!append_fragment_overlays(*it, overlays, s.new_version, s.error)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+struct KindStep {
+    std::uint32_t kind;
+    bool (*apply)(ApplyStep&);
+};
+
+constexpr KindStep kApplySteps[] = {
+    {kAppend, apply_append},
+    {kDelete, apply_delete},
+    {kUpdate, apply_update},
+    {kOverwrite, apply_overwrite},
+    {kRewrite, apply_rewrite},
+    {kMerge, apply_merge},
+    {kProject, apply_project},
+    {kReserveFragments, apply_reserve_fragments},
+    {kUpdateConfig, apply_update_config},
+    {kCreateIndex, apply_create_index},
+    {kDataReplacement, apply_data_replacement},
+    {kUpdateBases, apply_update_bases},
+    {kDataOverlay, apply_data_overlay},
+};
+
+bool apply_kind(ApplyStep& s) {
+    for (const auto& step : kApplySteps) {
+        if (step.kind == s.op.kind) {
+            return step.apply(s);
+        }
+    }
+    s.error = std::string("LanceDataset.commit of ") + operation_name(s.op.kind) + " is not supported";
+    return false;
+}
+
+void set_feature_flag(pb::Manifest& m, std::uint64_t flag, bool on) {
+    if (on) {
+        m.reader_feature_flags |= flag;
+        m.writer_feature_flags |= flag;
+    } else {
+        m.reader_feature_flags &= ~flag;
+        m.writer_feature_flags &= ~flag;
+    }
+}
+
+// After any operation: fragments by id, no data file of only tombstones, the high-water fragment id,
+// and the feature flags the result needs.
+void finish_manifest(pb::Manifest& next, bool stable) {
     std::stable_sort(next.fragments.begin(), next.fragments.end(),
                      [](const pb::DataFragment& a, const pb::DataFragment& b) { return a.id < b.id; });
     // A data file left holding nothing but tombstones is gone.
@@ -798,28 +888,32 @@ bool apply_operation(const pb::Manifest* base, const Operation& op, pb::Manifest
         next.max_fragment_id = static_cast<std::uint32_t>(max_id);
     }
     if (stable) {
-        next.reader_feature_flags |= pb::kFlagStableRowIds;
-        next.writer_feature_flags |= pb::kFlagStableRowIds;
+        set_feature_flag(next, pb::kFlagStableRowIds, true);
     }
     // Overlays present: the feature flag Lance sets (pylance 12 reads such a dataset only with
     // LANCE_ENABLE_UNSTABLE_DATA_OVERLAY_FILES set).
-    if (std::any_of(next.fragments.begin(), next.fragments.end(),
-                    [](const pb::DataFragment& f) { return fragment_has_overlays(f); })) {
-        next.reader_feature_flags |= kFlagDataOverlays;
-        next.writer_feature_flags |= kFlagDataOverlays;
-    } else {
-        next.reader_feature_flags &= ~kFlagDataOverlays;
-        next.writer_feature_flags &= ~kFlagDataOverlays;
+    set_feature_flag(next, kFlagDataOverlays,
+                     std::any_of(next.fragments.begin(), next.fragments.end(),
+                                 [](const pb::DataFragment& f) { return fragment_has_overlays(f); }));
+    set_feature_flag(next, pb::kFlagDeletionFiles,
+                     std::any_of(next.fragments.begin(), next.fragments.end(),
+                                 [](const pb::DataFragment& f) { return f.deletion_file.present; }));
+}
+
+bool apply_operation(const pb::Manifest* base, const Operation& op, pb::Manifest& next, std::string& error,
+                     bool enable_stable_row_ids = false, std::uint64_t new_version = 0) {
+    if (!check_operation(base, op, error)) {
+        return false;
     }
-    const bool deletions = std::any_of(next.fragments.begin(), next.fragments.end(),
-                                       [](const pb::DataFragment& f) { return f.deletion_file.present; });
-    if (deletions) {
-        next.reader_feature_flags |= pb::kFlagDeletionFiles;
-        next.writer_feature_flags |= pb::kFlagDeletionFiles;
-    } else {
-        next.reader_feature_flags &= ~pb::kFlagDeletionFiles;
-        next.writer_feature_flags &= ~pb::kFlagDeletionFiles;
+    start_manifest(base, op, next);
+    const std::uint64_t next_id = base != nullptr ? next_fragment_id(*base) : 0U;
+    const bool stable = (next.reader_feature_flags & pb::kFlagStableRowIds) != 0U ||
+                        (enable_stable_row_ids && (base == nullptr || op.kind == kOverwrite));
+    ApplyStep step{base, op, next, error, stable, next_id, new_version};
+    if (!apply_kind(step)) {
+        return false;
     }
+    finish_manifest(next, stable);
     return true;
 }
 
