@@ -1,5 +1,18 @@
 [
  {
+  "id": "20261210-153800-66aafbc",
+  "date": "2026-12-10 15:38 UTC",
+  "branch": "feat/nanom-181cfad-nanowire-771a5a6",
+  "commit": "66aafbc",
+  "gate": "pass",
+  "record": "runs/20261210-153800-66aafbc.json",
+  "run_url": "https://github.com/yoavbendor/nanolance/actions/runs/48576178752",
+  "matrix_read_cpp_mt": 3.747442377476229,
+  "scalar_query": 3.924113666293001,
+  "vector_search": 3.4124397216606903,
+  "fts_search": 12.026098402077096
+ },
+ {
   "id": "20261210-152744-8d1d4e3",
   "date": "2026-12-10 15:27 UTC",
   "branch": "main",
