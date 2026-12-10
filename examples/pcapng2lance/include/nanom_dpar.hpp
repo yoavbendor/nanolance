@@ -7,8 +7,8 @@
 // against the nanotins DPAR goldens. The tables are described row structs; the drivers write them to Lance.
 #pragma once
 
-#include "nm_pcap.hpp"
-#include "nm_protocols.hpp"
+#include <nanom_shark/pcap.hpp>
+#include <nanom_shark/protocols.hpp>
 
 #include <algorithm>
 #include <cstdint>

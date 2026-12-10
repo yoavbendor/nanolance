@@ -51,11 +51,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # The vendored nanom (examples/pcapng2lance/extern/nanom) must be present. It is fetched here, not
-      # by actions/checkout, whose own credentials would replace the private-repository token above.
-      - name: Fetch submodules
-        run: git -c http.https://github.com/.extraheader= submodule update --init --recursive
-
       - name: Install dependencies
         run: |
           sudo apt-get update

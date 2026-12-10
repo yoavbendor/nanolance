@@ -1,25 +1,32 @@
-# pcapng -> Lance example. The converter (src/nanom_convert.cpp) and the DPAR/LLDP tools (src/dpar2lance_nanom_main.cpp)
-# are built on nanom, the parser-combinator library: a git submodule under extern/nanom, pinned, and added here.
-# nanolance's writer does the Lance output. Every table the converter and tools write is checked against the nanotins
-# reference the examples were ported from (tests/golden/parity_digests.json).
+# pcapng -> Lance example. Built on nanowire (771a5a6, shared L2-L7 protocol core), nanom
+# (181cfad, already populated by top-level nanolance), and nanolance's writer. Every table is
+# checked against the reference digests in tests/golden/parity_digests.json.
 #
 # CPU-only. --gpu is a planned future feature; the converter reports that and exits.
 
-if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/extern/nanom/CMakeLists.txt")
-    message(FATAL_ERROR "examples/pcapng2lance/extern/nanom is empty -- run: git submodule update --init --recursive")
-endif()
-set(PCAPNG2LANCE_NANOM_DIR "${CMAKE_CURRENT_SOURCE_DIR}/extern/nanom")
+set(PCAPNG2LANCE_NANOM_DIR "${nanom_SOURCE_DIR}")
 if(NOT TARGET nanom::nanom)
-    # nanom is header-only and built only here; its own tests and examples stay out of this build.
     add_subdirectory("${PCAPNG2LANCE_NANOM_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/nanom" EXCLUDE_FROM_ALL)
 endif()
 
-# The converter, C++23 (nanom requires it).
+set(PCAPNG2LANCE_NANOWIRE_GIT_URL "https://github.com/yoavbendor/nanowire.git" CACHE STRING "nanowire repository")
+set(PCAPNG2LANCE_NANOWIRE_GIT_TAG "771a5a6d68f21dcd754b55dbd1a9819273738a24" CACHE STRING "nanowire commit")
+if(NOT TARGET nanowire::nanowire)
+    set(NANOWIRE_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+    set(NANOWIRE_BUILD_BENCH OFF CACHE BOOL "" FORCE)
+    FetchContent_Declare(nanowire
+        GIT_REPOSITORY ${PCAPNG2LANCE_NANOWIRE_GIT_URL}
+        GIT_TAG ${PCAPNG2LANCE_NANOWIRE_GIT_TAG}
+        GIT_SHALLOW FALSE)
+    FetchContent_MakeAvailable(nanowire)
+endif()
+
+# The converter, C++23 (nanowire + nanom require it).
 add_library(pcapng2lance_nanom_convert STATIC src/nanom_convert.cpp)
 target_compile_features(pcapng2lance_nanom_convert PRIVATE cxx_std_23)
 target_include_directories(pcapng2lance_nanom_convert PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/include" "${PCAPNG2LANCE_NANOM_DIR}/examples/nanotins_parity")
-target_link_libraries(pcapng2lance_nanom_convert PRIVATE nanom::nanom nanolance)
+target_link_libraries(pcapng2lance_nanom_convert PRIVATE nanowire::nanowire nanom::shark nanom::nanom nanolance)
 # nanom's NANOM_DESCRIBE needs the conforming preprocessor on MSVC (see nanolance_nanom in the top-level CMakeLists).
 target_compile_options(pcapng2lance_nanom_convert PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/Zc:preprocessor>)
 
@@ -34,9 +41,8 @@ add_executable(lldp2lance src/dpar2lance_nanom_main.cpp)
 target_compile_definitions(lldp2lance PRIVATE NANOM_LLDP_ONLY)
 foreach(_nm_dpar_tool dpar2lance lldp2lance)
     target_compile_features(${_nm_dpar_tool} PRIVATE cxx_std_23)
-    target_include_directories(${_nm_dpar_tool} PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}/include" "${PCAPNG2LANCE_NANOM_DIR}/examples/nanotins_parity")
-    target_link_libraries(${_nm_dpar_tool} PRIVATE nanom::nanom nanolance)
+    target_include_directories(${_nm_dpar_tool} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_link_libraries(${_nm_dpar_tool} PRIVATE nanom::shark nanom::nanom nanolance)
     target_compile_options(${_nm_dpar_tool} PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/Zc:preprocessor>)
 endforeach()
 
