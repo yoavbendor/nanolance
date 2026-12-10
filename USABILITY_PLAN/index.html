@@ -1448,6 +1448,34 @@ reason in the budget file.</p>
   decoder refuses first, as it did before. Cost: 60 hand-built commits, 71.89 M → 71.77 M instructions
   (a second run 72.08 M; the run-to-run spread). ctest 187 (159 passed, 28 skipped for a missing
   optional dependency); full pytest 5408 passed, 24 skipped (optional dependencies), S3 included. Budget 326 → 325.</li>
+<li>[x] 2026-12-10 <code>optimize_one</code> (<code>src/dataset/index_optimize.cpp</code>, 353 lines, cc 97): an
+  <code>OptimizeOne</code> whose <code>run</code> is the steps of one index's optimize -- check its segments (a kind
+  nanolance builds, one field still in the schema, every segment alike and with coverage), find the
+  unindexed fragments (remapped through a deferred compaction's fragment-reuse index), choose what is
+  replaced (or, with nothing new, whether a vector index needs Lance's steady rebalance), build the
+  segment of its kind (NGram and inverted keep the old postings or documents; zone map, bloom filter
+  and inverted keep the parameters; a vector index plans a delta, a split or join over every
+  segment, or a rebalance on the stored partition sizes), then keep the replaced segments' index
+  version. Same output: 1,264 steps over every scalar and vector kind (appends, deletes, every merge
+  count, named indexes, compaction normal and deferred, retrains, stable row ids, clustered and
+  tuned vector tables that split, join, write deltas and rebalance, indexes and a deferred
+  compaction made by pylance, list-element FTS, copied segments, and hand-built segments for each
+  error), at default threads and at one: index entries, a hash of every segment file, and 2,491
+  query answers identical, and the same 64 error texts. Two things made the builds reproducible for
+  the comparison: the random default vector seed pinned in both builds, and HNSW compared on one
+  thread (its parallel graph build is not reproducible from run to run, before and after alike).
+  Breaking steps: 57 mutations, 46 change results. Of the 11 left, eight cannot change a result
+  today, in the original as in the split: the reference model reload (the replaced segments are
+  always the tail, so the reference is the last segment); a retrain's target (the uncovered plus
+  the covered fragments are the live ones); a delta's coverage (the builder falls back to the same
+  fragments); the erasure of empty NGram posting lists (none can be made); the dead fragments
+  dropped from a merge (a delete takes them out of every segment's coverage); and the index-version
+  copy (the builders write the version pylance does). Two more, the sort and de-duplication of an
+  inverted segment's old rows, changed nothing even when two copies of one segment were merged; and
+  a compaction that asks for fragments none of which are unindexed was not found from the one caller. Cost: 6 appends and
+  optimizes over four kinds, 399.5 M → 399.0 M instructions. ctest 187 (159 passed, 28 skipped for
+  a missing optional dependency); full pytest 5408 passed, 24 skipped (optional dependencies), S3
+  included. Budget 325 → 324.</li>
 </ul>
 <h2 id="phase-4-examples-that-check-themselves">Phase 4: examples that check themselves<a class="headerlink" href="#phase-4-examples-that-check-themselves" title="Permanent link">&para;</a></h2>
 <p>There are 4 example programs today (<code>fuselance</code>, <code>layers</code>, <code>ndjson2lance</code>, <code>pcapng2lance</code>).</p>
