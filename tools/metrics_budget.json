@@ -1233,10 +1233,6 @@
    "lines": 59,
    "cc": 16
   },
-  "src/table/dataset_transaction.cpp::apply_operation": {
-   "lines": 362,
-   "cc": 102
-  },
   "src/table/dataset_transaction.cpp::data_replacement": {
    "lines": 95,
    "cc": 26

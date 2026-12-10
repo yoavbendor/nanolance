@@ -271,6 +271,23 @@ Progress:
   check, which no writer can reach; and the cut of the merged candidates to k x refine, which each
   segment's search has already made. Cost: the direct calls, 52.76 M → 52.65 M instructions. ctest 187/187; full
   pytest 5408 passed, 24 skipped (optional dependencies), S3 included. Budget 327 → 326.
+- [x] 2026-12-10 `apply_operation` (`src/table/dataset_transaction.cpp`, 362 lines, cc 102): the
+  checks an operation must pass, the manifest it starts from, one step per kind (a table of 13:
+  append, delete, update, overwrite with its initial bases, rewrite with its rewritten indices,
+  merge, project, reserve fragments, the config and metadata maps, create index, data replacement,
+  new bases, data overlays), then the finish every kind shares (fragments by id, tombstone-only files
+  dropped, the high-water fragment id, the feature flags). Same manifests, byte for byte after the
+  timestamps and random ids are masked, and the same error texts: 212 commits (every kind of change
+  step by step on five tables; each recorded transaction committed again onto the version before it,
+  and the next one rebased over it; and 52 hand-built ones no writer makes: fragments without fields,
+  an Overwrite carrying deletions, invalid Merges and Rewrites, Overwrites onto a new path with bases
+  or stable row ids, an index losing every fragment of one segment, rewrite-columns Updates under
+  stable row ids, metadata updates, CreateIndex with the same uuid, removed indices, a gone fragment
+  and a second MemWAL), 44 of them errors. Breaking steps: 60 mutations, 59 change results; finding
+  them added the hand-built commits. The one left is the fallback for an unknown kind, which the
+  decoder refuses first, as it did before. Cost: 60 hand-built commits, 71.89 M → 71.77 M instructions
+  (a second run 72.08 M; the run-to-run spread). ctest 187 (159 passed, 28 skipped for a missing
+  optional dependency); full pytest 5408 passed, 24 skipped (optional dependencies), S3 included. Budget 326 → 325.
 
 ## Phase 4: examples that check themselves
 
