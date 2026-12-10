@@ -1535,352 +1535,516 @@ bool extract_json_values(const std::vector<ArrowArray>& batches, const std::vect
     return true;
 }
 
-bool create_scalar_index(const std::filesystem::path& dataset_path, const std::string& column, ScalarIndexType type,
-                         const ScalarIndexOptions& options, const index_build::SegmentTarget* target,
-                         const index_build::ScalarSegmentInputs& inputs, std::uint64_t& new_version,
-                         std::string& error) {
-    error.clear();
+// ── one scalar index build, step by step ────────────────────────────────────────────────────────
+//
+// create_scalar_index runs these steps in order. Each returns false with `sb.error` set; the steps
+// keep the order of the checks, so the first refusal (and its text) is the same as before the split.
+
+/// The state one scalar index build carries from step to step.
+struct ScalarBuild {
+    const std::filesystem::path& dataset_path;
+    const std::string& column;
+    ScalarIndexType type;
+    const ScalarIndexOptions& options;
+    const index_build::SegmentTarget* target;
+    const index_build::ScalarSegmentInputs& inputs;
+    std::uint64_t& new_version;
+    std::string& error;
+
+    ScalarBuild(const std::filesystem::path& dataset, const std::string& col, ScalarIndexType t,
+                const ScalarIndexOptions& opts, const index_build::SegmentTarget* tgt,
+                const index_build::ScalarSegmentInputs& in, std::uint64_t& version_out, std::string& err)
+        : dataset_path(dataset), column(col), type(t), options(opts), target(tgt), inputs(in),
+          new_version(version_out), error(err) {}
+
     pb::Manifest manifest;
     std::uint64_t version = 0;
-    if (target != nullptr && target->manifest != nullptr) {
-        manifest = *target->manifest;
-        version = target->version;
-    } else if (!load_read_version(dataset_path, options.read_version, manifest, version, error)) {
-        return false;
-    }
-    const bool commit = target == nullptr || target->out == nullptr;
+    bool commit = true;
     AddressToRowId to_row_id;  // stable row ids go into the index, row addresses otherwise
-    if (!AddressToRowId::build(manifest, to_row_id, error)) {
-        return false;
-    }
     std::vector<std::string> parts;
-    const auto* field = find_field(manifest, column, parts);
-    if (field == nullptr) {
-        error = "column '" + column + "' not found";
-        return false;
-    }
-    const std::string name = options.name.empty() ? column + "_idx" : options.name;
-    const auto existing = std::find_if(manifest.indices.begin(), manifest.indices.end(),
-                                       [&](const pb::IndexMetadata& i) { return i.name == name; });
-    if (commit && existing != manifest.indices.end() && !options.replace) {
-        error = "index '" + name + "' already exists";
-        return false;
-    }
+    const pb::Field* field = nullptr;
+    std::string name;
 
-    // The column, with each row's address, deleted rows left out.
-    LanceScanRequest request;
-    request.has_version = true;
-    request.version = version;
-    const std::vector<std::string> columns = {parts.front()};
-    request.columns = &columns;
-    request.with_row_address = true;
-    request.fragment_ids = target != nullptr ? target->fragments : nullptr;
-    const index_build::Progress* progress = target != nullptr ? target->progress : nullptr;
+    // The column, with each row's address (deleted rows left out), and the column's type.
     OwnedSchema scanned;
     OwnedBatches batches;
-    if (!index_build::stage(progress, "load_data", 0, "rows",
-                            [&] { return lance_dataset_scan_core(dataset_path, request, scanned.s, batches.v, error); })) {
+    std::vector<std::size_t> path_index;  // struct children down to the column
+    const ArrowSchema* col_type = nullptr;
+    ArrowSchemaView col_view{};
+
+    // A JSON index: the values at its path, typed as Lance types them.
+    bool json = false;
+    OwnedSchema json_type;
+    OwnedBatches json_values;
+
+    bool list = false;
+    std::uint64_t rows_per_zone = 0;
+    const ArrowSchema* key_type = nullptr;
+    ArrowSchemaView key_view{};
+    OwnedSchema uuid_storage;
+    bool uuid_key = false;
+    bool bloom = false;
+    bool zoned = false;
+    bool no_extrema = false;
+    std::size_t value_width = 0;
+    KeyKind kind{};
+    std::uint64_t number_of_items = 0;
+    double probability = 0.0;
+
+    Items items;
+    OwnedViews views;
+    std::vector<std::uint64_t> null_lists;
+    Sorted sorted;
+    std::vector<std::uint32_t> zone_of;
+    std::vector<Zone> zones;
+
+    std::vector<WrittenFile> files;
+    std::string details;
+    std::vector<std::uint8_t> details_value;  // a JSON index's JsonIndexDetails
+    std::uint32_t index_version = 0;
+};
+
+bool has_index_named(const ScalarBuild& sb) {
+    return std::any_of(sb.manifest.indices.begin(), sb.manifest.indices.end(),
+                       [&](const pb::IndexMetadata& i) { return i.name == sb.name; });
+}
+
+const char* scalar_type_word(ScalarIndexType type) {
+    return type == ScalarIndexType::BTree      ? "BTREE"
+           : type == ScalarIndexType::ZoneMap  ? "ZONEMAP"
+           : type == ScalarIndexType::NGram    ? "NGRAM"
+           : type == ScalarIndexType::BloomFilter ? "BLOOMFILTER"
+                                                  : "BITMAP";
+}
+
+/// The manifest to build from (the target's, or the read version's), the row-id map, and whether the
+/// build commits a new version (it does unless the caller takes the entry back through `target->out`).
+bool load_build_manifest(ScalarBuild& sb) {
+    if (sb.target != nullptr && sb.target->manifest != nullptr) {
+        sb.manifest = *sb.target->manifest;
+        sb.version = sb.target->version;
+    } else if (!load_read_version(sb.dataset_path, sb.options.read_version, sb.manifest, sb.version, sb.error)) {
         return false;
     }
-    const ArrowSchema* col_type = scanned.s.children[0];
-    std::vector<std::size_t> path_index;  // struct children down to the column
-    for (std::size_t p = 1; p < parts.size(); ++p) {
+    sb.commit = sb.target == nullptr || sb.target->out == nullptr;
+    return AddressToRowId::build(sb.manifest, sb.to_row_id, sb.error);
+}
+
+/// The indexed column's field, and the index's name. An existing index of that name stops a commit
+/// unless the caller asks to replace it.
+bool find_index_column(ScalarBuild& sb) {
+    sb.field = find_field(sb.manifest, sb.column, sb.parts);
+    if (sb.field == nullptr) {
+        sb.error = "column '" + sb.column + "' not found";
+        return false;
+    }
+    sb.name = sb.options.name.empty() ? sb.column + "_idx" : sb.options.name;
+    if (sb.commit && has_index_named(sb) && !sb.options.replace) {
+        sb.error = "index '" + sb.name + "' already exists";
+        return false;
+    }
+    return true;
+}
+
+/// Walks from the scanned struct down the field's path to the column's own type.
+bool resolve_column_type(ScalarBuild& sb) {
+    sb.col_type = sb.scanned.s.children[0];
+    for (std::size_t p = 1; p < sb.parts.size(); ++p) {
         std::int64_t at = -1;
-        for (std::int64_t c = 0; c < col_type->n_children; ++c) {
-            if (col_type->children[c]->name != nullptr && parts[p] == col_type->children[c]->name) {
+        for (std::int64_t c = 0; c < sb.col_type->n_children; ++c) {
+            if (sb.col_type->children[c]->name != nullptr && sb.parts[p] == sb.col_type->children[c]->name) {
                 at = c;
             }
         }
         if (at < 0) {
-            error = "column '" + column + "' not found";
+            sb.error = "column '" + sb.column + "' not found";
             return false;
         }
-        path_index.push_back(static_cast<std::size_t>(at));
-        col_type = col_type->children[at];
+        sb.path_index.push_back(static_cast<std::size_t>(at));
+        sb.col_type = sb.col_type->children[at];
     }
     ArrowError err;
-    ArrowSchemaView col_view;
-    if (ArrowSchemaViewInit(&col_view, col_type, &err) != NANOARROW_OK) {
-        error = err.message;
+    if (ArrowSchemaViewInit(&sb.col_view, sb.col_type, &err) != NANOARROW_OK) {
+        sb.error = err.message;
         return false;
     }
-    // A JSON index: the values at its path, typed as Lance types them. Its BTree is built over those.
-    const bool json = options.json_path.has_value();
-    OwnedSchema json_type;
-    OwnedBatches json_values;
-    if (json) {
-        std::vector<std::string> json_names;
-        if (type != ScalarIndexType::BTree || !parse_json_path(*options.json_path, json_names, error)) {
-            return false;
-        }
-        const bool binary = col_view.storage_type == NANOARROW_TYPE_BINARY ||
-                            col_view.storage_type == NANOARROW_TYPE_LARGE_BINARY;
-        if (!binary) {
-            error = "Invalid user input: A JSON index can only be created on a Binary or LargeBinary field.";
-            return false;
-        }
-        if (col_view.extension_name.data == nullptr ||
-            std::string(col_view.extension_name.data, static_cast<std::size_t>(col_view.extension_name.size_bytes)) !=
-                "lance.json") {
-            error = "a JSON index needs a JSON column; '" + column + "' is " + ArrowTypeString(col_view.type);
-            return false;
-        }
-        if (!extract_json_values(batches.v, path_index, *col_type, json_names, *options.json_path, json_type,
-                                 json_values.v, error)) {
-            return false;
-        }
-        col_type = &json_type.s;
-    }
-    // The scanned column's array in a batch: the JSON values, or the column below its struct path.
-    const auto column_of = [&](std::size_t b) -> const ArrowArray* {
-        if (json) {
-            return &json_values.v[b];
-        }
-        const ArrowArray* arr = batches.v[b].children[0];
-        for (const auto c : path_index) {
-            arr = arr->children[c];
-        }
-        return arr;
-    };
-    const bool list = col_view.type == NANOARROW_TYPE_LIST || col_view.type == NANOARROW_TYPE_LARGE_LIST;
-    if (type == ScalarIndexType::LabelList && !list) {
-        error = "a LABEL_LIST index needs a list column; '" + column + "' is " + ArrowTypeString(col_view.type);
+    return true;
+}
+
+/// Reads the column with each row's address, and finds its type below the struct path.
+bool scan_index_column(ScalarBuild& sb) {
+    LanceScanRequest request;
+    request.has_version = true;
+    request.version = sb.version;
+    const std::vector<std::string> columns = {sb.parts.front()};
+    request.columns = &columns;
+    request.with_row_address = true;
+    request.fragment_ids = sb.target != nullptr ? sb.target->fragments : nullptr;
+    const index_build::Progress* progress = sb.target != nullptr ? sb.target->progress : nullptr;
+    if (!index_build::stage(progress, "load_data", 0, "rows", [&] {
+            return lance_dataset_scan_core(sb.dataset_path, request, sb.scanned.s, sb.batches.v, sb.error);
+        })) {
         return false;
     }
-    if (type != ScalarIndexType::LabelList && list) {
-        error = "a list column takes a LABEL_LIST index, not a " +
-                std::string(type == ScalarIndexType::BTree         ? "BTREE"
-                            : type == ScalarIndexType::ZoneMap      ? "ZONEMAP"
-                            : type == ScalarIndexType::NGram       ? "NGRAM"
-                            : type == ScalarIndexType::BloomFilter ? "BLOOMFILTER"
-                                                                   : "BITMAP");
+    return resolve_column_type(sb);
+}
+
+/// A JSON index: checks the column is a JSON column and takes the values at its path, typed as Lance
+/// types them. The column type becomes theirs.
+bool apply_json_path(ScalarBuild& sb) {
+    sb.json = sb.options.json_path.has_value();
+    if (!sb.json) {
+        return true;
+    }
+    std::vector<std::string> json_names;
+    if (sb.type != ScalarIndexType::BTree || !parse_json_path(*sb.options.json_path, json_names, sb.error)) {
         return false;
     }
-    if (type == ScalarIndexType::ZoneMap && options.rows_per_zone > UINT32_MAX) {
-        error = "rows_per_zone is over 4 billion";
+    const bool binary = sb.col_view.storage_type == NANOARROW_TYPE_BINARY ||
+                        sb.col_view.storage_type == NANOARROW_TYPE_LARGE_BINARY;
+    if (!binary) {
+        sb.error = "Invalid user input: A JSON index can only be created on a Binary or LargeBinary field.";
         return false;
     }
-    const std::uint64_t rows_per_zone = options.rows_per_zone != 0 ? options.rows_per_zone : 8192;  // Lance's default
-    const ArrowSchema* key_type = list ? col_type->children[0] : col_type;
-    ArrowSchemaView key_view;
-    KeyKind kind{};
-    if (ArrowSchemaViewInit(&key_view, key_type, &err) != NANOARROW_OK) {
-        error = err.message;
+    if (sb.col_view.extension_name.data == nullptr ||
+        std::string(sb.col_view.extension_name.data, static_cast<std::size_t>(sb.col_view.extension_name.size_bytes)) !=
+            "lance.json") {
+        sb.error = "a JSON index needs a JSON column; '" + sb.column + "' is " + ArrowTypeString(sb.col_view.type);
+        return false;
+    }
+    if (!extract_json_values(sb.batches.v, sb.path_index, *sb.col_type, json_names, *sb.options.json_path,
+                             sb.json_type, sb.json_values.v, sb.error)) {
+        return false;
+    }
+    sb.col_type = &sb.json_type.s;
+    return true;
+}
+
+/// The scanned column's array in batch `batch`: the JSON values, or the column below its struct path.
+const ArrowArray* column_array(const ScalarBuild& sb, std::size_t batch) {
+    if (sb.json) {
+        return &sb.json_values.v[batch];
+    }
+    const ArrowArray* arr = sb.batches.v[batch].children[0];
+    for (const auto c : sb.path_index) {
+        arr = arr->children[c];
+    }
+    return arr;
+}
+
+/// Whether the index kind fits the column's shape (list or not), and the zone size.
+bool check_index_kind(ScalarBuild& sb) {
+    sb.list = sb.col_view.type == NANOARROW_TYPE_LIST || sb.col_view.type == NANOARROW_TYPE_LARGE_LIST;
+    if (sb.type == ScalarIndexType::LabelList && !sb.list) {
+        sb.error = "a LABEL_LIST index needs a list column; '" + sb.column + "' is " + ArrowTypeString(sb.col_view.type);
+        return false;
+    }
+    if (sb.type != ScalarIndexType::LabelList && sb.list) {
+        sb.error = "a list column takes a LABEL_LIST index, not a " + std::string(scalar_type_word(sb.type));
+        return false;
+    }
+    if (sb.type == ScalarIndexType::ZoneMap && sb.options.rows_per_zone > UINT32_MAX) {
+        sb.error = "rows_per_zone is over 4 billion";
+        return false;
+    }
+    sb.rows_per_zone = sb.options.rows_per_zone != 0 ? sb.options.rows_per_zone : 8192;  // Lance's default
+    return true;
+}
+
+/// The key: the list's element type, or the column's type with a uuid keyed by its storage type.
+bool resolve_key_type(ScalarBuild& sb) {
+    sb.key_type = sb.list ? sb.col_type->children[0] : sb.col_type;
+    ArrowError err;
+    if (ArrowSchemaViewInit(&sb.key_view, sb.key_type, &err) != NANOARROW_OK) {
+        sb.error = err.message;
         return false;
     }
     // A uuid (pa.uuid(), the arrow.uuid extension over fixed_size_binary(16)) is keyed by its storage
     // type, as pylance writes it: its index files hold fixed_size_binary values, not the extension.
-    const bool uuid_key =
-        key_view.extension_name.data != nullptr &&
-        std::string(key_view.extension_name.data, static_cast<std::size_t>(key_view.extension_name.size_bytes)) ==
+    sb.uuid_key =
+        sb.key_view.extension_name.data != nullptr &&
+        std::string(sb.key_view.extension_name.data, static_cast<std::size_t>(sb.key_view.extension_name.size_bytes)) ==
             "arrow.uuid" &&
-        key_view.type == NANOARROW_TYPE_FIXED_SIZE_BINARY && !list;
-    OwnedSchema uuid_storage;
-    if (uuid_key) {
-        ArrowSchemaInit(&uuid_storage.s);
-        ArrowSchemaSetTypeFixedSize(&uuid_storage.s, NANOARROW_TYPE_FIXED_SIZE_BINARY, key_view.fixed_size);
-        key_type = &uuid_storage.s;
-        if (ArrowSchemaViewInit(&key_view, key_type, &err) != NANOARROW_OK) {
-            error = err.message;
+        sb.key_view.type == NANOARROW_TYPE_FIXED_SIZE_BINARY && !sb.list;
+    if (sb.uuid_key) {
+        ArrowSchemaInit(&sb.uuid_storage.s);
+        ArrowSchemaSetTypeFixedSize(&sb.uuid_storage.s, NANOARROW_TYPE_FIXED_SIZE_BINARY, sb.key_view.fixed_size);
+        sb.key_type = &sb.uuid_storage.s;
+        if (ArrowSchemaViewInit(&sb.key_view, sb.key_type, &err) != NANOARROW_OK) {
+            sb.error = err.message;
             return false;
         }
     }
-    if (type == ScalarIndexType::NGram && key_view.type != NANOARROW_TYPE_STRING &&
-        key_view.type != NANOARROW_TYPE_LARGE_STRING) {
-        error = "an NGRAM index needs a string column; '" + column + "' is " + ArrowTypeString(key_view.type);
+    return true;
+}
+
+/// Whether the key can take this index (a string for NGRAM; a BLOOMFILTER's width; a sortable kind
+/// otherwise), and the BLOOMFILTER parameters at Lance's defaults.
+/// An NGRAM index is over strings only.
+bool check_ngram_key(const ScalarBuild& sb) {
+    const auto& key = sb.key_view;
+    if (sb.type == ScalarIndexType::NGram && key.type != NANOARROW_TYPE_STRING &&
+        key.type != NANOARROW_TYPE_LARGE_STRING) {
+        sb.error = "an NGRAM index needs a string column; '" + sb.column + "' is " + ArrowTypeString(key.type);
+        return false;
+    }
+    return true;
+}
+
+/// BLOOMFILTER: Lance's BloomFilterIndexBuilderParams defaults, checked as its filter checks them.
+bool resolve_bloom_params(ScalarBuild& sb) {
+    sb.number_of_items = sb.options.number_of_items != 0 ? sb.options.number_of_items : 8192;
+    sb.probability = sb.options.probability != 0.0 ? sb.options.probability : 0.00057;
+    if (sb.bloom && !(sb.probability > 0.0 && sb.probability < 1.0)) {
+        sb.error = "a BLOOMFILTER probability must be between 0 and 1";
+        return false;
+    }
+    return true;
+}
+
+bool resolve_key_kind(ScalarBuild& sb) {
+    const ArrowSchemaView& key = sb.key_view;
+    if (!check_ngram_key(sb)) {
         return false;
     }
     // A zonemap of a fixed-size list keeps only the null counts (zonemap.rs: nested types have no min or max).
     // So does one of a fixed-size binary (uuids included): pylance's zonemap writes null min and max
     // for fixed_size_binary, measured on 12.0.0.
-    const bool nested = zoned_nested(type, key_view);
-    const bool no_extrema =
-        nested || (type == ScalarIndexType::ZoneMap && key_view.type == NANOARROW_TYPE_FIXED_SIZE_BINARY);
-    const bool bloom = type == ScalarIndexType::BloomFilter;
-    std::size_t value_width = 0;
-    if (bloom) {
-        if (key_view.extension_name.data != nullptr || !index_files::bloom_value_width(key_view, value_width, error)) {
-            if (error.empty()) {
-                error = "a BLOOMFILTER index on an extension type is not supported";
+    const bool nested = zoned_nested(sb.type, key);
+    sb.no_extrema = nested || (sb.type == ScalarIndexType::ZoneMap && key.type == NANOARROW_TYPE_FIXED_SIZE_BINARY);
+    sb.bloom = sb.type == ScalarIndexType::BloomFilter;
+    if (sb.bloom) {
+        if (key.extension_name.data != nullptr || !index_files::bloom_value_width(key, sb.value_width, sb.error)) {
+            if (sb.error.empty()) {
+                sb.error = "a BLOOMFILTER index on an extension type is not supported";
             }
             return false;
         }
-    } else if (!nested && (key_view.extension_name.data != nullptr || !key_kind_of(key_view, kind, error))) {
-        if (error.empty()) {
-            error = "a scalar index on an extension type is not supported";
+    } else if (!nested && (key.extension_name.data != nullptr || !key_kind_of(key, sb.kind, sb.error))) {
+        if (sb.error.empty()) {
+            sb.error = "a scalar index on an extension type is not supported";
         }
         return false;
     }
-    // BLOOMFILTER: Lance's BloomFilterIndexBuilderParams defaults, checked as its filter checks them.
-    const std::uint64_t number_of_items = options.number_of_items != 0 ? options.number_of_items : 8192;
-    const double probability = options.probability != 0.0 ? options.probability : 0.00057;
-    if (bloom && !(probability > 0.0 && probability < 1.0)) {
-        error = "a BLOOMFILTER probability must be between 0 and 1";
-        return false;
-    }
+    return resolve_bloom_params(sb);
+}
 
-    // The values (or list elements) in row-address order; a label list's null lists aside. A zonemap
-    // keeps the row addresses themselves (its zones are of fragments and offsets), not stable row ids.
-    const bool zoned = type == ScalarIndexType::ZoneMap || bloom;
-    Items items;
-    OwnedViews views;
-    std::vector<std::uint64_t> null_lists;
-    std::size_t capacity = 0;
-    for (std::size_t b = 0; b < batches.v.size(); ++b) {
-        const ArrowArray* arr = column_of(b);
-        capacity += static_cast<std::size_t>(list ? arr->children[0]->length : arr->length);
+/// Adds batch `index`'s values (or list elements) to the items. A zonemap and a BLOOMFILTER keep the
+/// row addresses themselves (their zones are of fragments and offsets), not stable row ids; a label
+/// list's null lists are kept apart.
+bool add_batch_items(ScalarBuild& sb, std::size_t index) {
+    const auto& batch = sb.batches.v[index];
+    const ArrowArray* arr = column_array(sb, index);
+    const ArrowArray* addr_arr = batch.children[batch.n_children - 1];
+    const auto* addrs = static_cast<const std::uint64_t*>(addr_arr->buffers[1]) + addr_arr->offset;
+    auto view = std::make_unique<ArrowArrayView>();
+    ArrowError err;
+    // The values are read through the storage type: an extension's view has no element width.
+    if (ArrowArrayViewInitFromSchema(view.get(), sb.uuid_key ? &sb.uuid_storage.s : sb.col_type, &err) !=
+            NANOARROW_OK ||
+        ArrowArrayViewSetArray(view.get(), arr, &err) != NANOARROW_OK) {
+        ArrowArrayViewReset(view.get());
+        sb.error = err.message;
+        return false;
     }
-    items.view.reserve(capacity);
-    items.index.reserve(capacity);
-    items.addr.reserve(capacity);
-    for (std::size_t b = 0; b < batches.v.size(); ++b) {
-        const auto& batch = batches.v[b];
-        const ArrowArray* arr = column_of(b);
-        const ArrowArray* addr_arr = batch.children[batch.n_children - 1];
-        const auto* addrs = static_cast<const std::uint64_t*>(addr_arr->buffers[1]) + addr_arr->offset;
-        auto view = std::make_unique<ArrowArrayView>();
-        // The values are read through the storage type: an extension's view has no element width.
-        if (ArrowArrayViewInitFromSchema(view.get(), uuid_key ? &uuid_storage.s : col_type, &err) != NANOARROW_OK ||
-            ArrowArrayViewSetArray(view.get(), arr, &err) != NANOARROW_OK) {
-            ArrowArrayViewReset(view.get());
-            error = err.message;
-            return false;
+    const ArrowArrayView* v = view.get();
+    sb.views.v.push_back(std::move(view));
+    const auto vi = static_cast<std::uint32_t>(sb.items.views.size());
+    if (!sb.list) {
+        sb.items.views.push_back(v);
+        for (std::int64_t r = 0; r < batch.length; ++r) {
+            sb.items.push(vi, r, sb.zoned ? addrs[r] : sb.to_row_id(addrs[r]));
         }
-        const ArrowArrayView* v = view.get();
-        views.v.push_back(std::move(view));
-        if (!list) {
-            const auto vi = static_cast<std::uint32_t>(items.views.size());
-            items.views.push_back(v);
-            for (std::int64_t r = 0; r < batch.length; ++r) {
-                items.push(vi, r, zoned ? addrs[r] : to_row_id(addrs[r]));
-            }
+        return true;
+    }
+    sb.items.views.push_back(v->children[0]);
+    for (std::int64_t r = 0; r < batch.length; ++r) {
+        if (ArrowArrayViewIsNull(v, r)) {
+            sb.null_lists.push_back(sb.to_row_id(addrs[r]));
             continue;
         }
-        const auto vi = static_cast<std::uint32_t>(items.views.size());
-        items.views.push_back(v->children[0]);
-        for (std::int64_t r = 0; r < batch.length; ++r) {
-            if (ArrowArrayViewIsNull(v, r)) {
-                null_lists.push_back(to_row_id(addrs[r]));
-                continue;
-            }
-            const auto begin = ArrowArrayViewListChildOffset(v, r);
-            const auto end = ArrowArrayViewListChildOffset(v, r + 1);
-            for (auto e = begin; e < end; ++e) {
-                items.push(vi, e, to_row_id(addrs[r]));
-            }
+        const auto begin = ArrowArrayViewListChildOffset(v, r);
+        const auto end = ArrowArrayViewListChildOffset(v, r + 1);
+        for (auto e = begin; e < end; ++e) {
+            sb.items.push(vi, e, sb.to_row_id(addrs[r]));
         }
     }
-    if (items.size() > UINT32_MAX) {
-        error = "over 4 billion values to index";
+    return true;
+}
+
+/// The values (or list elements) in row-address order, over every batch.
+bool collect_items(ScalarBuild& sb) {
+    sb.zoned = sb.type == ScalarIndexType::ZoneMap || sb.bloom;
+    std::size_t capacity = 0;
+    for (std::size_t b = 0; b < sb.batches.v.size(); ++b) {
+        const ArrowArray* arr = column_array(sb, b);
+        capacity += static_cast<std::size_t>(sb.list ? arr->children[0]->length : arr->length);
+    }
+    sb.items.view.reserve(capacity);
+    sb.items.index.reserve(capacity);
+    sb.items.addr.reserve(capacity);
+    for (std::size_t b = 0; b < sb.batches.v.size(); ++b) {
+        if (!add_batch_items(sb, b)) {
+            return false;
+        }
+    }
+    if (sb.items.size() > UINT32_MAX) {
+        sb.error = "over 4 billion values to index";
         return false;
     }
-    Sorted sorted;
-    std::vector<std::uint32_t> zone_of;
-    std::vector<Zone> zones;
-    if (zoned) {
-        zones = cut_zones(items, bloom ? number_of_items : rows_per_zone, zone_of);
-        if (!no_extrema && !bloom) {
-            zone_extrema_of(items, kind, zone_of, zones);
+    return true;
+}
+
+/// Cuts the zones (zonemap, BLOOMFILTER) or sorts the items (every other kind but NGRAM).
+void order_items(ScalarBuild& sb) {
+    if (sb.zoned) {
+        sb.zones = cut_zones(sb.items, sb.bloom ? sb.number_of_items : sb.rows_per_zone, sb.zone_of);
+        if (!sb.no_extrema && !sb.bloom) {
+            zone_extrema_of(sb.items, sb.kind, sb.zone_of, sb.zones);
         }
-    } else if (type != ScalarIndexType::NGram) {
-        sort_items(items, kind, type != ScalarIndexType::BTree, sorted);
+    } else if (sb.type != ScalarIndexType::NGram) {
+        sort_items(sb.items, sb.kind, sb.type != ScalarIndexType::BTree, sb.sorted);
     }
+}
+
+/// Writes the index's files for its kind into `dir`, and what the entry says about them.
+bool write_by_type(ScalarBuild& sb, const std::filesystem::path& dir) {
+    switch (sb.type) {
+    case ScalarIndexType::BTree: {
+        const bool written = write_btree(dir, *sb.key_type, sb.items, sb.sorted, sb.files, sb.error);
+        sb.details = sb.json ? "/lance.index.pb.JsonIndexDetails" : "/lance.table.BTreeIndexDetails";
+        if (sb.json) {
+            sb.details_value = json_index_details(*sb.options.json_path);
+        }
+        return written;
+    }
+    case ScalarIndexType::Bitmap: {
+        const bool written = write_bitmap(dir, *sb.key_type, sb.items, sb.sorted, nullptr, sb.files, sb.error);
+        sb.details = "/lance.table.BitmapIndexDetails";
+        return written;
+    }
+    case ScalarIndexType::LabelList: {
+        const auto nulls = serialize_treemap(sb.null_lists.data(), sb.null_lists.size());
+        const bool written = write_bitmap(dir, *sb.key_type, sb.items, sb.sorted, &nulls, sb.files, sb.error);
+        sb.details = "/lance.table.LabelListIndexDetails";
+        sb.index_version = 1;
+        return written;
+    }
+    case ScalarIndexType::ZoneMap: {
+        const bool written =
+            write_zonemap(dir, *sb.key_type, sb.items, sb.zones,
+                          sb.kind == KeyKind::Float16 || sb.kind == KeyKind::Float32 || sb.kind == KeyKind::Float64,
+                          sb.no_extrema, sb.rows_per_zone, sb.files, sb.error);
+        sb.details = "/lance.table.ZoneMapIndexDetails";
+        return written;
+    }
+    case ScalarIndexType::NGram: {
+        const bool written = write_ngram(dir, sb.items, sb.inputs.postings, sb.files, sb.error);
+        sb.details = "/lance.table.NGramIndexDetails";
+        return written;
+    }
+    case ScalarIndexType::BloomFilter: {
+        const bool written =
+            write_bloomfilter(dir, sb.items, sb.zones, sb.zone_of,
+                              bloom_filter::log2_bytes_for(sb.number_of_items, sb.probability), sb.number_of_items,
+                              sb.probability, sb.value_width, sb.files, sb.error);
+        sb.details = "/lance.index.pb.BloomFilterIndexDetails";
+        return written;
+    }
+    }
+    return false;
+}
+
+/// Writes the index's files, with the progress the caller asked for around the write.
+bool write_index_files(ScalarBuild& sb, const std::filesystem::path& dir) {
+    const char* write_stage = sb.type == ScalarIndexType::BTree    ? "write_lookup_file"
+                              : sb.type == ScalarIndexType::Bitmap ? "write_bitmap_index"
+                              : sb.type == ScalarIndexType::ZoneMap ? "write_zonemap_index"
+                              : sb.type == ScalarIndexType::NGram  ? "write_ngram_index"
+                              : sb.bloom                           ? "write_bloomfilter_index"
+                                                                   : "write_label_list_index";
+    const index_build::Progress* progress = sb.target != nullptr ? sb.target->progress : nullptr;
+    if (progress != nullptr) {
+        (*progress)(0, write_stage, 1, "files", 0);
+    }
+    if (!write_by_type(sb, dir)) {
+        return false;
+    }
+    if (progress != nullptr) {
+        (*progress)(2, write_stage, 0, "", 0);
+    }
+    return true;
+}
+
+/// The fragments the index covers: the target's coverage (or its fragments), else every fragment of
+/// the manifest; sorted.
+std::vector<std::uint32_t> covered_fragments(const ScalarBuild& sb) {
+    std::vector<std::uint32_t> ids;
+    if (sb.target != nullptr && (sb.target->coverage != nullptr || sb.target->fragments != nullptr)) {
+        for (const auto id : sb.target->coverage != nullptr ? *sb.target->coverage : *sb.target->fragments) {
+            ids.push_back(static_cast<std::uint32_t>(id));
+        }
+    } else {
+        for (const auto& f : sb.manifest.fragments) {
+            ids.push_back(static_cast<std::uint32_t>(f.id));
+        }
+    }
+    std::sort(ids.begin(), ids.end());
+    return ids;
+}
+
+/// The index's manifest entry: its uuid, field, name, version, covered fragments and files.
+pb::IndexMetadata build_index_entry(const ScalarBuild& sb, const std::array<std::uint8_t, 16>& uuid) {
+    std::vector<pb::IndexMetadata::File> index_files;
+    for (const auto& f : sb.files) {
+        index_files.push_back({f.name, f.size});
+    }
+    const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(
+                         std::chrono::system_clock::now().time_since_epoch())
+                         .count();
+    return pb::make_index_metadata(uuid, {sb.field->id}, sb.name, sb.version, covered_fragments(sb), sb.details,
+                                   sb.index_version, static_cast<std::uint64_t>(now), index_files, sb.details_value);
+}
+
+/// Puts the entry in the manifest, every segment of an index of the same name replaced, and commits.
+bool commit_index(ScalarBuild& sb, pb::IndexMetadata entry) {
+    if (has_index_named(sb)) {
+        // Every segment of the replaced index goes.
+        sb.manifest.indices.erase(std::remove_if(sb.manifest.indices.begin(), sb.manifest.indices.end(),
+                                                 [&](const pb::IndexMetadata& i) { return i.name == sb.name; }),
+                                  sb.manifest.indices.end());
+    }
+    sb.manifest.indices.push_back(std::move(entry));
+    return commit_next_version(sb.dataset_path, std::move(sb.manifest), sb.new_version, sb.error);
+}
+
+bool create_scalar_index(const std::filesystem::path& dataset_path, const std::string& column, ScalarIndexType type,
+                         const ScalarIndexOptions& options, const index_build::SegmentTarget* target,
+                         const index_build::ScalarSegmentInputs& inputs, std::uint64_t& new_version,
+                         std::string& error) {
+    error.clear();
+    ScalarBuild sb(dataset_path, column, type, options, target, inputs, new_version, error);
+    if (!load_build_manifest(sb) || !find_index_column(sb) || !scan_index_column(sb) || !apply_json_path(sb) ||
+        !check_index_kind(sb) || !resolve_key_type(sb) || !resolve_key_kind(sb) || !collect_items(sb)) {
+        return false;
+    }
+    order_items(sb);
 
     const auto uuid = target != nullptr && target->uuid != nullptr ? *target->uuid : new_uuid();
     const auto dir = dataset_path / "_indices" / pb::uuid_string(uuid);
     if (!index_location::create_index_dir(dir, error)) {
         return false;
     }
-    std::vector<WrittenFile> files;
-    std::string details;
-    std::vector<std::uint8_t> details_value;  // a JSON index's JsonIndexDetails
-    std::uint32_t index_version = 0;
-    bool written = false;
-    const char* write_stage = type == ScalarIndexType::BTree    ? "write_lookup_file"
-                              : type == ScalarIndexType::Bitmap ? "write_bitmap_index"
-                              : type == ScalarIndexType::ZoneMap ? "write_zonemap_index"
-                              : type == ScalarIndexType::NGram  ? "write_ngram_index"
-                              : bloom                            ? "write_bloomfilter_index"
-                                                                 : "write_label_list_index";
-    if (progress != nullptr) {
-        (*progress)(0, write_stage, 1, "files", 0);
-    }
-    switch (type) {
-    case ScalarIndexType::BTree:
-        written = write_btree(dir, *key_type, items, sorted, files, error);
-        details = json ? "/lance.index.pb.JsonIndexDetails" : "/lance.table.BTreeIndexDetails";
-        if (json) {
-            details_value = json_index_details(*options.json_path);
-        }
-        break;
-    case ScalarIndexType::Bitmap:
-        written = write_bitmap(dir, *key_type, items, sorted, nullptr, files, error);
-        details = "/lance.table.BitmapIndexDetails";
-        break;
-    case ScalarIndexType::LabelList: {
-        const auto nulls = serialize_treemap(null_lists.data(), null_lists.size());
-        written = write_bitmap(dir, *key_type, items, sorted, &nulls, files, error);
-        details = "/lance.table.LabelListIndexDetails";
-        index_version = 1;
-        break;
-    }
-    case ScalarIndexType::ZoneMap:
-        written = write_zonemap(dir, *key_type, items, zones,
-                                kind == KeyKind::Float16 || kind == KeyKind::Float32 || kind == KeyKind::Float64,
-                                no_extrema, rows_per_zone, files, error);
-        details = "/lance.table.ZoneMapIndexDetails";
-        break;
-    case ScalarIndexType::NGram:
-        written = write_ngram(dir, items, inputs.postings, files, error);
-        details = "/lance.table.NGramIndexDetails";
-        break;
-    case ScalarIndexType::BloomFilter:
-        written = write_bloomfilter(dir, items, zones, zone_of,
-                                    bloom_filter::log2_bytes_for(number_of_items, probability), number_of_items,
-                                    probability, value_width, files, error);
-        details = "/lance.index.pb.BloomFilterIndexDetails";
-        break;
-    }
-    if (!written) {
+    if (!write_index_files(sb, dir)) {
         index_location::remove_index_dir(dir);
         return false;
     }
-    if (progress != nullptr) {
-        (*progress)(2, write_stage, 0, "", 0);
-    }
-
-    std::vector<std::uint32_t> fragment_ids;
-    if (target != nullptr && (target->coverage != nullptr || target->fragments != nullptr)) {
-        for (const auto id : target->coverage != nullptr ? *target->coverage : *target->fragments) {
-            fragment_ids.push_back(static_cast<std::uint32_t>(id));
-        }
-    } else {
-        for (const auto& f : manifest.fragments) {
-            fragment_ids.push_back(static_cast<std::uint32_t>(f.id));
-        }
-    }
-    std::sort(fragment_ids.begin(), fragment_ids.end());
-    std::vector<pb::IndexMetadata::File> index_files;
-    for (const auto& f : files) {
-        index_files.push_back({f.name, f.size});
-    }
-    const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(
-                         std::chrono::system_clock::now().time_since_epoch())
-                         .count();
-    auto entry = pb::make_index_metadata(uuid, {field->id}, name, version, fragment_ids, details,
-                                                       index_version, static_cast<std::uint64_t>(now), index_files, details_value);
-    if (!commit) {
+    auto entry = build_index_entry(sb, uuid);
+    if (!sb.commit) {
         *target->out = std::move(entry);
         return true;
     }
-    if (existing != manifest.indices.end()) {
-        // Every segment of the replaced index goes.
-        manifest.indices.erase(std::remove_if(manifest.indices.begin(), manifest.indices.end(),
-                                              [&](const pb::IndexMetadata& i) { return i.name == name; }),
-                               manifest.indices.end());
-    }
-    manifest.indices.push_back(std::move(entry));
-    if (!commit_next_version(dataset_path, std::move(manifest), new_version, error)) {
+    if (!commit_index(sb, std::move(entry))) {
         index_location::remove_index_dir(dir);
         return false;
     }

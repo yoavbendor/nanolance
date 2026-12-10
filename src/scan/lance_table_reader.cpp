@@ -3565,345 +3565,425 @@ bool fragment_data_dirs(const std::filesystem::path& dataset_path, const std::ve
     return true;
 }
 
-bool open_read_plan_from_manifest(const std::filesystem::path& dataset_path, pb::Manifest& manifest,
-                                  const LanceScanRequest& request, ReadPlan& plan, ArrowSchema& out_schema,
-                                  std::string& error) {
-    plan.dataset_path = dataset_path;
-    const auto* column_names = request.columns;
-    const auto& range = request.range;
-    plan.ids.row_id = request.with_row_id;
-    plan.ids.row_address = request.with_row_address;
-    if (column_names != nullptr && column_names->empty() && !plan.ids.any()) {
-        release_schema_if_held(out_schema);
-        error = "a read must name at least one column";
-        return false;
-    }
-    const bool stable_row_ids = (manifest.reader_feature_flags & pb::kFlagStableRowIds) != 0U;
+/// The state of one read plan being built (see open_read_plan_from_manifest). Each step below fills in
+/// one part of it and returns false with `error` set on a refusal.
+struct ReadPlanBuild {
+    const std::filesystem::path& dataset_path;
+    pb::Manifest& manifest;
+    const LanceScanRequest& request;
+    ReadPlan& plan;
+    ArrowSchema& out_schema;
+    std::string& error;
+
+    ReadPlanBuild(const std::filesystem::path& dataset, pb::Manifest& man, const LanceScanRequest& req,
+                  ReadPlan& out_plan, ArrowSchema& schema, std::string& err)
+        : dataset_path(dataset), manifest(man), request(req), plan(out_plan), out_schema(schema), error(err) {}
+
+    bool stable_row_ids = false;
     LanceSchemaMapping full_mapping;
-    if (!lance_schema_mapping_from_manifest(manifest, full_mapping, error)) {
-        release_schema_if_held(out_schema);
-        return false;
-    }
-
-    // A top-level column and ALL its descendants: a struct column is only meaningful together with
-    // the children that hold its data.
-    auto add_subtree = [&](std::int32_t root, std::unordered_set<std::int32_t>& into) {
-        std::vector<std::int32_t> queue = {root};
-        while (!queue.empty()) {
-            const auto id = queue.back();
-            queue.pop_back();
-            into.insert(id);
-            for (const auto& f : full_mapping.fields) {
-                if (f.parent_id == id) {
-                    queue.push_back(f.id);
-                }
-            }
-        }
-    };
-    auto find_root = [&](const std::string& name, bool fold) -> const LanceField* {
-        for (const auto& f : full_mapping.fields) {
-            if (f.parent_id != -1) {
-                continue;
-            }
-            if (f.name == name) {
-                return &f;
-            }
-        }
-        if (fold) {
-            const LanceField* found = nullptr;
-            for (const auto& f : full_mapping.fields) {
-                if (f.parent_id == -1 && f.name.size() == name.size() &&
-                    std::equal(f.name.begin(), f.name.end(), name.begin(), [](char a, char b) {
-                        return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b));
-                    })) {
-                    if (found != nullptr) {
-                        return nullptr;
-                    }
-                    found = &f;
-                }
-            }
-            return found;
-        }
-        return nullptr;
-    };
-
     std::unordered_set<std::int32_t> output_ids;
-    if (column_names != nullptr) {
-        for (const auto& col_name : *column_names) {
-            const LanceField* root = find_root(col_name, false);
-            if (root == nullptr) {
-                release_schema_if_held(out_schema);
-                error = "projected column '" + col_name + "' not found in schema";
-                return false;
-            }
-            add_subtree(root->id, output_ids);
-        }
-    }
-
-    // The filter, and the columns it reads: decoded too, even when not returned.
     std::unordered_set<std::int32_t> filter_ids;
-    if (request.filter != nullptr && !request.filter->empty()) {
-        auto parsed = std::make_shared<expr::Expression>();
-        if (!expr::Expression::parse(*request.filter, *parsed, error)) {
-            release_schema_if_held(out_schema);
-            return false;
-        }
-        for (const auto& name : parsed->columns()) {
-            const LanceField* root = find_root(name, true);
-            if (root == nullptr && name.find('.') != std::string::npos) {
-                root = find_root(name.substr(0, name.find('.')), true);
-            }
-            if (root == nullptr) {
-                release_schema_if_held(out_schema);
-                error = "filter column '" + name + "' not found in schema";
-                return false;
-            }
-            add_subtree(root->id, filter_ids);
-        }
-        plan.filter = std::move(parsed);
-    }
-
     LanceSchemaMapping output_mapping;
-    if (column_names == nullptr) {
-        output_mapping = full_mapping;
-        plan.mapping = std::move(full_mapping);
-    } else {
-        plan.projected = true;
-        plan.allowed_ids = output_ids;
-        plan.allowed_ids.insert(filter_ids.begin(), filter_ids.end());
-        for (const auto& f : full_mapping.fields) {
-            if (plan.allowed_ids.count(f.id) != 0U) {
-                plan.mapping.fields.push_back(f);
-            }
-            if (output_ids.count(f.id) != 0U) {
-                output_mapping.fields.push_back(f);
-            }
-        }
-    }
-    if (plan.filter) {
-        LanceSchemaMapping filter_mapping;
-        for (const auto& f : plan.mapping.fields) {
-            if (filter_ids.count(f.id) != 0U) {
-                filter_mapping.fields.push_back(f);
-                plan.filter_ids.push_back(f.id);
-            }
-        }
-        plan.filter_schema = std::shared_ptr<ArrowSchema>(new ArrowSchema{}, [](ArrowSchema* schema) {
-            release_schema_if_held(*schema);
-            delete schema;
-        });
-        ArrowSchemaInit(plan.filter_schema.get());
-        if (filter_mapping.fields.empty()) {
-            if (ArrowSchemaSetTypeStruct(plan.filter_schema.get(), 0) != NANOARROW_OK) {
-                release_schema_if_held(out_schema);
-                error = "failed to build the filter schema";
-                return false;
-            }
-        } else if (!build_schema_from_mapping(filter_mapping, *plan.filter_schema, error)) {
-            release_schema_if_held(out_schema);
-            return false;
-        }
-        if (!plan.filter->bind(*plan.filter_schema, error)) {
-            release_schema_if_held(out_schema);
-            return false;
-        }
-    }
-
-    if (output_mapping.fields.empty()) {
-        ArrowSchemaInit(&out_schema);
-        if (ArrowSchemaSetTypeStruct(&out_schema, 0) != NANOARROW_OK) {
-            release_schema_if_held(out_schema);
-            error = "failed to build an empty schema";
-            return false;
-        }
-    } else if (!build_schema_from_mapping(output_mapping, out_schema, error, request.blob_handling)) {
-        release_schema_if_held(out_schema);
-        return false;
-    }
-    if (!set_dataset_schema_metadata(out_schema, manifest, error)) {
-        release_schema_if_held(out_schema);
-        return false;
-    }
-    if (plan.ids.any()) {
-        plan.data_schema = std::shared_ptr<ArrowSchema>(new ArrowSchema{}, [](ArrowSchema* schema) {
-            release_schema_if_held(*schema);
-            delete schema;
-        });
-        if (ArrowSchemaDeepCopy(&out_schema, plan.data_schema.get()) != NANOARROW_OK ||
-            !add_row_id_fields(out_schema, plan.ids, error)) {
-            release_schema_if_held(out_schema);
-            if (error.empty()) {
-                error = "failed to copy the schema";
-            }
-            return false;
-        }
-    }
-
-    // A filter a scalar index answers: per fragment it covers, the only rows that may pass.
     IndexCandidates candidates;
-    if (plan.filter && request.use_scalar_index && request.index_candidates != nullptr &&
-        !request.include_deleted_rows && !manifest.indices.empty()) {
-        std::string why;
-        if (!request.index_candidates(dataset_path, manifest, *plan.filter, candidates, why)) {
-            candidates.rows.clear();  // an index that cannot be read is not used: the read scans
-        }
-    }
-
     std::vector<pb::DataFragment> fragments;
-    if (request.fragment_ids != nullptr) {
-        // The fragments asked for, in the order asked.
-        for (const auto id : *request.fragment_ids) {
-            const auto it = std::find_if(manifest.fragments.begin(), manifest.fragments.end(),
-                                         [&](const pb::DataFragment& f) { return f.id == id; });
-            if (it == manifest.fragments.end()) {
-                release_schema_if_held(out_schema);
-                error = "fragment " + std::to_string(id) + " not found";
-                return false;
-            }
-            fragments.push_back(*it);
-        }
-    } else {
-        fragments = manifest.fragments;
-        std::sort(fragments.begin(), fragments.end(),
-                  [](const pb::DataFragment& a, const pb::DataFragment& b) { return a.id < b.id; });
-    }
-
-    if (request.include_deleted_rows) {
-        for (auto& fragment : fragments) {
-            fragment.deletion_file = pb::DeletionFile{};
-        }
-    }
-    // A filtered read decodes whole fragments; its range counts the rows that pass the filter.
-    // A row-address mask counts like a filter: the range is applied to the rows it lets through, and the
-    // planning arithmetic over manifest row counts never sees a masked row.
-    const bool has_mask = request.row_mask != nullptr;
-    if ((plan.filter || has_mask) && !range.is_whole_dataset()) {
-        plan.has_post_range = true;
-        plan.post_range = range;
-    }
-    const bool ranged = !plan.filter && !has_mask && !range.is_whole_dataset();
     std::vector<BasePath> bases;
-    if (!read_base_paths(manifest, bases, error)) {
-        release_schema_if_held(out_schema);
+    bool has_mask = false;
+    bool ranged = false;
+};
+
+/// The top-level field called `name`; with `fold`, the one that matches it ignoring case, if exactly one does.
+const LanceField* root_field(const LanceSchemaMapping& mapping, const std::string& name, bool fold) {
+    for (const auto& f : mapping.fields) {
+        if (f.parent_id != -1) {
+            continue;
+        }
+        if (f.name == name) {
+            return &f;
+        }
+    }
+    if (!fold) {
+        return nullptr;
+    }
+    const LanceField* found = nullptr;
+    for (const auto& f : mapping.fields) {
+        if (f.parent_id == -1 && f.name.size() == name.size() &&
+            std::equal(f.name.begin(), f.name.end(), name.begin(), [](char a, char b) {
+                return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b));
+            })) {
+            if (found != nullptr) {
+                return nullptr;
+            }
+            found = &f;
+        }
+    }
+    return found;
+}
+
+/// A top-level column and ALL its descendants go into `into`: a struct column is only meaningful together
+/// with the children that hold its data.
+void add_field_subtree(const LanceSchemaMapping& mapping, std::int32_t root, std::unordered_set<std::int32_t>& into) {
+    std::vector<std::int32_t> queue = {root};
+    while (!queue.empty()) {
+        const auto id = queue.back();
+        queue.pop_back();
+        into.insert(id);
+        for (const auto& f : mapping.fields) {
+            if (f.parent_id == id) {
+                queue.push_back(f.id);
+            }
+        }
+    }
+}
+
+/// The plan's dataset, the row ids it returns, and the manifest's mapping of every field.
+bool start_read_plan(ReadPlanBuild& c) {
+    c.plan.dataset_path = c.dataset_path;
+    c.plan.ids.row_id = c.request.with_row_id;
+    c.plan.ids.row_address = c.request.with_row_address;
+    if (c.request.columns != nullptr && c.request.columns->empty() && !c.plan.ids.any()) {
+        c.error = "a read must name at least one column";
         return false;
     }
-    std::uint64_t cursor = 0;  // absolute row index of the next fragment's first row
-    for (auto& fragment : fragments) {
-        if (fragment.files.empty()) {
-            continue;
-        }
-        // Deleted rows are not rows any more: a range, a count and a full read all have to agree,
-        // and a full read does not return them. So the plan counts in LOGICAL rows throughout and
-        // the deletion filter runs before the range is applied.
-        if (fragment.deletion_file.present &&
-            fragment.deletion_file.num_deleted_rows > fragment.physical_rows) {
-            release_schema_if_held(out_schema);
-            error = "fragment claims more deleted rows than it holds";
-            return false;
-        }
-        const auto rows = fragment.physical_rows - (fragment.deletion_file.present
-                                                        ? fragment.deletion_file.num_deleted_rows
-                                                        : 0U);
-        const auto first_row = cursor;
-        if (rows > std::numeric_limits<std::uint64_t>::max() - cursor) {
-            release_schema_if_held(out_schema);
-            error = "dataset row count overflows a 64-bit integer";
-            return false;
-        }
-        cursor += rows;
+    c.stable_row_ids = (c.manifest.reader_feature_flags & pb::kFlagStableRowIds) != 0U;
+    return lance_schema_mapping_from_manifest(c.manifest, c.full_mapping, c.error);
+}
 
-        PlannedFile planned;
-        planned.fragment_id = fragment.id;
-        if (!fragment_data_dirs(dataset_path, bases, fragment, planned.data_dir, planned.file_dirs, error)) {
-            release_schema_if_held(out_schema);
-            return false;
-        }
-        if (stable_row_ids && plan.ids.row_id) {
-            RowIdSequence sequence;
-            if (!fragment_row_ids(fragment, sequence, error)) {
-                release_schema_if_held(out_schema);
-                return false;
-            }
-            planned.row_ids = std::make_shared<const RowIdSequence>(std::move(sequence));
-        }
-        planned.deletion_file = fragment.deletion_file;
-        if (!deletion_file_dir(dataset_path, bases, fragment.deletion_file, planned.deletions_dir, error)) {
-            release_schema_if_held(out_schema);
-            return false;
-        }
-        if (fragment_has_overlays(fragment)) {
-            auto overlays = std::make_shared<std::vector<DataOverlay>>();
-            if (!read_fragment_overlays(fragment, *overlays, error)) {
-                release_schema_if_held(out_schema);
-                return false;
-            }
-            planned.overlays = std::move(overlays);
-        }
-        planned.physical_rows = fragment.physical_rows;
-        planned.rows = rows;
-
-        std::shared_ptr<const std::vector<std::uint8_t>> mask_keep;
-        if (has_mask) {
-            auto allowed = std::make_shared<std::vector<std::uint8_t>>(static_cast<std::size_t>(fragment.physical_rows));
-            std::uint64_t kept = 0;
-            for (std::uint64_t r = 0; r < fragment.physical_rows; ++r) {
-                (*allowed)[static_cast<std::size_t>(r)] = request.row_mask->allows((fragment.id << 32U) | r) ? 1U : 0U;
-                kept += (*allowed)[static_cast<std::size_t>(r)];
-            }
-            if (kept == 0U) {
-                continue;  // the mask lets none of its rows through
-            }
-            mask_keep = std::move(allowed);
-        }
-
-        if (!ranged) {
-            const auto answered = candidates.rows.find(fragment.id);
-            if (answered != candidates.rows.end()) {
-                work_stats::add(work_stats::counters().indexed_fragments, 1U);
-                if (answered->second.empty()) {
-                    continue;  // no row of it can pass
-                }
-                // Too many rows to pick out one by one: reading the fragment through is faster. (A mask is
-                // applied to whole fragments, so candidates are not used with one.)
-                if (answered->second.size() * 8U < fragment.physical_rows && !has_mask) {
-                    planned.candidates =
-                        std::make_shared<const std::vector<std::uint32_t>>(std::move(answered->second));
-                }
-            }
-            planned.files = std::move(fragment.files);
-            planned.mask_keep = std::move(mask_keep);
-            planned.skip = 0U;
-            planned.take = rows;
-            plan.files.push_back(std::move(planned));
-            continue;
-        }
-
-        // Half-open intersection of [first_row, first_row + rows) with the requested range. An empty
-        // intersection means the file is dropped from the plan entirely and never opened.
-        const auto want_begin = range.offset;
-        const auto want_end = range.length == LanceRowRange::kAllRows
-                                  ? std::numeric_limits<std::uint64_t>::max()
-                                  : (range.offset > std::numeric_limits<std::uint64_t>::max() - range.length
-                                         ? std::numeric_limits<std::uint64_t>::max()
-                                         : range.offset + range.length);
-        const auto file_end = first_row + rows;
-        const auto begin = std::max(want_begin, first_row);
-        const auto end = std::min(want_end, file_end);
-        if (begin >= end) {
-            continue;
-        }
-        planned.files = std::move(fragment.files);
-        planned.skip = begin - first_row;
-        planned.take = end - begin;
-        plan.files.push_back(std::move(planned));
+/// The projected columns, each with all its descendants.
+bool select_output_columns(ReadPlanBuild& c) {
+    if (c.request.columns == nullptr) {
+        return true;
     }
+    for (const auto& col_name : *c.request.columns) {
+        const LanceField* root = root_field(c.full_mapping, col_name, false);
+        if (root == nullptr) {
+            c.error = "projected column '" + col_name + "' not found in schema";
+            return false;
+        }
+        add_field_subtree(c.full_mapping, root->id, c.output_ids);
+    }
+    return true;
+}
 
-    if (ranged && range.offset > cursor) {
-        release_schema_if_held(out_schema);
-        error = "row range starts past the end of the dataset (" + std::to_string(cursor) + " rows)";
+/// The filter, and the columns it reads: decoded too, even when not returned.
+bool select_filter_columns(ReadPlanBuild& c) {
+    if (c.request.filter == nullptr || c.request.filter->empty()) {
+        return true;
+    }
+    auto parsed = std::make_shared<expr::Expression>();
+    if (!expr::Expression::parse(*c.request.filter, *parsed, c.error)) {
+        return false;
+    }
+    for (const auto& name : parsed->columns()) {
+        const LanceField* root = root_field(c.full_mapping, name, true);
+        if (root == nullptr && name.find('.') != std::string::npos) {
+            root = root_field(c.full_mapping, name.substr(0, name.find('.')), true);
+        }
+        if (root == nullptr) {
+            c.error = "filter column '" + name + "' not found in schema";
+            return false;
+        }
+        add_field_subtree(c.full_mapping, root->id, c.filter_ids);
+    }
+    c.plan.filter = std::move(parsed);
+    return true;
+}
+
+/// The fields the plan decodes (the projection and the filter's) and the fields it returns.
+bool project_mappings(ReadPlanBuild& c) {
+    if (c.request.columns == nullptr) {
+        c.output_mapping = c.full_mapping;
+        c.plan.mapping = std::move(c.full_mapping);
+        return true;
+    }
+    c.plan.projected = true;
+    c.plan.allowed_ids = c.output_ids;
+    c.plan.allowed_ids.insert(c.filter_ids.begin(), c.filter_ids.end());
+    for (const auto& f : c.full_mapping.fields) {
+        if (c.plan.allowed_ids.count(f.id) != 0U) {
+            c.plan.mapping.fields.push_back(f);
+        }
+        if (c.output_ids.count(f.id) != 0U) {
+            c.output_mapping.fields.push_back(f);
+        }
+    }
+    return true;
+}
+
+/// Builds the filter's own schema from the filter columns and binds the filter to it.
+bool bind_filter(ReadPlanBuild& c) {
+    if (!c.plan.filter) {
+        return true;
+    }
+    LanceSchemaMapping filter_mapping;
+    for (const auto& f : c.plan.mapping.fields) {
+        if (c.filter_ids.count(f.id) != 0U) {
+            filter_mapping.fields.push_back(f);
+            c.plan.filter_ids.push_back(f.id);
+        }
+    }
+    c.plan.filter_schema = std::shared_ptr<ArrowSchema>(new ArrowSchema{}, [](ArrowSchema* schema) {
+        release_schema_if_held(*schema);
+        delete schema;
+    });
+    ArrowSchemaInit(c.plan.filter_schema.get());
+    if (filter_mapping.fields.empty()) {
+        if (ArrowSchemaSetTypeStruct(c.plan.filter_schema.get(), 0) != NANOARROW_OK) {
+            c.error = "failed to build the filter schema";
+            return false;
+        }
+    } else if (!build_schema_from_mapping(filter_mapping, *c.plan.filter_schema, c.error)) {
+        return false;
+    }
+    return c.plan.filter->bind(*c.plan.filter_schema, c.error);
+}
+
+/// The schema the read returns, its dataset metadata, and (with row ids) the copy the data is read into.
+bool build_output_schema(ReadPlanBuild& c) {
+    ArrowSchema& out = c.out_schema;
+    if (c.output_mapping.fields.empty()) {
+        ArrowSchemaInit(&out);
+        if (ArrowSchemaSetTypeStruct(&out, 0) != NANOARROW_OK) {
+            c.error = "failed to build an empty schema";
+            return false;
+        }
+    } else if (!build_schema_from_mapping(c.output_mapping, out, c.error, c.request.blob_handling)) {
+        return false;
+    }
+    if (!set_dataset_schema_metadata(out, c.manifest, c.error)) {
+        return false;
+    }
+    if (!c.plan.ids.any()) {
+        return true;
+    }
+    c.plan.data_schema = std::shared_ptr<ArrowSchema>(new ArrowSchema{}, [](ArrowSchema* schema) {
+        release_schema_if_held(*schema);
+        delete schema;
+    });
+    if (ArrowSchemaDeepCopy(&out, c.plan.data_schema.get()) != NANOARROW_OK ||
+        !add_row_id_fields(out, c.plan.ids, c.error)) {
+        if (c.error.empty()) {
+            c.error = "failed to copy the schema";
+        }
         return false;
     }
     return true;
+}
+
+/// A filter a scalar index answers: per fragment it covers, the only rows that may pass. An index that
+/// cannot be read is not used: the read scans.
+bool choose_candidates(ReadPlanBuild& c) {
+    if (c.plan.filter && c.request.use_scalar_index && c.request.index_candidates != nullptr &&
+        !c.request.include_deleted_rows && !c.manifest.indices.empty()) {
+        std::string why;
+        if (!c.request.index_candidates(c.dataset_path, c.manifest, *c.plan.filter, c.candidates, why)) {
+            c.candidates.rows.clear();
+        }
+    }
+    return true;
+}
+
+/// The fragments the read covers: those asked for, in the order asked, else all of them by id.
+bool select_fragments(ReadPlanBuild& c) {
+    if (c.request.fragment_ids != nullptr) {
+        for (const auto id : *c.request.fragment_ids) {
+            const auto it = std::find_if(c.manifest.fragments.begin(), c.manifest.fragments.end(),
+                                         [&](const pb::DataFragment& f) { return f.id == id; });
+            if (it == c.manifest.fragments.end()) {
+                c.error = "fragment " + std::to_string(id) + " not found";
+                return false;
+            }
+            c.fragments.push_back(*it);
+        }
+    } else {
+        c.fragments = c.manifest.fragments;
+        std::sort(c.fragments.begin(), c.fragments.end(),
+                  [](const pb::DataFragment& a, const pb::DataFragment& b) { return a.id < b.id; });
+    }
+    if (c.request.include_deleted_rows) {
+        for (auto& fragment : c.fragments) {
+            fragment.deletion_file = pb::DeletionFile{};
+        }
+    }
+    return true;
+}
+
+/// Whether the range is applied to the whole read (after the filter or the mask) or to the fragments as
+/// they are laid out; and the base paths the files are found under.
+bool set_range_mode(ReadPlanBuild& c) {
+    const auto& range = c.request.range;
+    // A filtered read decodes whole fragments; its range counts the rows that pass the filter.
+    // A row-address mask counts like a filter: the range is applied to the rows it lets through, and the
+    // planning arithmetic over manifest row counts never sees a masked row.
+    c.has_mask = c.request.row_mask != nullptr;
+    if ((c.plan.filter || c.has_mask) && !range.is_whole_dataset()) {
+        c.plan.has_post_range = true;
+        c.plan.post_range = range;
+    }
+    c.ranged = !c.plan.filter && !c.has_mask && !range.is_whole_dataset();
+    return read_base_paths(c.manifest, c.bases, c.error);
+}
+
+/// Counts a fragment's rows that are still rows, and advances `cursor` (the absolute row index of the
+/// next fragment's first row) past them.
+bool count_fragment_rows(ReadPlanBuild& c, const pb::DataFragment& fragment, std::uint64_t& cursor,
+                         std::uint64_t& rows) {
+    // Deleted rows are not rows any more: a range, a count and a full read all have to agree,
+    // and a full read does not return them. So the plan counts in LOGICAL rows throughout and
+    // the deletion filter runs before the range is applied.
+    if (fragment.deletion_file.present && fragment.deletion_file.num_deleted_rows > fragment.physical_rows) {
+        c.error = "fragment claims more deleted rows than it holds";
+        return false;
+    }
+    rows = fragment.physical_rows -
+           (fragment.deletion_file.present ? fragment.deletion_file.num_deleted_rows : 0U);
+    if (rows > std::numeric_limits<std::uint64_t>::max() - cursor) {
+        c.error = "dataset row count overflows a 64-bit integer";
+        return false;
+    }
+    cursor += rows;
+    return true;
+}
+
+/// The fragment's files, row ids, deletions and overlays, as the plan records them.
+bool describe_fragment(ReadPlanBuild& c, const pb::DataFragment& fragment, std::uint64_t rows, PlannedFile& planned) {
+    planned.fragment_id = fragment.id;
+    if (!fragment_data_dirs(c.dataset_path, c.bases, fragment, planned.data_dir, planned.file_dirs, c.error)) {
+        return false;
+    }
+    if (c.stable_row_ids && c.plan.ids.row_id) {
+        RowIdSequence sequence;
+        if (!fragment_row_ids(fragment, sequence, c.error)) {
+            return false;
+        }
+        planned.row_ids = std::make_shared<const RowIdSequence>(std::move(sequence));
+    }
+    planned.deletion_file = fragment.deletion_file;
+    if (!deletion_file_dir(c.dataset_path, c.bases, fragment.deletion_file, planned.deletions_dir, c.error)) {
+        return false;
+    }
+    if (fragment_has_overlays(fragment)) {
+        auto overlays = std::make_shared<std::vector<DataOverlay>>();
+        if (!read_fragment_overlays(fragment, *overlays, c.error)) {
+            return false;
+        }
+        planned.overlays = std::move(overlays);
+    }
+    planned.physical_rows = fragment.physical_rows;
+    planned.rows = rows;
+    return true;
+}
+
+/// With a row-address mask, the rows of the fragment it lets through, per row. False when it lets none
+/// through, so the fragment is not planned.
+bool mask_keeps_fragment(ReadPlanBuild& c, const pb::DataFragment& fragment,
+                         std::shared_ptr<const std::vector<std::uint8_t>>& mask_keep) {
+    if (!c.has_mask) {
+        return true;
+    }
+    auto allowed = std::make_shared<std::vector<std::uint8_t>>(static_cast<std::size_t>(fragment.physical_rows));
+    std::uint64_t kept = 0;
+    for (std::uint64_t r = 0; r < fragment.physical_rows; ++r) {
+        (*allowed)[static_cast<std::size_t>(r)] = c.request.row_mask->allows((fragment.id << 32U) | r) ? 1U : 0U;
+        kept += (*allowed)[static_cast<std::size_t>(r)];
+    }
+    if (kept == 0U) {
+        return false;  // the mask lets none of its rows through
+    }
+    mask_keep = std::move(allowed);
+    return true;
+}
+
+/// A read that is not ranged plans the fragment whole, with only the rows an index chose for it when
+/// those are few. False when the index says none of its rows can pass.
+bool plan_whole_fragment(ReadPlanBuild& c, pb::DataFragment& fragment, PlannedFile& planned,
+                         std::shared_ptr<const std::vector<std::uint8_t>> mask_keep) {
+    const auto answered = c.candidates.rows.find(fragment.id);
+    if (answered != c.candidates.rows.end()) {
+        work_stats::add(work_stats::counters().indexed_fragments, 1U);
+        if (answered->second.empty()) {
+            return false;  // no row of it can pass
+        }
+        // Too many rows to pick out one by one: reading the fragment through is faster. (A mask is
+        // applied to whole fragments, so candidates are not used with one.)
+        if (answered->second.size() * 8U < fragment.physical_rows && !c.has_mask) {
+            planned.candidates = std::make_shared<const std::vector<std::uint32_t>>(std::move(answered->second));
+        }
+    }
+    planned.files = std::move(fragment.files);
+    planned.mask_keep = std::move(mask_keep);
+    planned.skip = 0U;
+    planned.take = planned.rows;
+    return true;
+}
+
+/// A ranged read keeps the part of the fragment that the range covers. False when the range misses it:
+/// the file is dropped from the plan entirely and never opened.
+bool plan_range_slice(ReadPlanBuild& c, pb::DataFragment& fragment, PlannedFile& planned, std::uint64_t first_row,
+                      std::uint64_t rows) {
+    // Half-open intersection of [first_row, first_row + rows) with the requested range.
+    const auto& range = c.request.range;
+    const auto want_begin = range.offset;
+    const auto want_end = range.length == LanceRowRange::kAllRows
+                              ? std::numeric_limits<std::uint64_t>::max()
+                              : (range.offset > std::numeric_limits<std::uint64_t>::max() - range.length
+                                     ? std::numeric_limits<std::uint64_t>::max()
+                                     : range.offset + range.length);
+    const auto file_end = first_row + rows;
+    const auto begin = std::max(want_begin, first_row);
+    const auto end = std::min(want_end, file_end);
+    if (begin >= end) {
+        return false;
+    }
+    planned.files = std::move(fragment.files);
+    planned.skip = begin - first_row;
+    planned.take = end - begin;
+    return true;
+}
+
+/// Plans every fragment that has files, in order, and checks a range does not start past the last row.
+bool plan_fragments(ReadPlanBuild& c) {
+    std::uint64_t cursor = 0;  // absolute row index of the next fragment's first row
+    for (auto& fragment : c.fragments) {
+        if (fragment.files.empty()) {
+            continue;
+        }
+        const auto first_row = cursor;
+        std::uint64_t rows = 0;
+        if (!count_fragment_rows(c, fragment, cursor, rows)) {
+            return false;
+        }
+        PlannedFile planned;
+        if (!describe_fragment(c, fragment, rows, planned)) {
+            return false;
+        }
+        std::shared_ptr<const std::vector<std::uint8_t>> mask_keep;
+        if (!mask_keeps_fragment(c, fragment, mask_keep)) {
+            continue;
+        }
+        const bool keep = c.ranged ? plan_range_slice(c, fragment, planned, first_row, rows)
+                                   : plan_whole_fragment(c, fragment, planned, std::move(mask_keep));
+        if (keep) {
+            c.plan.files.push_back(std::move(planned));
+        }
+    }
+    if (c.ranged && c.request.range.offset > cursor) {
+        c.error = "row range starts past the end of the dataset (" + std::to_string(cursor) + " rows)";
+        return false;
+    }
+    return true;
+}
+
+bool open_read_plan_from_manifest(const std::filesystem::path& dataset_path, pb::Manifest& manifest,
+                                  const LanceScanRequest& request, ReadPlan& plan, ArrowSchema& out_schema,
+                                  std::string& error) {
+    ReadPlanBuild c(dataset_path, manifest, request, plan, out_schema, error);
+    const bool ok = start_read_plan(c) && select_output_columns(c) && select_filter_columns(c) &&
+                    project_mappings(c) && bind_filter(c) && build_output_schema(c) && choose_candidates(c) &&
+                    select_fragments(c) && set_range_mode(c) && plan_fragments(c);
+    if (!ok) {
+        release_schema_if_held(out_schema);
+    }
+    return ok;
 }
 
 /// Decode every data file up front. The eager reads' second half. Fragments are decoded side by

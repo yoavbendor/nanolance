@@ -316,6 +316,31 @@ Progress:
   optimizes over four kinds, 399.5 M → 399.0 M instructions. ctest 187 (159 passed, 28 skipped for
   a missing optional dependency); full pytest 5408 passed, 24 skipped (optional dependencies), S3
   included. Budget 325 → 324.
+- [x] 2026-12-10 `create_scalar_index` (`src/index/scalar/scalar_index.cpp`, 348 lines, cc 111): a
+  32-line function over named steps on a `ScalarBuild` (load the manifest and find the column, scan
+  it, take the JSON path, check the index kind, the key type and the key kind, collect the items,
+  order them, write the files of its kind, commit). The refusals keep their order and texts. Same
+  output: a dump of 108 results on a 3-fragment dataset with deletions, a stable-row-id dataset, and
+  struct, list, `pa.binary(16)`, `pa.uuid()` and boolean columns; every build of every kind
+  (BTREE, BITMAP, ZONEMAP, BLOOMFILTER, NGRAM, LABEL_LIST), 10 refusals with their texts, the reads
+  and counts. Data and index files are byte-identical (sha256), old against new. Each branch is
+  reached by breaking it: zoned values keep row ids (2 entries change), the uuid key as its storage
+  type (14), the bloom probability (1), the label-list refusal (8). Interop: full pytest against
+  pylance 12.0.0, 4887 passed, 544 skipped (optional dependencies). Cost: callgrind on one build and
+  60 reads and counts, shared with the entry below, 2,754.4 M → 2,726.2 M instructions (the whole process; the
+  wheel is stripped, so no per-function split). Budget 324 → 323.
+- [x] 2026-12-10 `open_read_plan_from_manifest` (`src/scan/lance_table_reader.cpp`, 338 lines, cc
+  86): a 14-line function over the steps of a read plan on a `ReadPlanBuild`: the start (the
+  mapping), the projected columns and their descendants, the filter's columns, the projection's
+  mappings, binding the filter, the output schema (with row ids), the scalar index's candidates,
+  the fragments asked for, the range mode and the base paths, then each fragment (its rows, its
+  files, row ids, deletions and overlays, the row-address mask, a whole or a ranged slice). A refusal
+  releases the output schema once, where the old code did before each `return false`. Same output:
+  the dump above (projections, filters, row ids and addresses, offsets and limits, counts, versions,
+  deletions, stable row ids), identical old against new. Each step shown to be reached by breaking
+  it: deleted rows counted as rows (76 entries change), a range slice starting at the fragment's
+  first row (2). The filter's bind refusal is not shown: with it ignored the scan raises the same
+  error later, so the dump cannot tell. Interop: the same pytest run, 4887 passed. Budget 323 → 322.
 
 ## Phase 4: examples that check themselves
 
