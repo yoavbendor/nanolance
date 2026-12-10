@@ -233,10 +233,6 @@
    "lines": 72,
    "cc": 17
   },
-  "src/dataset/index_optimize.cpp::optimize_one": {
-   "lines": 353,
-   "cc": 97
-  },
   "src/dataset/index_optimize.cpp::target_partition_size": {
    "lines": 43,
    "cc": 17

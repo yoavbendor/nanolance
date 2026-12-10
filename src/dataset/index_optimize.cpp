@@ -156,96 +156,117 @@ bool needs_rebalance(const std::vector<std::uint64_t>& lengths, std::size_t targ
 }
 
 /// One index's new segment, built on `manifest` (version `version`); `replaced` the segments it
-/// supersedes. False with an empty `error` when there is nothing to do.
-bool optimize_one(const std::filesystem::path& dataset_path, const pb::Manifest& manifest, std::uint64_t version,
-                  const std::vector<const pb::IndexMetadata*>& segments, const OptimizeIndicesOptions& options,
-                  pb::IndexMetadata& out, std::vector<const pb::IndexMetadata*>& replaced, std::string& error) {
-    const auto& last = *segments.back();
-    const Kind kind = kind_of(dataset_path, last);
-    if (kind == Kind::Other) {
-        error = "index '" + last.name + "' (" + last.details_type_url +
-                ") is of a kind nanolance cannot build, so it cannot be optimized";
-        return false;
-    }
-    for (const auto* s : segments) {
-        if (kind_of(dataset_path, *s) != kind || s->fields != last.fields) {
-            error = "index '" + last.name + "' has segments of different kinds";
-            return false;
-        }
-        if (!s->has_fragment_bitmap) {
-            error = "index '" + last.name + "' has a segment without fragment coverage";
-            return false;
-        }
-    }
-    if (last.fields.size() != 1U) {
-        error = "index '" + last.name + "' covers " + std::to_string(last.fields.size()) +
-                " fields; nanolance optimizes single-field indexes";
-        return false;
-    }
+/// supersedes. The steps: check the segments, find what is unindexed, choose what is replaced, build
+/// the segment of the index's kind, keep the replaced segments' index version. A step that returns false
+/// with an empty `error` means there is nothing to do.
+struct OptimizeOne {
+    const std::filesystem::path& dataset_path;
+    const pb::Manifest& manifest;
+    std::uint64_t version;
+    const std::vector<const pb::IndexMetadata*>& segments;
+    const OptimizeIndicesOptions& options;
+    pb::IndexMetadata& out;
+    std::vector<const pb::IndexMetadata*>& replaced;
+    std::string& error;
+
+    const pb::IndexMetadata& last;
+    Kind kind = Kind::Other;
     std::string column;
-    if (!field_path(manifest, last.fields.front(), column)) {
-        error = "index '" + last.name + "': its field is no longer in the schema";
+    std::set<std::uint64_t> live;
+    std::shared_ptr<const FragReuse> frag_reuse;
+    std::vector<std::uint64_t> unindexed;
+    bool retrain = false;
+    index_build::VectorModel model;
+    std::size_t target_size = 0;
+    std::vector<std::uint64_t> fragments;  // what the new segment covers
+    const pb::IndexMetadata* reference = nullptr;
+    index_build::SegmentTarget where;
+
+    OptimizeOne(const std::filesystem::path& path, const pb::Manifest& m, std::uint64_t v,
+                const std::vector<const pb::IndexMetadata*>& segs, const OptimizeIndicesOptions& opts,
+                pb::IndexMetadata& o, std::vector<const pb::IndexMetadata*>& r, std::string& err)
+        : dataset_path(path), manifest(m), version(v), segments(segs), options(opts), out(o), replaced(r),
+          error(err), last(*segs.back()) {}
+
+    std::filesystem::path dir(const pb::IndexMetadata& index) const { return segment_dir(dataset_path, index); }
+
+    /// "index 'name': " before the error a step below left.
+    bool fail_named() {
+        error = "index '" + last.name + "': " + error;
         return false;
     }
 
-    std::set<std::uint64_t> live;
-    for (const auto& f : manifest.fragments) {
-        live.insert(f.id);
-    }
     // Coverage as Lance reads it: a deferred compaction moved the fragments an index covered.
-    std::shared_ptr<const FragReuse> frag_reuse;
-    if (!FragReuse::load(dataset_path, manifest, frag_reuse, error)) {
-        return false;
-    }
-    const auto coverage = [&](const pb::IndexMetadata& index) {
+    auto coverage(const pb::IndexMetadata& index) const {
         auto ids = index.fragment_ids;
         if (frag_reuse != nullptr) {
             frag_reuse->remap_coverage(ids);
         }
         return ids;
-    };
-    std::set<std::uint64_t> covered;
-    for (const auto* s : segments) {
-        const auto ids = coverage(*s);
-        covered.insert(ids.begin(), ids.end());
-    }
-    const auto only = options.only_fragments.find(last.name);
-    std::vector<std::uint64_t> unindexed;
-    for (const auto id : live) {
-        if (covered.count(id) == 0U && (only == options.only_fragments.end() || only->second.count(id) != 0U)) {
-            unindexed.push_back(id);
-        }
-    }
-    if (only != options.only_fragments.end() && unindexed.empty()) {
-        return false;  // nothing of what was asked to fold in
     }
 
-    const bool retrain = options.retrain && kind == Kind::Vector;
-    std::size_t merge = std::min<std::size_t>(options.num_indices_to_merge.value_or(1U), segments.size());
-    if (retrain) {
-        merge = segments.size();
-    }
-    replaced.assign(segments.end() - static_cast<std::ptrdiff_t>(merge), segments.end());
-    index_build::VectorModel model;
-    std::size_t target_size = 0;
-    if (kind == Kind::Vector) {
-        if (!index_build::load_vector_model(segment_dir(dataset_path, last), model, error)) {
-            error = "index '" + last.name + "': " + error;
+    /// One kind nanolance builds, one field still in the schema, every segment alike with its coverage.
+    bool check_segments() {
+        kind = kind_of(dataset_path, last);
+        if (kind == Kind::Other) {
+            error = "index '" + last.name + "' (" + last.details_type_url +
+                    ") is of a kind nanolance cannot build, so it cannot be optimized";
             return false;
         }
-        target_size = target_partition_size(last, model.type);
+        for (const auto* s : segments) {
+            if (kind_of(dataset_path, *s) != kind || s->fields != last.fields) {
+                error = "index '" + last.name + "' has segments of different kinds";
+                return false;
+            }
+            if (!s->has_fragment_bitmap) {
+                error = "index '" + last.name + "' has a segment without fragment coverage";
+                return false;
+            }
+        }
+        if (last.fields.size() != 1U) {
+            error = "index '" + last.name + "' covers " + std::to_string(last.fields.size()) +
+                    " fields; nanolance optimizes single-field indexes";
+            return false;
+        }
+        if (!field_path(manifest, last.fields.front(), column)) {
+            error = "index '" + last.name + "': its field is no longer in the schema";
+            return false;
+        }
+        return true;
     }
-    if (!retrain && unindexed.empty() && replaced.size() <= 1U) {
-        // Nothing to fold in. A vector index is still rebalanced when Lance's default would be.
+
+    /// The live fragments no segment covers (of those asked for, if any were).
+    bool find_unindexed() {
+        for (const auto& f : manifest.fragments) {
+            live.insert(f.id);
+        }
+        if (!FragReuse::load(dataset_path, manifest, frag_reuse, error)) {
+            return false;
+        }
+        std::set<std::uint64_t> covered;
+        for (const auto* s : segments) {
+            const auto ids = coverage(*s);
+            covered.insert(ids.begin(), ids.end());
+        }
+        const auto only = options.only_fragments.find(last.name);
+        for (const auto id : live) {
+            if (covered.count(id) == 0U && (only == options.only_fragments.end() || only->second.count(id) != 0U)) {
+                unindexed.push_back(id);
+            }
+        }
+        return !(only != options.only_fragments.end() && unindexed.empty());  // nothing of what was asked
+    }
+
+    /// With nothing to fold in, a vector index is still rebalanced when Lance's default would be.
+    bool steady_vector_rebalance() {
         if (kind != Kind::Vector || options.num_indices_to_merge.has_value()) {
             return false;
         }
         std::vector<std::uint64_t> sizes(model.partitions, 0);
         for (const auto* s : segments) {
             index_build::VectorModel m;
-            if (!index_build::load_vector_model(segment_dir(dataset_path, *s), m, error)) {
-                error = "index '" + last.name + "': " + error;
-                return false;
+            if (!index_build::load_vector_model(dir(*s), m, error)) {
+                return fail_named();
             }
             for (std::size_t p = 0; p < std::min(sizes.size(), m.lengths.size()); ++p) {
                 sizes[p] += m.lengths[p];
@@ -255,30 +276,47 @@ bool optimize_one(const std::filesystem::path& dataset_path, const pb::Manifest&
             return false;
         }
         replaced = segments;
+        return true;
     }
-    std::set<std::uint64_t> target(unindexed.begin(), unindexed.end());
-    for (const auto* s : replaced) {
-        for (const auto id : coverage(*s)) {
-            if (live.count(id) != 0U) {
-                target.insert(id);
+
+    /// The segments the new one replaces, the fragments it covers, and the segment whose parameters it keeps.
+    bool choose_replaced() {
+        retrain = options.retrain && kind == Kind::Vector;
+        std::size_t merge = std::min<std::size_t>(options.num_indices_to_merge.value_or(1U), segments.size());
+        if (retrain) {
+            merge = segments.size();
+        }
+        replaced.assign(segments.end() - static_cast<std::ptrdiff_t>(merge), segments.end());
+        if (kind == Kind::Vector) {
+            if (!index_build::load_vector_model(dir(last), model, error)) {
+                return fail_named();
+            }
+            target_size = target_partition_size(last, model.type);
+        }
+        if (!retrain && unindexed.empty() && replaced.size() <= 1U && !steady_vector_rebalance()) {
+            return false;
+        }
+        std::set<std::uint64_t> target(unindexed.begin(), unindexed.end());
+        for (const auto* s : replaced) {
+            for (const auto id : coverage(*s)) {
+                if (live.count(id) != 0U) {
+                    target.insert(id);
+                }
             }
         }
+        if (retrain) {
+            target = live;
+        }
+        fragments.assign(target.begin(), target.end());
+        reference = replaced.empty() ? &last : replaced.back();
+        where.manifest = &manifest;
+        where.version = version;
+        where.fragments = &fragments;
+        where.out = &out;
+        return true;
     }
-    if (retrain) {
-        target = live;
-    }
-    const std::vector<std::uint64_t> fragments(target.begin(), target.end());
-    // The parameters of the segment the new one follows.
-    const pb::IndexMetadata& reference = replaced.empty() ? last : *replaced.back();
 
-    std::vector<std::uint64_t> old_rows;
-    index_build::SegmentTarget where;
-    where.manifest = &manifest;
-    where.version = version;
-    where.fragments = &fragments;
-    where.out = &out;
-    switch (kind) {
-    case Kind::NGram: {
+    bool build_ngram() {
         // As Lance merges new rows into a segment (ngram.rs open_and_merge_segments): the replaced
         // segments' postings of the live fragments stay, deleted rows included (they are masked when
         // read and leave with a rebuild), and only the uncovered fragments are scanned. Under stable row
@@ -290,9 +328,8 @@ bool optimize_one(const std::filesystem::path& dataset_path, const pb::Manifest&
         if ((manifest.reader_feature_flags & pb::kFlagStableRowIds) == 0U) {
             for (const auto* s : replaced) {
                 index_build::NGramPostings part;
-                if (!index_build::load_ngram_postings(segment_dir(dataset_path, *s), part, error)) {
-                    error = "index '" + last.name + "': " + error;
-                    return false;
+                if (!index_build::load_ngram_postings(dir(*s), part, error)) {
+                    return fail_named();
                 }
                 for (const auto& [token, ids] : part) {
                     for (const auto r : ids) {
@@ -309,17 +346,13 @@ bool optimize_one(const std::filesystem::path& dataset_path, const pb::Manifest&
             where.fragments = &unindexed;
             where.coverage = &fragments;
         }
-        if (!index_build::build_scalar_segment(dataset_path, column, ScalarIndexType::NGram, o, where, scalar_in,
-                                               error)) {
-            return false;
-        }
-        break;
+        return index_build::build_scalar_segment(dataset_path, column, ScalarIndexType::NGram, o, where, scalar_in,
+                                                 error);
     }
-    case Kind::BTree:
-    case Kind::Bitmap:
-    case Kind::LabelList:
-    case Kind::ZoneMap:
-    case Kind::BloomFilter: {
+
+    /// BTree (and JSON), Bitmap, LabelList, ZoneMap, BloomFilter: rebuilt over the fragments, with the
+    /// parameters of the segment it follows.
+    bool build_scalar() {
         ScalarIndexOptions o;
         o.name = last.name;
         if (ends_with(last.details_type_url, "JsonIndexDetails")) {
@@ -336,33 +369,23 @@ bool optimize_one(const std::filesystem::path& dataset_path, const pb::Manifest&
                                      : kind == Kind::ZoneMap ? ScalarIndexType::ZoneMap
                                      : kind == Kind::BloomFilter ? ScalarIndexType::BloomFilter
                                                             : ScalarIndexType::LabelList;
-        if (kind == Kind::ZoneMap) {
-            // The new zones are cut as the segment they follow was (Lance keeps the parameters).
-            std::string zone_error;
-            if (!index_files::zonemap_rows_per_zone(segment_dir(dataset_path, reference), o.rows_per_zone, zone_error)) {
-                error = "index '" + last.name + "': " + zone_error;
-                return false;
-            }
+        // The new zones are cut, and the filters sized, as the segment it follows (Lance keeps the parameters).
+        if (kind == Kind::ZoneMap && !index_files::zonemap_rows_per_zone(dir(*reference), o.rows_per_zone, error)) {
+            return fail_named();
         }
-        if (kind == Kind::BloomFilter) {
-            // The same filter size and probability as the segment it follows (Lance keeps the parameters).
-            std::string bloom_error;
-            if (!index_files::bloomfilter_params(segment_dir(dataset_path, reference), o.number_of_items,
-                                                 o.probability, bloom_error)) {
-                error = "index '" + last.name + "': " + bloom_error;
-                return false;
-            }
+        if (kind == Kind::BloomFilter &&
+            !index_files::bloomfilter_params(dir(*reference), o.number_of_items, o.probability, error)) {
+            return fail_named();
         }
-        if (!index_build::build_scalar_segment(dataset_path, column, type, o, where, {}, error)) {
-            return false;
-        }
-        break;
+        return index_build::build_scalar_segment(dataset_path, column, type, o, where, {}, error);
     }
-    case Kind::Inverted: {
+
+    bool build_inverted() {
         InvertedIndexOptions o;
         o.name = last.name;
         o.granularity = inverted_details_granularity(last.details_value);  // a rebuild keeps the granularity
         index_build::InvertedSegmentInputs inverted_in;
+        std::vector<std::uint64_t> old_rows;
         // As Lance merges new rows into a segment: its documents stay (deleted rows too -- they count
         // in its statistics until a rebuild), the uncovered fragments' live rows are added. Under stable
         // row ids a row id is not an address (its high bits do not name a fragment), so the segment is
@@ -370,9 +393,8 @@ bool optimize_one(const std::filesystem::path& dataset_path, const pb::Manifest&
         if (!retrain && (manifest.reader_feature_flags & pb::kFlagStableRowIds) == 0U) {
             for (const auto* s : replaced) {
                 std::vector<std::uint64_t> rows;
-                if (!index_build::load_inverted_rows(segment_dir(dataset_path, *s), rows, error)) {
-                    error = "index '" + last.name + "': " + error;
-                    return false;
+                if (!index_build::load_inverted_rows(dir(*s), rows, error)) {
+                    return fail_named();
                 }
                 for (const auto r : rows) {
                     if (live.count(r >> 32U) != 0U) {
@@ -386,17 +408,82 @@ bool optimize_one(const std::filesystem::path& dataset_path, const pb::Manifest&
             where.fragments = &unindexed;
             where.coverage = &fragments;
         }
-        if (!index_build::load_inverted_params(segment_dir(dataset_path, reference), o.params, error) ||
+        if (!index_build::load_inverted_params(dir(*reference), o.params, error) ||
             !index_build::build_inverted_segment(dataset_path, column, o, where, inverted_in, error)) {
-            error = "index '" + last.name + "': " + error;
+            return fail_named();
+        }
+        return true;
+    }
+
+    /// Every segment's stored partition sizes, deleted rows included, summed into `stored`: what Lance plans
+    /// its splits and joins on (builder.rs check_partition_adjustment). Emptied when a segment's partitions
+    /// do not line up.
+    bool add_stored(const std::vector<const pb::IndexMetadata*>& from, std::vector<std::uint64_t>& stored) {
+        for (const auto* s : from) {
+            index_build::VectorModel m;
+            if (!index_build::load_vector_model(dir(*s), m, error)) {
+                return fail_named();
+            }
+            if (m.lengths.size() != stored.size()) {
+                stored.clear();
+                return true;
+            }
+            for (std::size_t p = 0; p < stored.size(); ++p) {
+                stored[p] += m.lengths[p];
+            }
+        }
+        return true;
+    }
+
+    bool build_vector_on(const VectorIndexOptions& o, const index_build::SegmentTarget& target,
+                         const index_build::VectorSegmentInputs& in) {
+        return index_build::build_vector_segment(dataset_path, column, o, target, in, error) || fail_named();
+    }
+
+    /// Lance's default optimize with new rows, planned on the old segments' sizes plus the new rows: with no
+    /// split or join, a delta over the new rows beside the old segments; with one, every segment merges.
+    bool build_vector_default(const VectorIndexOptions& o, index_build::VectorSegmentInputs& vector_in,
+                              const std::vector<std::uint64_t>& stored) {
+        std::vector<std::uint64_t> sums;
+        index_build::SegmentTarget delta = where;
+        delta.fragments = &unindexed;
+        delta.coverage = &unindexed;
+        vector_in.model = &model;
+        vector_in.rebalance_target = target_size;
+        vector_in.delta_base = &stored;
+        vector_in.adjust_sizes = &sums;
+        if (!build_vector_on(o, delta, vector_in)) {
             return false;
         }
-        break;
+        if (sums.empty()) {
+            replaced.clear();  // a delta: the old segments stay as they are
+            return true;
+        }
+        // A split or a join: every segment merges, planned on the sums.
+        replaced = segments;
+        std::set<std::uint64_t> all(unindexed.begin(), unindexed.end());
+        for (const auto* s : segments) {
+            for (const auto id : coverage(*s)) {
+                if (live.count(id) != 0U) {
+                    all.insert(id);
+                }
+            }
+        }
+        const std::vector<std::uint64_t> merged(all.begin(), all.end());
+        index_build::SegmentTarget whole = where;
+        whole.fragments = &merged;
+        whole.coverage = nullptr;
+        vector_in.delta_base = nullptr;
+        vector_in.adjust_sizes = nullptr;
+        vector_in.plan_sizes = &sums;
+        return build_vector_on(o, whole, vector_in);
     }
-    case Kind::Vector: {
-        if (&reference != &last && !index_build::load_vector_model(segment_dir(dataset_path, reference), model, error)) {
-            error = "index '" + last.name + "': " + error;
-            return false;
+
+    /// A vector index keeps the model of the segment it follows (its partitions, PQ codebook, HNSW
+    /// parameters); a retrain trains a new one over every live fragment.
+    bool build_vector() {
+        if (reference != &last && !index_build::load_vector_model(dir(*reference), model, error)) {
+            return fail_named();
         }
         VectorIndexOptions o;
         o.name = last.name;
@@ -408,77 +495,17 @@ bool optimize_one(const std::filesystem::path& dataset_path, const pb::Manifest&
         o.hnsw_m = model.hnsw_m;
         o.hnsw_ef_construction = model.hnsw_ef_construction;
         o.hnsw_max_level = model.hnsw_max_level;
-        // Every segment's stored partition sizes, deleted rows included, summed: what Lance plans its splits and
-        // joins on (builder.rs check_partition_adjustment). Empty when a segment's partitions do not line up.
         std::vector<std::uint64_t> stored(model.partitions, 0U);
-        const auto add_stored = [&](const std::vector<const pb::IndexMetadata*>& from) {
-            for (const auto* s : from) {
-                index_build::VectorModel m;
-                if (!index_build::load_vector_model(segment_dir(dataset_path, *s), m, error)) {
-                    error = "index '" + last.name + "': " + error;
-                    return false;
-                }
-                if (m.lengths.size() != stored.size()) {
-                    stored.clear();
-                    return true;
-                }
-                for (std::size_t p = 0; p < stored.size(); ++p) {
-                    stored[p] += m.lengths[p];
-                }
-            }
-            return true;
-        };
         index_build::VectorSegmentInputs vector_in;
-        vector_in.details = &reference.details_value;
-        // Lance's default optimize with new rows: plan on the old segments' sizes plus the new rows. With no split
-        // or join it writes a delta over the new rows beside the old segments; with one it merges every segment.
+        vector_in.details = &reference->details_value;
         // Explicit num_indices_to_merge never adjusts partitions (builder.rs: no_partition_adjustment).
         const bool lance_default = !retrain && !options.num_indices_to_merge.has_value() && !unindexed.empty() &&
                                    model.binary_centroids.empty();
-        if (lance_default) {
-            if (!add_stored(segments)) {
-                return false;
-            }
+        if (lance_default && !add_stored(segments, stored)) {
+            return false;
         }
         if (lance_default && !stored.empty()) {
-            std::vector<std::uint64_t> sums;
-            index_build::SegmentTarget delta = where;
-            delta.fragments = &unindexed;
-            delta.coverage = &unindexed;
-            vector_in.model = &model;
-            vector_in.rebalance_target = target_size;
-            vector_in.delta_base = &stored;
-            vector_in.adjust_sizes = &sums;
-            if (!index_build::build_vector_segment(dataset_path, column, o, delta, vector_in, error)) {
-                error = "index '" + last.name + "': " + error;
-                return false;
-            }
-            if (sums.empty()) {
-                replaced.clear();  // a delta: the old segments stay as they are
-                break;
-            }
-            // A split or a join: every segment merges, planned on the sums.
-            replaced = segments;
-            std::set<std::uint64_t> all(unindexed.begin(), unindexed.end());
-            for (const auto* s : segments) {
-                for (const auto id : coverage(*s)) {
-                    if (live.count(id) != 0U) {
-                        all.insert(id);
-                    }
-                }
-            }
-            const std::vector<std::uint64_t> merged(all.begin(), all.end());
-            index_build::SegmentTarget whole = where;
-            whole.fragments = &merged;
-            whole.coverage = nullptr;
-            vector_in.delta_base = nullptr;
-            vector_in.adjust_sizes = nullptr;
-            vector_in.plan_sizes = &sums;
-            if (!index_build::build_vector_segment(dataset_path, column, o, whole, vector_in, error)) {
-                error = "index '" + last.name + "': " + error;
-                return false;
-            }
-            break;
+            return build_vector_default(o, vector_in, stored);
         }
         if (!retrain) {
             vector_in.model = &model;
@@ -486,7 +513,7 @@ bool optimize_one(const std::filesystem::path& dataset_path, const pb::Manifest&
                 // A steady-state rebalance (nothing new): planned on the stored sizes of what it replaces.
                 vector_in.rebalance_target = target_size;
                 stored.assign(model.partitions, 0U);
-                if (!add_stored(replaced)) {
+                if (!add_stored(replaced, stored)) {
                     return false;
                 }
                 if (!stored.empty()) {
@@ -494,23 +521,53 @@ bool optimize_one(const std::filesystem::path& dataset_path, const pb::Manifest&
                 }
             }
         }
-        if (!index_build::build_vector_segment(dataset_path, column, o, where, vector_in, error)) {
-            error = "index '" + last.name + "': " + error;
+        return build_vector_on(o, where, vector_in);
+    }
+
+    bool build() {
+        switch (kind) {
+        case Kind::NGram:
+            return build_ngram();
+        case Kind::BTree:
+        case Kind::Bitmap:
+        case Kind::LabelList:
+        case Kind::ZoneMap:
+        case Kind::BloomFilter:
+            return build_scalar();
+        case Kind::Inverted:
+            return build_inverted();
+        case Kind::Vector:
+            return build_vector();
+        case Kind::Other:
+            break;
+        }
+        return true;
+    }
+
+    // The replaced segments' index version, so the new segment reads as theirs did.
+    void keep_index_version() {
+        if (out.index_version != reference->index_version && kind != Kind::Vector) {
+            out.index_version = reference->index_version;
+            out = pb::make_index_metadata(out.uuid, out.fields, out.name, out.dataset_version, out.fragment_ids,
+                                          out.details_type_url, out.index_version, out.created_at, out.files,
+                                          out.details_value);
+        }
+    }
+
+    bool run() {
+        if (!check_segments() || !find_unindexed() || !choose_replaced() || !build()) {
             return false;
         }
-        break;
+        keep_index_version();
+        return true;
     }
-    case Kind::Other:
-        break;
-    }
-    // The replaced segments' index version, so the new segment reads as theirs did.
-    if (out.index_version != reference.index_version && kind != Kind::Vector) {
-        out.index_version = reference.index_version;
-        out = pb::make_index_metadata(out.uuid, out.fields, out.name, out.dataset_version, out.fragment_ids,
-                                      out.details_type_url, out.index_version, out.created_at, out.files,
-                                      out.details_value);
-    }
-    return true;
+};
+
+bool optimize_one(const std::filesystem::path& dataset_path, const pb::Manifest& manifest, std::uint64_t version,
+                  const std::vector<const pb::IndexMetadata*>& segments, const OptimizeIndicesOptions& options,
+                  pb::IndexMetadata& out, std::vector<const pb::IndexMetadata*>& replaced, std::string& error) {
+    OptimizeOne step(dataset_path, manifest, version, segments, options, out, replaced, error);
+    return step.run();
 }
 
 }  // namespace
