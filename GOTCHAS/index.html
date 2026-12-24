@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../assets/images/favicon.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
     
     
       
@@ -53,7 +53,7 @@
       
     
     
-    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
     
       
 
@@ -941,7 +941,7 @@ columns, new indexes, compactions and restores each add one. Read an old one wit
 manifest only. To validate a file you did not write, read every page (<code>lance_table_read_dataset</code>)
 with <code>trusted_input = false</code>, the default.</p>
 <p><strong>Fetch external payloads with <code>nano_lance_fetch_external_blob</code>,</strong> not your own <code>fopen</code>: it checks
-the path and the bounds. The <code>uri</code> is an absolute <code>file://</code> URI or <code>s3://</code>.</p>
+the path and the bounds. The <code>uri</code> is an absolute <code>file://</code> URI, <code>s3://</code>, or <code>http://</code>/<code>https://</code> (pylance 12.0.0 refuses these at write time, so a dataset that holds them is read by nanolance only). An http(s) object fetched whole (a 200, or a range that held all of it) is cached for the process (<code>NANO_LANCE_HTTP_CACHE_MB</code>, 64 by default), so many passages of one page cost one download; a 200 to a range request is cut to the slice, never taken from byte 0. 429 and 503 are retried after Retry-After (<code>NANO_LANCE_HTTP_RETRIES</code>, 5), requests in flight are limited (<code>NANO_LANCE_HTTP_MAX_CONNECTIONS</code>, 4), and public servers such as Wikipedia want a descriptive <code>NANO_LANCE_HTTP_USER_AGENT</code>. The bytes are returned as they are, whatever the file type (a PDF is its PDF bytes). One exception: an HTML answer for a URL whose path names another kind of file (<code>.pdf</code>, <code>.png</code>, ...) is refused, since it is a login, consent or error page sent with 200; a URL with no extension or a page extension (<code>.html</code>, <code>.php</code>, ...) may be HTML. <code>NANO_LANCE_HTTP_ALLOW_HTML=1</code> turns the check off.</p>
 <p><strong>Small files of references: plain columns, not the blob descriptor.</strong> <code>uri</code> / <code>position</code> / <code>size</code>
 as three columns cost about 3 bytes a row; the packed <code>lance.blob.v2</code> descriptor about 41
 (<a href="../USING/#data-model-small-files-of-references">USING.md</a>).</p>
