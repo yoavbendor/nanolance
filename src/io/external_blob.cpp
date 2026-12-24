@@ -4,6 +4,9 @@
 #include "nanolance/work_stats.hpp"
 #include "base/utf8_path.hpp"
 #include "io/external_blob.hpp"
+#ifdef NANO_LANCE_READER_HAS_HTTP
+#include "io/http_range.hpp"
+#endif
 
 #include <algorithm>
 #include <cstdint>
@@ -94,11 +97,14 @@ NanoLanceS3Factory& s3_factory() {
 constexpr std::size_t kS3ReadAheadBytes = 32U * 1024U * 1024U;
 #endif
 
-// One open object handle: a file stream or a (seekable, range-GET-backed) S3 stream.
+// One open object handle: a file stream, a (seekable, range-GET-backed) S3 stream, or an http(s) object.
 struct BlobHandle {
     bool is_s3 = false;
     std::ifstream file;
     std::unique_ptr<std::istream> s3stream;
+#ifdef NANO_LANCE_READER_HAS_HTTP
+    std::unique_ptr<nano_lance::io::HttpObject> http;
+#endif
     std::istream* stream() noexcept { return is_s3 ? s3stream.get() : static_cast<std::istream*>(&file); }
 };
 
@@ -123,6 +129,82 @@ void drop_front_handle() {
     }
 }
 
+enum class Scheme { File, S3, Http, Unsupported };
+
+Scheme scheme_of(const std::string& suri) {
+    if (suri.rfind("file://", 0) == 0) {
+        return Scheme::File;
+    }
+#ifdef NANO_LANCE_READER_HAS_S3
+    if (suri.rfind("s3://", 0) == 0) {
+        return Scheme::S3;
+    }
+#endif
+#ifdef NANO_LANCE_READER_HAS_HTTP
+    if (nano_lance::io::is_http_uri(suri)) {
+        return Scheme::Http;
+    }
+#endif
+    return Scheme::Unsupported;
+}
+
+std::string unsupported_scheme_text() {
+    return "unsupported URI scheme (expected file://"
+#ifdef NANO_LANCE_READER_HAS_S3
+           ", s3://"
+#endif
+#ifdef NANO_LANCE_READER_HAS_HTTP
+           ", http:// or https://"
+#endif
+           ")";
+}
+
+// Opens `suri` and puts it at the front of this thread's cache; nullptr and `error` when it cannot be opened.
+BlobHandle* open_handle(const std::string& suri, Scheme scheme, std::string& error) {
+    auto fresh = std::make_unique<BlobHandle>();
+    if (scheme == Scheme::File) {
+        fresh->file.open(file_uri_to_path(suri), std::ios::binary);
+        if (!fresh->file) {
+            error = "failed to open file:// path";
+            return nullptr;
+        }
+    }
+#ifdef NANO_LANCE_READER_HAS_S3
+    if (scheme == Scheme::S3) {
+        fresh->is_s3 = true;
+        fresh->s3stream = s3_factory().open(suri, kS3ReadAheadBytes);
+        if (!fresh->s3stream) {
+            error = s3_factory().error().empty() ? "failed to open s3:// stream" : s3_factory().error();
+            return nullptr;
+        }
+    }
+#endif
+#ifdef NANO_LANCE_READER_HAS_HTTP
+    if (scheme == Scheme::Http && (fresh->http = nano_lance::io::HttpObject::open(suri, error)) == nullptr) {
+        return nullptr;
+    }
+#endif
+    g_handles.emplace_front(suri, std::move(fresh));
+    if (g_handles.size() > kMaxHandles) {
+        g_handles.pop_back();
+    }
+    return g_handles.front().second.get();
+}
+
+#ifdef NANO_LANCE_READER_HAS_HTTP
+nano_lance::io::BlobStatus read_http(nano_lance::io::HttpObject& object, std::uint64_t position, std::uint64_t size,
+                                     std::uint8_t* out_buf, std::size_t out_cap, std::size_t& bytes_read,
+                                     std::string& error) {
+    const std::size_t want = static_cast<std::size_t>(std::min<std::uint64_t>(size, out_cap));
+    if (!object.read_at(position, want, out_buf, bytes_read, error)) {
+        drop_front_handle();  // the next call reopens (and re-sizes) the object
+        return nano_lance::io::BlobStatus::IoError;
+    }
+    nano_lance::work_stats::count_read(bytes_read);
+    return nano_lance::io::BlobStatus::Ok;
+}
+#endif
+
 }  // namespace
 
 namespace nano_lance::io {
@@ -135,59 +217,29 @@ BlobStatus fetch_external_blob(const std::string& suri, std::uint64_t position, 
         error = "invalid argument";
         return BlobStatus::InvalidArgument;
     }
-    const bool is_file = suri.rfind("file://", 0) == 0;
-#ifdef NANO_LANCE_READER_HAS_S3
-    const bool is_s3 = suri.rfind("s3://", 0) == 0;
-#else
-    const bool is_s3 = false;
-#endif
-    if (!is_file && !is_s3) {
-        error = ("unsupported URI scheme (expected file://"
-#ifdef NANO_LANCE_READER_HAS_S3
-                  " or s3://"
-#endif
-                  ")");
+    const Scheme scheme = scheme_of(suri);
+    if (scheme == Scheme::Unsupported) {
+        error = unsupported_scheme_text();
         return BlobStatus::IoError;
     }
-
     // A file:// path is checked on every read, not only when its handle opens: NANO_LANCE_BLOB_BASE_DIR may
     // have been set since (a cached handle must not read outside it).
-    if (is_file) {
+    if (scheme == Scheme::File) {
         std::string reject_reason;
         if (!file_blob_path_allowed(file_uri_to_path(suri), reject_reason)) {
             error = reject_reason;
             return BlobStatus::InvalidArgument;
         }
     }
-    // Reuse an open handle for this URI, or open one and cache it.
     BlobHandle* handle = find_handle(suri);
-    if (handle == nullptr) {
-        auto fresh = std::make_unique<BlobHandle>();
-        if (is_file) {
-            fresh->is_s3 = false;
-            const std::string fpath = file_uri_to_path(suri);
-            fresh->file.open(fpath, std::ios::binary);
-            if (!fresh->file) {
-                error = "failed to open file:// path";
-                return BlobStatus::IoError;
-            }
-        } else {
-#ifdef NANO_LANCE_READER_HAS_S3
-            fresh->is_s3 = true;
-            fresh->s3stream = s3_factory().open(suri, kS3ReadAheadBytes);
-            if (!fresh->s3stream) {
-                error = s3_factory().error().empty() ? "failed to open s3:// stream" : s3_factory().error();
-                return BlobStatus::IoError;
-            }
-#endif
-        }
-        g_handles.emplace_front(suri, std::move(fresh));
-        if (g_handles.size() > kMaxHandles) {
-            g_handles.pop_back();
-        }
-        handle = g_handles.front().second.get();
+    if (handle == nullptr && (handle = open_handle(suri, scheme, error)) == nullptr) {
+        return BlobStatus::IoError;
     }
-
+#ifdef NANO_LANCE_READER_HAS_HTTP
+    if (handle->http) {
+        return read_http(*handle->http, position, size, out_buf, out_cap, bytes_read, error);
+    }
+#endif
     std::istream* in = handle->stream();
     in->clear();  // a previous read may have set eof/fail; clear before repositioning
     in->seekg(static_cast<std::streamoff>(position), std::ios::beg);
@@ -260,6 +312,16 @@ BlobStatus external_blob_size(const std::string& suri, std::uint64_t& out_size, 
             return BlobStatus::IoError;
         }
         out_size = static_cast<std::uint64_t>(end);
+        return BlobStatus::Ok;
+    }
+#endif
+#ifdef NANO_LANCE_READER_HAS_HTTP
+    if (is_http_uri(suri)) {
+        const auto object = HttpObject::open(suri, error);
+        if (!object) {
+            return BlobStatus::IoError;
+        }
+        out_size = object->size();
         return BlobStatus::Ok;
     }
 #endif

@@ -13,7 +13,7 @@ namespace nano_lance::io {
 enum class BlobStatus { Ok, InvalidArgument, IoError, Unsupported };
 
 /// Reads up to `size` bytes (all of `out_cap` when `size` is UINT64_MAX) of the object at `uri`
-/// (file:// or, with S3, s3://) from `position` into `out_buf`; `bytes_read` is what was read. Open objects
+/// (file://, or with S3 s3:// and http(s)://) from `position` into `out_buf`; `bytes_read` is what was read. Open objects
 /// are kept per thread (a few, most recently used first). A file:// path may not contain "..", and must lie
 /// under NANO_LANCE_BLOB_BASE_DIR when that is set.
 BlobStatus fetch_external_blob(const std::string& uri, std::uint64_t position, std::uint64_t size,

@@ -35,7 +35,7 @@ manifest only. To validate a file you did not write, read every page (`lance_tab
 with `trusted_input = false`, the default.
 
 **Fetch external payloads with `nano_lance_fetch_external_blob`,** not your own `fopen`: it checks
-the path and the bounds. The `uri` is an absolute `file://` URI or `s3://`.
+the path and the bounds. The `uri` is an absolute `file://` URI, `s3://`, or `http://`/`https://` (read by range requests; pylance 12.0.0 refuses these at write time, so a dataset that holds them is read by nanolance only).
 
 **Small files of references: plain columns, not the blob descriptor.** `uri` / `position` / `size`
 as three columns cost about 3 bytes a row; the packed `lance.blob.v2` descriptor about 41

@@ -8,7 +8,7 @@ Example: [examples/layers/io.cpp](../../examples/layers/io.cpp) (run with ctest 
 The io layer reads and writes whole files and byte ranges, and knows nothing of what they hold. A dataset's
 manifests, data files, deletion files and index files are all opened through it, by a local path or a
 `scheme://` URI, so the same reader runs on a local directory, on S3 and on an in-memory store a test
-registers. It also fetches external blobs (`file://`, `s3://`) and confines manifest-supplied relative paths
+registers. It also fetches external blobs (`file://`, `s3://`, `http(s)://`) and confines manifest-supplied relative paths
 under their dataset. Which files a dataset has (`_versions/`, `data/`, `_deletions/`, base paths, the version
 hint) is the table layer's; this layer uses only `base`.
 
@@ -69,7 +69,7 @@ for how a dataset's files are addressed, and otherwise the object-store behavior
 | `io.store.uploads` | ref: object_store multipart uploads (pylance's writer) | done | `src/io/s3_byte_sink.cpp::s3_sink_backend` | `bindings/python/tests/test_object_store_commits.py::test_a_data_file_larger_than_the_memory_buffer_uploads_whole`, `bindings/python/tests/test_object_store_commits.py::test_create_append_overwrite_read_by_pylance` | interop | Buffered in memory, then spooled to a temporary file and sent as one PUT or a multipart upload from 64 MiB; nothing is visible before `commit`. |
 | `io.store.other_schemes` | ref: pylance's object stores (`gs://`, `az://`, `memory://`, `file-object-store://`) | missing | | | - | Only local paths and `s3://` (and S3-compatible endpoints) are built in; `memory://` exists only in the lance-c layer, as a private local directory. |
 | `io.store.external_manifest_store` | ref: pylance's `s3+ddb://` commit store (DynamoDB) | missing | | | - | Stores without conditional PUT are refused rather than committed to through an external lock. |
-| `io.blob.external` | ref: Lance Blob v2 external blobs (a URI with position and size) | done | `src/io/external_blob.cpp::fetch_external_blob`, `src/io/external_blob.cpp::external_blob_size` | `nano_lance_external_blob_io`, `bindings/python/tests/test_blob_kinds.py::test_whole_external_object`, `bindings/python/tests/test_blob_kinds.py::test_every_kind_written_and_read_both_ways` | unit+interop | `file://` and `s3://`; a `..` component is refused, and `NANO_LANCE_BLOB_BASE_DIR` confines `file://` paths. |
+| `io.blob.external` | ref: Lance Blob v2 external blobs (a URI with position and size) | done | `src/io/external_blob.cpp::fetch_external_blob`, `src/io/external_blob.cpp::external_blob_size`, `src/io/http_range.cpp::HttpObject::read_at` | `nano_lance_external_blob_io`, `bindings/python/tests/test_blob_http.py::test_http_whole_object_ranges_and_redirect`, `bindings/python/tests/test_blob_kinds.py::test_whole_external_object`, `bindings/python/tests/test_blob_kinds.py::test_every_kind_written_and_read_both_ways` | unit+interop | `file://`, `s3://`, and `http(s)://` by range GETs (nanolance-only: pylance 12.0.0 refuses the scheme; only http/https are followed, redirects included); a `..` component is refused, and `NANO_LANCE_BLOB_BASE_DIR` confines `file://` paths. |
 
 ## Known gaps
 

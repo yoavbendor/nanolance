@@ -98,7 +98,7 @@ int main() {
         fetch(dotdot, 0, 1, status, error);
         require(status == io::BlobStatus::InvalidArgument, "a '..' path is InvalidArgument for a read");
 
-        const std::string unknown = "http://example.invalid/blob";
+        const std::string unknown = "ftp://example.invalid/blob";
         require(io::external_blob_size(unknown, size, error) == io::BlobStatus::IoError,
                 "an unknown scheme is IoError for a size");
         fetch(unknown, 0, 1, status, error);
