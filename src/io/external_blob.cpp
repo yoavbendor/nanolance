@@ -5,7 +5,7 @@
 #include "base/utf8_path.hpp"
 #include "io/external_blob.hpp"
 #ifdef NANO_LANCE_READER_HAS_HTTP
-#include "io/http_range.hpp"
+#include "nanos3reader/http_range.h"
 #endif
 
 #include <algorithm>
@@ -103,7 +103,7 @@ struct BlobHandle {
     std::ifstream file;
     std::unique_ptr<std::istream> s3stream;
 #ifdef NANO_LANCE_READER_HAS_HTTP
-    std::unique_ptr<nano_lance::io::HttpObject> http;
+    std::unique_ptr<nanos3reader::HttpRangeSource> http;
 #endif
     std::istream* stream() noexcept { return is_s3 ? s3stream.get() : static_cast<std::istream*>(&file); }
 };
@@ -141,7 +141,7 @@ Scheme scheme_of(const std::string& suri) {
     }
 #endif
 #ifdef NANO_LANCE_READER_HAS_HTTP
-    if (nano_lance::io::is_http_uri(suri)) {
+    if (nanos3reader::is_http_uri(suri)) {
         return Scheme::Http;
     }
 #endif
@@ -155,6 +155,8 @@ std::string unsupported_scheme_text() {
 #endif
 #ifdef NANO_LANCE_READER_HAS_HTTP
            ", http:// or https://"
+#else
+           "; http:// and https:// need a build with nanos3reader: -DNANOLANCE_ENABLE_S3=ON"
 #endif
            ")";
 }
@@ -180,7 +182,7 @@ BlobHandle* open_handle(const std::string& suri, Scheme scheme, std::string& err
     }
 #endif
 #ifdef NANO_LANCE_READER_HAS_HTTP
-    if (scheme == Scheme::Http && (fresh->http = nano_lance::io::HttpObject::open(suri, error)) == nullptr) {
+    if (scheme == Scheme::Http && (fresh->http = nanos3reader::HttpRangeSource::open(suri, error)) == nullptr) {
         return nullptr;
     }
 #endif
@@ -192,11 +194,11 @@ BlobHandle* open_handle(const std::string& suri, Scheme scheme, std::string& err
 }
 
 #ifdef NANO_LANCE_READER_HAS_HTTP
-nano_lance::io::BlobStatus read_http(nano_lance::io::HttpObject& object, std::uint64_t position, std::uint64_t size,
+nano_lance::io::BlobStatus read_http(nanos3reader::HttpRangeSource& object, std::uint64_t position, std::uint64_t size,
                                      std::uint8_t* out_buf, std::size_t out_cap, std::size_t& bytes_read,
                                      std::string& error) {
     const std::size_t want = static_cast<std::size_t>(std::min<std::uint64_t>(size, out_cap));
-    if (!object.read_at(position, want, out_buf, bytes_read, error)) {
+    if (!object.read_some(position, want, out_buf, bytes_read, error)) {
         drop_front_handle();  // the next call reopens (and re-sizes) the object
         return nano_lance::io::BlobStatus::IoError;
     }
@@ -316,8 +318,8 @@ BlobStatus external_blob_size(const std::string& suri, std::uint64_t& out_size, 
     }
 #endif
 #ifdef NANO_LANCE_READER_HAS_HTTP
-    if (is_http_uri(suri)) {
-        const auto object = HttpObject::open(suri, error);
+    if (nanos3reader::is_http_uri(suri)) {
+        const auto object = nanos3reader::HttpRangeSource::open(suri, error);
         if (!object) {
             return BlobStatus::IoError;
         }

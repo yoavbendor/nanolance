@@ -1,6 +1,6 @@
 """External blobs (blob v2 kind 3) whose URI is http:// or https://.
 
-nanolance reads them with HTTP range requests (src/io/http_range.cpp). pylance 12.0.0 refuses such a URI
+nanolance reads them with HTTP range requests (nanos3reader::HttpRangeSource). pylance 12.0.0 refuses such a URI
 when it writes ("Unknown scheme: https"), so this is a nanolance read: the checks compare with the bytes
 served, not with pylance. A local server covers the server behaviours that matter:
 - a server that honours ranges, and one that answers 200 with the whole object although it claims
@@ -219,8 +219,8 @@ def test_large_object_is_read_by_windows(tmp_path, server):
 
 
 def test_requests_in_flight_are_limited(tmp_path, server, monkeypatch):
-    """40 different pages read on 8 threads: never more requests at once than NANO_LANCE_HTTP_MAX_CONNECTIONS."""
-    monkeypatch.setenv("NANO_LANCE_HTTP_MAX_CONNECTIONS", "2")
+    """40 different pages read on 8 threads: never more requests at once than NANOS3READER_HTTP_MAX_CONNECTIONS."""
+    monkeypatch.setenv("NANOS3READER_HTTP_MAX_CONNECTIONS", "2")
     values = [Blob.from_uri(f"{server}/counted.bin?page={i}", position=i, size=8) for i in range(40)]
     ds = _write(tmp_path, values, max_rows_per_file=2)
     _Handler.most_in_flight = 0
@@ -248,7 +248,7 @@ def test_html_pages_and_real_files_still_read(tmp_path, server):
 
 
 def test_html_check_can_be_turned_off(tmp_path, server, monkeypatch):
-    monkeypatch.setenv("NANO_LANCE_HTTP_ALLOW_HTML", "1")
+    monkeypatch.setenv("NANOS3READER_HTTP_ALLOW_HTML", "1")
     ds = _write(tmp_path, [Blob.from_uri(f"{server}/report.pdf?allowed")])
     assert _read(ds, 1) == [LOGIN]
 
@@ -261,7 +261,7 @@ def test_429_is_retried(tmp_path, server):
 
 
 def test_429_retries_are_bounded(tmp_path, server, monkeypatch):
-    monkeypatch.setenv("NANO_LANCE_HTTP_RETRIES", "1")
+    monkeypatch.setenv("NANOS3READER_HTTP_RETRIES", "1")
     url = f"{server}/busy.bin?giveup"
     ds = _write(tmp_path, [Blob.from_uri(url, position=10, size=5)])
     with pytest.raises(Exception, match="HTTP 429 .* after 2 tries"):
@@ -301,7 +301,7 @@ def _download(url):
 @NETWORK
 def test_wikipedia_https_blob(tmp_path, monkeypatch):
     """A static file on Wikimedia Commons, served with ranges."""
-    monkeypatch.setenv("NANO_LANCE_HTTP_USER_AGENT", AGENT)
+    monkeypatch.setenv("NANOS3READER_HTTP_USER_AGENT", AGENT)
     url = "https://upload.wikimedia.org/wikipedia/commons/4/47/PNG_transparency_demonstration_1.png"
     whole = _download(url)
     ds = _write(tmp_path, [Blob.from_uri(url), Blob.from_uri(url, position=0, size=8),
@@ -312,7 +312,7 @@ def test_wikipedia_https_blob(tmp_path, monkeypatch):
 @NETWORK
 def test_wikimedia_pdf(tmp_path, monkeypatch):
     """A PDF on Wikimedia Commons: its exact bytes, whole and in pieces."""
-    monkeypatch.setenv("NANO_LANCE_HTTP_USER_AGENT", AGENT)
+    monkeypatch.setenv("NANOS3READER_HTTP_USER_AGENT", AGENT)
     url = "https://upload.wikimedia.org/wikipedia/commons/1/13/Example.pdf"
     whole = _download(url)
     assert whole.startswith(b"%PDF-")
@@ -324,7 +324,7 @@ def test_wikimedia_pdf(tmp_path, monkeypatch):
 @NETWORK
 def test_wikipedia_article_passages(tmp_path, monkeypatch):
     """Passages of a Wikipedia article's wikitext (a generated page) at positions found in a fetched copy."""
-    monkeypatch.setenv("NANO_LANCE_HTTP_USER_AGENT", AGENT)
+    monkeypatch.setenv("NANOS3READER_HTTP_USER_AGENT", AGENT)
     import json
     api = "https://en.wikipedia.org/w/api.php?action=query&prop=revisions&titles=Lance&rvprop=ids&format=json"
     page = next(iter(json.loads(_download(api))["query"]["pages"].values()))

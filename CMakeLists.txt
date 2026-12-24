@@ -185,6 +185,9 @@ endif()
 if(NOT NANOLANCE_ZSTD_TARGET AND NANOLANCE_FETCH_DEPS)
     set(ZSTD_BUILD_PROGRAMS OFF CACHE BOOL "" FORCE)
     set(ZSTD_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+    # Lance writes zstd 1.x frames only: the decoders for pre-1.0 formats (v0.1-v0.7, lib/legacy/) are dead code
+    # here, and GCC warns on them. Off.
+    set(ZSTD_LEGACY_SUPPORT OFF CACHE BOOL "" FORCE)
     FetchContent_Declare(_nanolance_zstd
         GIT_REPOSITORY ${NANOLANCE_GIT_URL_ZSTD}
         GIT_TAG v1.5.6
@@ -314,25 +317,17 @@ elseif(NANOLANCE_ENABLE_S3)
     # still builds -- the wrapper version-gates on NANOS3READER_VERSION.
     FetchContent_Declare(nanos3reader
         GIT_REPOSITORY ${NANOLANCE_GIT_URL_NANOS3READER}
-        GIT_TAG 65aa2e7a561a934d59b9f7c123420018502213de)  # nanos3reader 0.6.0 (on claude/ecstatic-noether-4ozfgu) (range source, spilling writer)
+        GIT_TAG 05a32ffbb4e588a275ca00d603159aa28f20a119)  # nanos3reader 0.7.0 (main, PR #10) (HttpRangeSource)
     FetchContent_MakeAvailable(nanos3reader)
     target_link_libraries(nanolance_reader PRIVATE nanos3reader::nanos3reader)
     target_compile_definitions(nanolance_reader PRIVATE NANO_LANCE_READER_HAS_S3=1)
     # s3:// datasets: the byte source and lister over S3Client (registered for "s3" by byte_source.cpp).
     target_sources(nanolance_reader PRIVATE src/io/s3_byte_source.cpp src/io/s3_byte_sink.cpp)
     target_compile_definitions(nanolance_reader PRIVATE NANO_LANCE_HAS_S3_BYTE_SOURCE=1)
-    set(NANOLANCE_S3_NANOS3READER_ACTIVE ON)
-endif()
-
-# http:// and https:// external blobs (blob v2 kind 3): range GETs through libcurl, which the S3 reader
-# already needs. Without libcurl (the wasm build, a build with S3 off and no curl) such a URI is refused by name.
-if(NOT EMSCRIPTEN)
-    find_package(CURL QUIET)
-endif()
-if(CURL_FOUND)
-    target_sources(nanolance_reader PRIVATE src/io/http_range.cpp)
-    target_link_libraries(nanolance_reader PRIVATE CURL::libcurl)
+    # http:// and https:// external blobs (blob v2 kind 3): nanos3reader's HttpRangeSource, range GETs with no
+    # signing. Without nanos3reader (S3 off, the AWS-SDK provider, the wasm build) such a URI is refused by name.
     target_compile_definitions(nanolance_reader PRIVATE NANO_LANCE_READER_HAS_HTTP=1)
+    set(NANOLANCE_S3_NANOS3READER_ACTIVE ON)
 endif()
 
 # The jieba base tokenizer (base_tokenizer "jieba/<model>") compiles in jieba-rs's HMM model (about 170 KB,
@@ -1076,15 +1071,6 @@ target_compile_features(nano_lance_external_blob_io_test PRIVATE cxx_std_20)
 target_include_directories(nano_lance_external_blob_io_test PRIVATE ${NANOLANCE_PRIVATE_INCLUDE})
 target_link_libraries(nano_lance_external_blob_io_test PRIVATE nanolance_reader)
 
-# The http(s) external-blob reader, against a local server (POSIX sockets): built where libcurl is.
-if(CURL_FOUND AND NOT WIN32)
-    add_executable(nano_lance_http_range_test tests/io/test_http_range.cpp)
-    target_compile_features(nano_lance_http_range_test PRIVATE cxx_std_20)
-    target_include_directories(nano_lance_http_range_test PRIVATE ${NANOLANCE_PRIVATE_INCLUDE})
-    target_link_libraries(nano_lance_http_range_test PRIVATE nanolance_reader)
-    add_test(NAME nano_lance_http_range COMMAND $<TARGET_FILE:nano_lance_http_range_test>)
-    set_tests_properties(nano_lance_http_range PROPERTIES LABELS "smoke")
-endif()
 
 add_executable(nano_lance_arrow_owned_test tests/arrow/test_arrow_owned.cpp)
 target_compile_features(nano_lance_arrow_owned_test PRIVATE cxx_std_20)
