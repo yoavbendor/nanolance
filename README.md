@@ -211,7 +211,7 @@ test exists and that every module has a test of its own.
 | layer | done | partial | missing | n/a | modules with a test in their layer |
 |---|---|---|---|---|---|
 | [base](src/base/README.md#spec-coverage) | 14 | 0 | 0 | 1 | 17/17 |
-| [io](src/io/README.md#spec-coverage) | 7 | 2 | 2 | 0 | 5/7 |
+| [io](src/io/README.md#spec-coverage) | 7 | 2 | 2 | 0 | 6/8 |
 | [arrow](src/arrow/README.md#spec-coverage) | 18 | 3 | 0 | 1 | 8/8 |
 | [encoding](src/encoding/README.md#spec-coverage) | 22 | 8 | 4 | 1 | 21/24 |
 | [file](src/file/README.md#spec-coverage) | 14 | 4 | 2 | 1 | 4/4 |

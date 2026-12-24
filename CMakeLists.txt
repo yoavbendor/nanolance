@@ -1083,6 +1083,16 @@ target_compile_features(nano_lance_external_blob_io_test PRIVATE cxx_std_20)
 target_include_directories(nano_lance_external_blob_io_test PRIVATE ${NANOLANCE_PRIVATE_INCLUDE})
 target_link_libraries(nano_lance_external_blob_io_test PRIVATE nanolance_reader)
 
+# The http(s) external-blob reader, against a local server (POSIX sockets): built where libcurl is.
+if(CURL_FOUND AND NOT WIN32)
+    add_executable(nano_lance_http_range_test tests/io/test_http_range.cpp)
+    target_compile_features(nano_lance_http_range_test PRIVATE cxx_std_20)
+    target_include_directories(nano_lance_http_range_test PRIVATE ${NANOLANCE_PRIVATE_INCLUDE})
+    target_link_libraries(nano_lance_http_range_test PRIVATE nanolance_reader)
+    add_test(NAME nano_lance_http_range COMMAND $<TARGET_FILE:nano_lance_http_range_test>)
+    set_tests_properties(nano_lance_http_range PROPERTIES LABELS "smoke")
+endif()
+
 add_executable(nano_lance_arrow_owned_test tests/arrow/test_arrow_owned.cpp)
 target_compile_features(nano_lance_arrow_owned_test PRIVATE cxx_std_20)
 target_include_directories(nano_lance_arrow_owned_test PRIVATE ${NANOLANCE_PRIVATE_INCLUDE})
