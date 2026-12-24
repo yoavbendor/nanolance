@@ -1027,7 +1027,7 @@ returns a silently different result. nanolance is not affiliated with the Lance 
 </tr>
 <tr>
 <td>Blobs</td>
-<td><code>lance_dataset_take_blobs</code> (by row id) and <code>take_blobs_by_indices</code>, and the handles they return: <code>lance_blob_file_size</code> / <code>read</code> / <code>read_up_to</code> / <code>read_range</code> / <code>seek</code> / <code>tell</code> / <code>close</code>. Every Blob v2 storage kind Lance writes is read where it is, and only the bytes asked for: inline (in the data file), packed and dedicated (in the sidecar <code>.blob</code> files beside it), external (at its URI: a local path, <code>file://</code>, or <code>s3://</code> and <code>http(s)://</code> in a build with S3/libcurl). A null value is a NULL handle; an empty one, a handle of size 0.</td>
+<td><code>lance_dataset_take_blobs</code> (by row id) and <code>take_blobs_by_indices</code>, and the handles they return: <code>lance_blob_file_size</code> / <code>read</code> / <code>read_up_to</code> / <code>read_range</code> / <code>seek</code> / <code>tell</code> / <code>close</code>. Every Blob v2 storage kind Lance writes is read where it is, and only the bytes asked for: inline (in the data file), packed and dedicated (in the sidecar <code>.blob</code> files beside it), external (at its URI: a local path, <code>file://</code>, or <code>s3://</code> and <code>http(s)://</code> in a build with nanos3reader, <code>-DNANOLANCE_ENABLE_S3=ON</code>). A null value is a NULL handle; an empty one, a handle of size 0.</td>
 </tr>
 <tr>
 <td>Writes</td>
