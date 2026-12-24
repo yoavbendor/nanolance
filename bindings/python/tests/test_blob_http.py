@@ -30,6 +30,8 @@ import nanolance
 import nanolance.lance as nl
 
 PAYLOAD = bytes((i * 7 + 3) % 256 for i in range(300_000))
+LOGIN = b"<!doctype html><html><body>Please sign in to download this report.</body></html>"
+FAKE_PDF = b"%PDF-1.4\n" + PAYLOAD[:5000] + b"\n%%EOF\n"
 BIG = bytes((i * 13 + 1) % 251 for i in range(9 * 1024 * 1024))  # larger than the first request and a window
 RANGE = re.compile(r"bytes=(\d+)-(\d+)$")
 Blob = nl.blob.Blob
@@ -94,6 +96,11 @@ class _Handler(BaseHTTPRequestHandler):
             "/switches.bin": lambda: self._ranged(BIG) if count == 1 else self._send(200, BIG),
             "/busy.bin": lambda: (self._send(429, b"slow down", [("Retry-After", "0")]) if count <= 2
                                   else self._ranged(PAYLOAD)),
+            # A login page sent with 200 where a PDF was asked for, and pages that really are HTML.
+            "/report.pdf": lambda: self._send(200, LOGIN, [("Content-Type", "text/html; charset=utf-8")]),
+            "/page.html": lambda: self._send(200, LOGIN, [("Content-Type", "text/html")]),
+            "/article": lambda: self._send(200, LOGIN, [("Content-Type", "text/html")]),
+            "/Doc.PDF": lambda: self._send(200, FAKE_PDF, [("Content-Type", "application/pdf")]),
             "/moved": lambda: self._send(302, headers=[("Location", "/blob.bin?moved")]),
             "/to-file": lambda: self._send(302, headers=[("Location", "file:///etc/hostname")]),
         }
@@ -225,6 +232,27 @@ def test_requests_in_flight_are_limited(tmp_path, server, monkeypatch):
     assert _Handler.most_in_flight == 2
 
 
+def test_html_sent_for_a_file_is_refused(tmp_path, server):
+    """A 200 HTML page for a .pdf URL is a login or error page: refused, not returned as the PDF's bytes."""
+    ds = _write(tmp_path, [Blob.from_uri(f"{server}/report.pdf?id=7", position=0, size=5)])
+    with pytest.raises(Exception, match=r"expected a \.pdf file but the server sent an HTML page"):
+        _read(ds, 1)
+
+
+def test_html_pages_and_real_files_still_read(tmp_path, server):
+    """HTML is read where HTML is what the URL names; a PDF behind an upper-case extension and a query reads."""
+    ds = _write(tmp_path, [Blob.from_uri(f"{server}/page.html"), Blob.from_uri(f"{server}/article", position=16, size=4),
+                           Blob.from_uri(f"{server}/Doc.PDF?download=1"),
+                           Blob.from_uri(f"{server}/Doc.PDF?download=1", position=0, size=5)])
+    _expect(ds, [LOGIN, LOGIN[16:20], FAKE_PDF, b"%PDF-"])
+
+
+def test_html_check_can_be_turned_off(tmp_path, server, monkeypatch):
+    monkeypatch.setenv("NANO_LANCE_HTTP_ALLOW_HTML", "1")
+    ds = _write(tmp_path, [Blob.from_uri(f"{server}/report.pdf?allowed")])
+    assert _read(ds, 1) == [LOGIN]
+
+
 def test_429_is_retried(tmp_path, server):
     url = f"{server}/busy.bin?retry"
     ds = _write(tmp_path, [Blob.from_uri(url, position=10, size=5)])
@@ -279,6 +307,18 @@ def test_wikipedia_https_blob(tmp_path, monkeypatch):
     ds = _write(tmp_path, [Blob.from_uri(url), Blob.from_uri(url, position=0, size=8),
                            Blob.from_uri(url, position=len(whole) - 12, size=12)])
     _expect(ds, [whole, b"\x89PNG\r\n\x1a\n", whole[-12:]])
+
+
+@NETWORK
+def test_wikimedia_pdf(tmp_path, monkeypatch):
+    """A PDF on Wikimedia Commons: its exact bytes, whole and in pieces."""
+    monkeypatch.setenv("NANO_LANCE_HTTP_USER_AGENT", AGENT)
+    url = "https://upload.wikimedia.org/wikipedia/commons/1/13/Example.pdf"
+    whole = _download(url)
+    assert whole.startswith(b"%PDF-")
+    ds = _write(tmp_path, [Blob.from_uri(url), Blob.from_uri(url, position=0, size=8),
+                           Blob.from_uri(url, position=len(whole) - 6, size=6)])
+    _expect(ds, [whole, whole[:8], whole[-6:]])
 
 
 @NETWORK

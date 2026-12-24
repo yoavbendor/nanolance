@@ -30,6 +30,8 @@ struct HttpResponse;  // one answer, defined in http_range.cpp
 ///   NANO_LANCE_HTTP_RETRIES (5 by default) sets the number of retries.
 /// - NANO_LANCE_HTTP_MAX_CONNECTIONS limits requests in flight across threads (4 by default).
 /// - NANO_LANCE_HTTP_USER_AGENT replaces the User-Agent.
+/// - An HTML answer for a URL whose path names another kind of file (.pdf, .png, ...) is refused: a login,
+///   consent or error page sent with 200. NANO_LANCE_HTTP_ALLOW_HTML=1 reads it anyway.
 /// - If the size changes between answers, the read fails instead of returning bytes of another version.
 /// - Only http and https are followed, redirects included. Proxies and CA bundles come from the usual
 ///   environment variables (https_proxy, SSL_CERT_FILE, CURL_CA_BUNDLE).

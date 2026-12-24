@@ -34,6 +34,7 @@ struct HttpResponse {
     long status = 0;
     std::string content_range;
     std::string retry_after;
+    std::string content_type;  // lower case, without parameters ("text/html")
     Bytes body;
 };
 
@@ -209,6 +210,7 @@ std::size_t write_header(char* buffer, std::size_t size, std::size_t nitems, voi
     if (line.rfind("HTTP/", 0) == 0) {
         response->content_range.clear();
         response->retry_after.clear();
+        response->content_type.clear();
     }
     const auto colon = line.find(':');
     if (colon != std::string::npos) {
@@ -221,6 +223,11 @@ std::size_t write_header(char* buffer, std::size_t size, std::size_t nitems, voi
             response->content_range = value;
         } else if (name == "retry-after") {
             response->retry_after = value;
+        } else if (name == "content-type") {
+            value = value.substr(0, value.find(';'));
+            value.erase(value.find_last_not_of(" \t") + 1);
+            std::transform(value.begin(), value.end(), value.begin(), [](unsigned char c) { return std::tolower(c); });
+            response->content_type = value;
         }
     }
     return size * nitems;
@@ -309,6 +316,46 @@ bool parse_content_range(const std::string& text, std::uint64_t& a, std::uint64_
     return end != nullptr && *end == '\0' && total > last;
 }
 
+// The extension of the last segment of the URL's path ("pdf" for https://h/a/b.pdf?x=1), lower case; empty
+// when the segment has none.
+std::string path_extension(const std::string& url) {
+    const auto scheme_end = url.find("://");
+    const auto path_start = url.find('/', scheme_end == std::string::npos ? 0 : scheme_end + 3);
+    if (path_start == std::string::npos) {
+        return {};
+    }
+    std::string path = url.substr(path_start, url.find_first_of("?#", path_start) - path_start);
+    path = path.substr(path.rfind('/') + 1);
+    const auto dot = path.rfind('.');
+    std::string ext = dot == std::string::npos ? std::string() : path.substr(dot + 1);
+    std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return std::tolower(c); });
+    return ext;
+}
+
+// A web page sent where a file was asked for: a 200 or 206 whose Content-Type is HTML, for a URL whose path
+// names a file that is not a page (.pdf, .png, ...). That is a login, consent, bot-check or error page served
+// with 200, and its bytes would otherwise be returned as the blob. A path with no extension or a page
+// extension may be HTML. NANO_LANCE_HTTP_ALLOW_HTML=1 turns the check off.
+bool html_instead_of_file(const std::string& url, const HttpResponse& response, std::string& error) {
+    if (response.content_type != "text/html" && response.content_type != "application/xhtml+xml") {
+        return false;
+    }
+    const char* allow = std::getenv("NANO_LANCE_HTTP_ALLOW_HTML");
+    if (allow != nullptr && std::strcmp(allow, "1") == 0) {
+        return false;
+    }
+    static const std::array<const char*, 11> kPages = {"",    "html", "htm", "xhtml", "shtml", "php",
+                                                         "asp", "aspx", "jsp", "cgi",   "pl"};
+    const std::string ext = path_extension(url);
+    if (std::any_of(kPages.begin(), kPages.end(), [&ext](const char* page) { return ext == page; })) {
+        return false;
+    }
+    error = "expected a ." + ext + " file but the server sent an HTML page (Content-Type " + response.content_type +
+            ", HTTP " + std::to_string(response.status) + "): a login, consent or error page? " + url +
+            " (NANO_LANCE_HTTP_ALLOW_HTML=1 reads it anyway)";
+    return true;
+}
+
 }  // namespace
 
 bool is_http_uri(const std::string& uri) {
@@ -369,6 +416,9 @@ bool HttpObject::accept_whole(HttpResponse& response, std::string& error) {
 }
 
 bool HttpObject::accept(HttpResponse& response, const std::uint64_t offset, std::string& error) {
+    if ((response.status == 200 || response.status == 206) && html_instead_of_file(url_, response, error)) {
+        return false;
+    }
     if (response.status == 200 || (response.status == 416 && offset == 0U && response.content_range == "bytes */0")) {
         if (response.status == 416) {
             response.body.clear();  // 416 "bytes */0": an empty object (the body is an error page, if any)
