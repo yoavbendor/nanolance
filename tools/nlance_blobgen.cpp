@@ -50,7 +50,7 @@ int main(int argc, char** argv) {
     std::uint64_t min_len = 64, span = 9000;  // len in [min_len, min_len+span)
     bool compress = true;
     app.add_option("--out", out_path, "Output .lance dataset path")->required();
-    app.add_option("--uris", uris_csv, "Comma-separated external object URIs (file:// or s3://)")->required();
+    app.add_option("--uris", uris_csv, "Comma-separated external object URIs (file://, s3:// or http(s)://)")->required();
     app.add_option("--sizes", sizes_csv, "Comma-separated byte sizes, parallel to --uris")->required();
     app.add_option("--seed", seed, "RNG seed (reproducible chunking)")->default_val(1);
     app.add_option("--min", min_len, "Minimum chunk length")->default_val(64);

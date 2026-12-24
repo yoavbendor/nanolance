@@ -989,10 +989,6 @@
    "lines": 45,
    "cc": 17
   },
-  "src/index/scalar/scalar_index.cpp::create_scalar_index": {
-   "lines": 348,
-   "cc": 111
-  },
   "src/index/scalar/scalar_index.cpp::dataset_list_indices": {
    "lines": 83,
    "cc": 25
@@ -1148,10 +1144,6 @@
   "src/scan/lance_table_reader.cpp::open_file_plan": {
    "lines": 127,
    "cc": 29
-  },
-  "src/scan/lance_table_reader.cpp::open_read_plan_from_manifest": {
-   "lines": 338,
-   "cc": 86
   },
   "src/scan/lance_table_reader.cpp::plan_morsels": {
    "lines": 139,

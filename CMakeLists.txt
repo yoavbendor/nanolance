@@ -324,6 +324,17 @@ elseif(NANOLANCE_ENABLE_S3)
     set(NANOLANCE_S3_NANOS3READER_ACTIVE ON)
 endif()
 
+# http:// and https:// external blobs (blob v2 kind 3): range GETs through libcurl, which the S3 reader
+# already needs. Without libcurl (the wasm build, a build with S3 off and no curl) such a URI is refused by name.
+if(NOT EMSCRIPTEN)
+    find_package(CURL QUIET)
+endif()
+if(CURL_FOUND)
+    target_sources(nanolance_reader PRIVATE src/io/http_range.cpp)
+    target_link_libraries(nanolance_reader PRIVATE CURL::libcurl)
+    target_compile_definitions(nanolance_reader PRIVATE NANO_LANCE_READER_HAS_HTTP=1)
+endif()
+
 # The jieba base tokenizer (base_tokenizer "jieba/<model>") compiles in jieba-rs's HMM model (about 170 KB,
 # zstd-compressed). Off in the wasm build, where a jieba index is refused by name.
 if(EMSCRIPTEN)
@@ -1064,6 +1075,16 @@ add_executable(nano_lance_external_blob_io_test tests/io/test_external_blob_io.c
 target_compile_features(nano_lance_external_blob_io_test PRIVATE cxx_std_20)
 target_include_directories(nano_lance_external_blob_io_test PRIVATE ${NANOLANCE_PRIVATE_INCLUDE})
 target_link_libraries(nano_lance_external_blob_io_test PRIVATE nanolance_reader)
+
+# The http(s) external-blob reader, against a local server (POSIX sockets): built where libcurl is.
+if(CURL_FOUND AND NOT WIN32)
+    add_executable(nano_lance_http_range_test tests/io/test_http_range.cpp)
+    target_compile_features(nano_lance_http_range_test PRIVATE cxx_std_20)
+    target_include_directories(nano_lance_http_range_test PRIVATE ${NANOLANCE_PRIVATE_INCLUDE})
+    target_link_libraries(nano_lance_http_range_test PRIVATE nanolance_reader)
+    add_test(NAME nano_lance_http_range COMMAND $<TARGET_FILE:nano_lance_http_range_test>)
+    set_tests_properties(nano_lance_http_range PROPERTIES LABELS "smoke")
+endif()
 
 add_executable(nano_lance_arrow_owned_test tests/arrow/test_arrow_owned.cpp)
 target_compile_features(nano_lance_arrow_owned_test PRIVATE cxx_std_20)
