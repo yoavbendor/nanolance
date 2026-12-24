@@ -50,6 +50,9 @@ add_subdirectory("${nanoarrow_SOURCE_DIR}" "${CMAKE_BINARY_DIR}/_nanolance_nanoa
 if(NOT TARGET libzstd_static)
     set(ZSTD_BUILD_PROGRAMS OFF CACHE BOOL "" FORCE)
     set(ZSTD_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+    # Lance writes zstd 1.x frames only: the decoders for pre-1.0 formats (v0.1-v0.7, lib/legacy/) are dead code
+    # here, and GCC warns on them. Off.
+    set(ZSTD_LEGACY_SUPPORT OFF CACHE BOOL "" FORCE)
     set(ZSTD_BUILD_SHARED OFF CACHE BOOL "" FORCE)
     set(ZSTD_BUILD_STATIC ON CACHE BOOL "" FORCE)
     FetchContent_Declare(

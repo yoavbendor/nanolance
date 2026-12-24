@@ -78,7 +78,7 @@ int nano_lance_dataset_read_latest(const char* dataset_path, NanoLanceDatasetMet
 
 void nano_lance_dataset_metadata_free(NanoLanceDatasetMetadata* metadata);
 
-/// Read bytes from an external blob URI (`file://` always; `s3://` when built with S3 support; `http://` and `https://` when built with libcurl).
+/// Read bytes from an external blob URI (`file://` always; `s3://` when built with S3 support; `http://` and `https://` when built with nanos3reader, `-DNANOLANCE_ENABLE_S3=ON`).
 /// \p size may be UINT64_MAX to read until EOF (capped by \p out_cap). On success returns NANO_LANCE_READER_OK and
 /// sets \p bytes_read.
 int nano_lance_fetch_external_blob(const char* uri, uint64_t position, uint64_t size, uint8_t* out_buf, size_t out_cap,
