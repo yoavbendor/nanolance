@@ -372,6 +372,19 @@ Progress:
   Breaking steps: 26 mutations, 25 change results (one by a crash). The one left, the conflict check
   after the reservation, only matters when a writer commits during the call. Off the read path.
   Budget 321 → 320.
+- [x] 2026-12-25 `dataset_commit_index_segments` (`src/dataset/index_segments.cpp`, 238 lines): a
+  `SegmentCommit` whose `run` is the steps of Lance's commit_existing_index_segments (load the
+  latest manifest and the column, decode the set, check each segment, prune coverage the dataset no
+  longer backs, build the new entries, find the index already there, refuse a partial type change,
+  replace or keep each existing segment, check that coexisting vector segments agree, commit). Same
+  output: 5,590 commits (11 dataset histories, among them deletes, updates, compaction, a deferred
+  remap, removed old versions and a column file replaced in place; 9 indexes already there; segments
+  built before and after the history; 30 good and bad sets: wrong or differing fields, future
+  versions, duplicates, overlaps, no bitmap, no details, mixed types, no files, vector segments that
+  disagree), with the error, the version, every index entry and query answers identical, old
+  against new. Breaking steps: 38 mutations, 34 change results (two by a crash). Two of the rest
+  need an index that an older Lance wrote (no details, no fragment bitmap), and two cannot change
+  anything. Off the read path. Budget 320 → 319.
 
 ## Phase 4: examples that check themselves
 

@@ -22,6 +22,7 @@
 #include "lance_minimal.pb.hpp"
 
 #include <algorithm>
+#include <array>
 #include <iterator>
 #include <chrono>
 #include <cmath>
@@ -192,91 +193,124 @@ std::optional<VectorShape> vector_shape(const std::filesystem::path& dataset_pat
     return shape;
 }
 
-}  // namespace
+using Uuid = std::array<std::uint8_t, 16>;
 
-bool dataset_commit_index_segments(const std::filesystem::path& dataset_path, const std::string& name,
-                                   const std::string& column, const std::vector<std::vector<std::uint8_t>>& segments,
-                                   std::uint64_t& new_version, std::string& error, SegmentErrorKind& kind) {
-    error.clear();
-    kind = SegmentErrorKind::None;
-    const auto invalid = [&](std::string message) {
-        return fail(error, kind, SegmentErrorKind::InvalidArgument, "CreateIndex: " + std::move(message));
-    };
-    pb::Manifest manifest;
-    std::uint64_t version = 0;
-    if (!load_latest_manifest(dataset_path, manifest, version, error)) {
-        kind = SegmentErrorKind::Other;
-        return false;
-    }
-    std::vector<std::string> parts;
-    const auto* field = index_location::find_field(manifest, column, parts);
-    if (field == nullptr) {
-        return fail(error, kind, SegmentErrorKind::Index, "CreateIndex: column '" + column + "' does not exist");
-    }
-    if (segments.empty()) {
-        return invalid("at least one index segment is required");
+/// One commit of a segment set as the logical index `name` on `column`: the steps of
+/// commit_existing_index_segments (lance/src/index.rs) in order, each refusing with Lance's message.
+class SegmentCommit {
+public:
+    SegmentCommit(const std::filesystem::path& dataset_path, const std::string& name, const std::string& column,
+                  std::string& error, SegmentErrorKind& kind)
+        : path_(dataset_path), name_(name), column_(column), error_(error), kind_(kind) {}
+
+    bool run(const std::vector<std::vector<std::uint8_t>>& segments, std::uint64_t& new_version) {
+        error_.clear();
+        kind_ = SegmentErrorKind::None;
+        return load(segments.empty()) && decode(segments) && check_incoming() && prune_stale() && build_fresh() &&
+               find_existing() && check_type_change() && place_existing() && check_vector_shapes() &&
+               commit(new_version);
     }
 
-    // The incoming set (build_index_metadata_from_segments, validate_segment_metadata).
-    std::vector<pb::IndexMetadata> incoming(segments.size());
-    for (std::size_t i = 0; i < segments.size(); ++i) {
-        std::string why;
-        if (segments[i].empty() || !pb::decode_index_message(segments[i].data(), segments[i].size(), incoming[i], why)) {
-            return invalid("segment " + std::to_string(i) + " is not a valid IndexMetadata message" +
-                           (why.empty() ? "" : ": " + why));
+private:
+    bool invalid(std::string message) {
+        return fail(error_, kind_, SegmentErrorKind::InvalidArgument, "CreateIndex: " + std::move(message));
+    }
+
+    const pb::IndexMetadata& first() const { return incoming_.front(); }
+
+    /// The latest manifest and the indexed field.
+    bool load(bool no_segments) {
+        if (!load_latest_manifest(path_, manifest_, version_, error_)) {
+            kind_ = SegmentErrorKind::Other;
+            return false;
         }
+        std::vector<std::string> parts;
+        field_ = index_location::find_field(manifest_, column_, parts);
+        if (field_ == nullptr) {
+            return fail(error_, kind_, SegmentErrorKind::Index, "CreateIndex: column '" + column_ + "' does not exist");
+        }
+        return !no_segments || invalid("at least one index segment is required");
     }
-    std::set<std::array<std::uint8_t, 16>> seen;
-    std::set<std::uint32_t> covered;
-    for (const auto& s : incoming) {
+
+    /// The incoming set (build_index_metadata_from_segments).
+    bool decode(const std::vector<std::vector<std::uint8_t>>& segments) {
+        incoming_.resize(segments.size());
+        for (std::size_t i = 0; i < segments.size(); ++i) {
+            std::string why;
+            if (segments[i].empty() ||
+                !pb::decode_index_message(segments[i].data(), segments[i].size(), incoming_[i], why)) {
+                return invalid("segment " + std::to_string(i) + " is not a valid IndexMetadata message" +
+                               (why.empty() ? "" : ": " + why));
+            }
+        }
+        return true;
+    }
+
+    /// validate_segment_metadata, segment by segment.
+    bool check_incoming() {
+        std::set<Uuid> seen;
+        std::set<std::uint32_t> covered;
+        for (const auto& s : incoming_) {
+            if (!check_segment(s, seen, covered)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    bool check_segment(const pb::IndexMetadata& s, std::set<Uuid>& seen, std::set<std::uint32_t>& covered) {
         const auto id = uuid_text(s.uuid);
-        if (s.dataset_version > version) {
+        if (s.dataset_version > version_) {
             return invalid("segment " + id + " was built at future dataset version " +
-                           std::to_string(s.dataset_version) + " (current version " + std::to_string(version) + ")");
+                           std::to_string(s.dataset_version) + " (current version " + std::to_string(version_) + ")");
         }
-        if (s.fields.empty() || s.fields.front() != field->id) {
+        if (s.fields.empty() || s.fields.front() != field_->id) {
             return invalid("segment " + id + " was built for other fields, expected keyed field [" +
-                           std::to_string(field->id) + "]");
+                           std::to_string(field_->id) + "]");
         }
-        if (s.fields != incoming.front().fields) {
-            return invalid("segment " + id + " declares other fields than index '" + name +
+        if (s.fields != first().fields) {
+            return invalid("segment " + id + " declares other fields than index '" + name_ +
                            "'; every segment of one index must declare the same columns");
         }
         if (!seen.insert(s.uuid).second) {
-            return invalid("duplicate segment uuid " + id + " for index '" + name + "'");
+            return invalid("duplicate segment uuid " + id + " for index '" + name_ + "'");
         }
         if (!s.has_fragment_bitmap) {
             return invalid("segment " + id + " is missing fragment coverage");
         }
         for (const auto f : s.fragment_ids) {
             if (!covered.insert(f).second) {
-                return invalid("overlapping fragment coverage in segment set for index '" + name + "'");
+                return invalid("overlapping fragment coverage in segment set for index '" + name_ + "'");
             }
         }
+        return true;
     }
 
-    // Coverage the dataset no longer backs (prune_stale_segment_coverage): a fragment that is gone,
-    // or whose files for the indexed column changed since the segment was built.
-    std::set<std::int32_t> indexed;
-    subtree(manifest, field->id, indexed);
-    std::map<std::uint64_t, const pb::DataFragment*> current;
-    for (const auto& f : manifest.fragments) {
-        current[f.id] = &f;
-    }
-    std::map<std::uint64_t, pb::Manifest> historical;
-    for (auto& s : incoming) {
-        if (s.dataset_version >= version) {
-            continue;
+    /// Coverage the dataset no longer backs (prune_stale_segment_coverage): a fragment that is gone,
+    /// or whose files for the indexed column changed since the segment was built.
+    bool prune_stale() {
+        subtree(manifest_, field_->id, indexed_);
+        for (const auto& f : manifest_.fragments) {
+            current_[f.id] = &f;
         }
-        auto it = historical.find(s.dataset_version);
-        if (it == historical.end()) {
+        for (auto& s : incoming_) {
+            if (s.dataset_version < version_ && !prune(s)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    bool prune(pb::IndexMetadata& s) {
+        auto it = historical_.find(s.dataset_version);
+        if (it == historical_.end()) {
             pb::Manifest old;
             std::string why;
-            if (!load_manifest_version(dataset_path, s.dataset_version, old, why)) {
+            if (!load_manifest_version(path_, s.dataset_version, old, why)) {
                 return invalid("cannot validate segment coverage built at dataset version " +
                                std::to_string(s.dataset_version) + ": " + why);
             }
-            it = historical.emplace(s.dataset_version, std::move(old)).first;
+            it = historical_.emplace(s.dataset_version, std::move(old)).first;
         }
         std::map<std::uint64_t, const pb::DataFragment*> then;
         for (const auto& f : it->second.fragments) {
@@ -285,9 +319,9 @@ bool dataset_commit_index_segments(const std::filesystem::path& dataset_path, co
         std::vector<std::uint32_t> kept;
         for (const auto f : s.fragment_ids) {
             const auto old = then.find(f);
-            const auto now = current.find(f);
-            const bool stale = old != then.end() &&
-                               (now == current.end() || field_files(*old->second, indexed) != field_files(*now->second, indexed));
+            const auto now = current_.find(f);
+            const bool stale = old != then.end() && (now == current_.end() || field_files(*old->second, indexed_) !=
+                                                                                  field_files(*now->second, indexed_));
             if (!stale) {
                 kept.push_back(f);
             }
@@ -295,144 +329,199 @@ bool dataset_commit_index_segments(const std::filesystem::path& dataset_path, co
         if (kept.size() != s.fragment_ids.size()) {
             s.fragment_ids = std::move(kept);
         }
+        return true;
     }
 
-    // The new entries: named `name`, their files as they are on disk, created now.
-    const auto now_ms = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
-                                                       std::chrono::system_clock::now().time_since_epoch())
-                                                       .count());
-    std::vector<pb::IndexMetadata> fresh;
-    std::set<std::uint32_t> incoming_fragments;
-    for (const auto& s : incoming) {
-        if (s.details_type_url.empty()) {
-            return invalid("segment " + uuid_text(s.uuid) + " is missing index details");
+    /// The new entries: named `name`, their files as they are on disk, created now.
+    bool build_fresh() {
+        const auto now_ms = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                                           std::chrono::system_clock::now().time_since_epoch())
+                                                           .count());
+        for (const auto& s : incoming_) {
+            if (s.details_type_url.empty()) {
+                return invalid("segment " + uuid_text(s.uuid) + " is missing index details");
+            }
+            if (s.details_type_url != first().details_type_url) {
+                return invalid("segment set for index '" + name_ + "' mixes incompatible index detail types");
+            }
+            std::vector<pb::IndexMetadata::File> files;
+            if (!list_files(path_ / "_indices" / pb::uuid_string(s.uuid),
+                            ends_with(s.details_type_url, "InvertedIndexDetails"), files) ||
+                files.empty()) {
+                return invalid("segment " + uuid_text(s.uuid) + " has no files under _indices/");
+            }
+            incoming_fragments_.insert(s.fragment_ids.begin(), s.fragment_ids.end());
+            fresh_.push_back(pb::make_index_metadata(s.uuid, s.fields, name_, s.dataset_version, s.fragment_ids,
+                                                     s.details_type_url, s.index_version, now_ms, files,
+                                                     s.details_value));
         }
-        if (s.details_type_url != incoming.front().details_type_url) {
-            return invalid("segment set for index '" + name + "' mixes incompatible index detail types");
-        }
-        std::vector<pb::IndexMetadata::File> files;
-        if (!list_files(dataset_path / "_indices" / pb::uuid_string(s.uuid),
-                        ends_with(s.details_type_url, "InvertedIndexDetails"), files) ||
-            files.empty()) {
-            return invalid("segment " + uuid_text(s.uuid) + " has no files under _indices/");
-        }
-        incoming_fragments.insert(s.fragment_ids.begin(), s.fragment_ids.end());
-        fresh.push_back(pb::make_index_metadata(s.uuid, s.fields, name, s.dataset_version, s.fragment_ids,
-                                                s.details_type_url, s.index_version, now_ms, files, s.details_value));
+        return true;
     }
 
-    // The index already there under this name: what the set replaces and what it keeps.
-    std::vector<const pb::IndexMetadata*> existing;
-    for (const auto& index : manifest.indices) {
-        if (index.name == name && !is_system_index(index)) {
-            existing.push_back(&index);
+    /// The index already there under this name, which must be on the same column.
+    bool find_existing() {
+        for (const auto& index : manifest_.indices) {
+            if (index.name == name_ && !is_system_index(index)) {
+                existing_.push_back(&index);
+            }
         }
-    }
-    for (const auto* index : existing) {
-        if (index->fields.empty() || index->fields.front() != field->id) {
-            return fail(error, kind, SegmentErrorKind::Index,
-                        "Index name '" + name + "' already exists with different fields, please specify a different name");
+        for (const auto* index : existing_) {
+            if (index->fields.empty() || index->fields.front() != field_->id) {
+                return fail(error_, kind_, SegmentErrorKind::Index,
+                            "Index name '" + name_ +
+                                "' already exists with different fields, please specify a different name");
+            }
         }
-    }
-    std::set<std::uint32_t> dataset_fragments;
-    for (const auto& f : manifest.fragments) {
-        dataset_fragments.insert(static_cast<std::uint32_t>(f.id));
-    }
-    std::set<std::uint32_t> missing;
-    std::set_difference(dataset_fragments.begin(), dataset_fragments.end(), incoming_fragments.begin(),
-                        incoming_fragments.end(), std::inserter(missing, missing.begin()));
-    std::optional<std::string> other_type;
-    for (const auto* index : existing) {
-        if (index->details_type_url.empty()) {
-            other_type = "<unknown>";
-        } else if (index->details_type_url != incoming.front().details_type_url) {
-            other_type = index->details_type_url;
+        for (const auto& f : manifest_.fragments) {
+            dataset_fragments_.insert(static_cast<std::uint32_t>(f.id));
         }
+        std::set_difference(dataset_fragments_.begin(), dataset_fragments_.end(), incoming_fragments_.begin(),
+                            incoming_fragments_.end(), std::inserter(missing_, missing_.begin()));
+        return true;
     }
-    if (other_type && !missing.empty()) {
-        return invalid("cannot change index '" + name + "' from type '" + *other_type + "' to type '" +
-                       incoming.front().details_type_url +
-                       "' with partial fragment coverage; incoming segments are missing current fragments " +
-                       fragment_list(missing));
-    }
-    std::set<std::array<std::uint8_t, 16>> removed;
-    std::vector<const pb::IndexMetadata*> retained;
-    for (const auto* index : existing) {
-        if (other_type) {
-            removed.insert(index->uuid);
-            continue;
+
+    /// An index of another type is replaced whole: the set must then cover every fragment.
+    bool check_type_change() {
+        for (const auto* index : existing_) {
+            if (index->details_type_url.empty()) {
+                other_type_ = "<unknown>";
+            } else if (index->details_type_url != first().details_type_url) {
+                other_type_ = index->details_type_url;
+            }
         }
-        if (!index->has_fragment_bitmap) {
-            if (!missing.empty() || incoming_fragments.size() != dataset_fragments.size()) {
-                return invalid("cannot replace legacy index segment " + uuid_text(index->uuid) + " for '" + name +
+        if (other_type_ && !missing_.empty()) {
+            return invalid("cannot change index '" + name_ + "' from type '" + *other_type_ + "' to type '" +
+                           first().details_type_url +
+                           "' with partial fragment coverage; incoming segments are missing current fragments " +
+                           fragment_list(missing_));
+        }
+        return true;
+    }
+
+    /// What the set replaces (removed_) and what it keeps (retained_).
+    bool place_existing() {
+        for (const auto* index : existing_) {
+            if (!place(*index)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    bool place(const pb::IndexMetadata& index) {
+        if (other_type_) {
+            removed_.insert(index.uuid);
+            return true;
+        }
+        if (!index.has_fragment_bitmap) {
+            if (!missing_.empty() || incoming_fragments_.size() != dataset_fragments_.size()) {
+                return invalid("cannot replace legacy index segment " + uuid_text(index.uuid) + " for '" + name_ +
                                "' with partial fragment coverage; rebuild all fragments in one commit");
             }
-            removed.insert(index->uuid);
-            continue;
+            removed_.insert(index.uuid);
+            return true;
         }
         std::set<std::uint32_t> effective;  // the fragments of this version it covers
-        for (const auto f : index->fragment_ids) {
-            if (dataset_fragments.count(f) != 0U) {
+        for (const auto f : index.fragment_ids) {
+            if (dataset_fragments_.count(f) != 0U) {
                 effective.insert(f);
             }
         }
         if (effective.empty()) {
-            removed.insert(index->uuid);
-            continue;
+            removed_.insert(index.uuid);
+            return true;
         }
         std::set<std::uint32_t> uncovered;
-        std::set_difference(effective.begin(), effective.end(), incoming_fragments.begin(), incoming_fragments.end(),
-                            std::inserter(uncovered, uncovered.begin()));
+        std::set_difference(effective.begin(), effective.end(), incoming_fragments_.begin(),
+                            incoming_fragments_.end(), std::inserter(uncovered, uncovered.begin()));
         if (uncovered.size() == effective.size()) {
-            if (index->fields != incoming.front().fields) {
-                return invalid("incoming segments for '" + name + "' declare other fields than retained segment " +
-                               uuid_text(index->uuid) +
-                               "; a logical index cannot mix declarations - rebuild every segment in one commit");
-            }
-            retained.push_back(index);
-            continue;
+            return retain(index);
         }
         if (!uncovered.empty()) {
-            return invalid("incoming segments for '" + name + "' would orphan fragments " + fragment_list(uncovered) +
-                           " from existing segment " + uuid_text(index->uuid));
+            return invalid("incoming segments for '" + name_ + "' would orphan fragments " + fragment_list(uncovered) +
+                           " from existing segment " + uuid_text(index.uuid));
         }
-        removed.insert(index->uuid);
+        removed_.insert(index.uuid);
+        return true;
     }
 
-    // Vector segments that will coexist agree on metric, dimension, sub-index and quantizer.
-    std::optional<VectorShape> first;
-    std::vector<const pb::IndexMetadata*> coexisting = retained;
-    for (const auto& s : incoming) {
-        coexisting.push_back(&s);
-    }
-    for (const auto* index : coexisting) {
-        const auto shape = vector_shape(dataset_path, *index);
-        if (!shape) {
-            continue;
+    /// A segment the set does not touch stays, if it declares the same fields.
+    bool retain(const pb::IndexMetadata& index) {
+        if (index.fields != first().fields) {
+            return invalid("incoming segments for '" + name_ + "' declare other fields than retained segment " +
+                           uuid_text(index.uuid) +
+                           "; a logical index cannot mix declarations - rebuild every segment in one commit");
         }
-        if (!first) {
-            first = shape;
-            continue;
-        }
-        if (shape->metric != first->metric || shape->kind != first->kind ||
-            (shape->dim != 0U && first->dim != 0U && shape->dim != first->dim)) {
-            return invalid("vector segment " + uuid_text(index->uuid) + " of index '" + name +
-                           "' is incompatible with the others: segments must share one distance metric, dimension, "
-                           "sub-index type and quantizer kind");
-        }
+        retained_.push_back(&index);
+        return true;
     }
 
-    manifest.indices.erase(std::remove_if(manifest.indices.begin(), manifest.indices.end(),
-                                          [&](const pb::IndexMetadata& i) { return removed.count(i.uuid) != 0U; }),
-                           manifest.indices.end());
-    for (auto& entry : fresh) {
-        manifest.indices.push_back(std::move(entry));
+    /// Vector segments that will coexist agree on metric, dimension, sub-index and quantizer.
+    bool check_vector_shapes() {
+        std::optional<VectorShape> shape0;
+        std::vector<const pb::IndexMetadata*> coexisting = retained_;
+        for (const auto& s : incoming_) {
+            coexisting.push_back(&s);
+        }
+        for (const auto* index : coexisting) {
+            const auto shape = vector_shape(path_, *index);
+            if (!shape) {
+                continue;
+            }
+            if (!shape0) {
+                shape0 = shape;
+                continue;
+            }
+            if (shape->metric != shape0->metric || shape->kind != shape0->kind ||
+                (shape->dim != 0U && shape0->dim != 0U && shape->dim != shape0->dim)) {
+                return invalid("vector segment " + uuid_text(index->uuid) + " of index '" + name_ +
+                               "' is incompatible with the others: segments must share one distance metric, "
+                               "dimension, sub-index type and quantizer kind");
+            }
+        }
+        return true;
     }
-    if (!commit_next_version(dataset_path, std::move(manifest), new_version, error)) {
-        kind = SegmentErrorKind::Other;
-        return false;
+
+    bool commit(std::uint64_t& new_version) {
+        std::erase_if(manifest_.indices, [&](const pb::IndexMetadata& i) { return removed_.count(i.uuid) != 0U; });
+        for (auto& entry : fresh_) {
+            manifest_.indices.push_back(std::move(entry));
+        }
+        if (!commit_next_version(path_, std::move(manifest_), new_version, error_)) {
+            kind_ = SegmentErrorKind::Other;
+            return false;
+        }
+        return true;
     }
-    return true;
+
+    const std::filesystem::path& path_;
+    const std::string& name_;
+    const std::string& column_;
+    std::string& error_;
+    SegmentErrorKind& kind_;
+    pb::Manifest manifest_;
+    std::uint64_t version_ = 0;
+    const pb::Field* field_ = nullptr;
+    std::vector<pb::IndexMetadata> incoming_;
+    std::set<std::int32_t> indexed_;                                 // the indexed field and its children
+    std::map<std::uint64_t, const pb::DataFragment*> current_;       // this version's fragments by id
+    std::map<std::uint64_t, pb::Manifest> historical_;               // the versions segments were built at
+    std::vector<pb::IndexMetadata> fresh_;
+    std::set<std::uint32_t> incoming_fragments_;
+    std::vector<const pb::IndexMetadata*> existing_;
+    std::set<std::uint32_t> dataset_fragments_;
+    std::set<std::uint32_t> missing_;  // this version's fragments the set does not cover
+    std::optional<std::string> other_type_;
+    std::set<Uuid> removed_;
+    std::vector<const pb::IndexMetadata*> retained_;
+};
+
+}  // namespace
+
+bool dataset_commit_index_segments(const std::filesystem::path& dataset_path, const std::string& name,
+                                   const std::string& column, const std::vector<std::vector<std::uint8_t>>& segments,
+                                   std::uint64_t& new_version, std::string& error, SegmentErrorKind& kind) {
+    return SegmentCommit(dataset_path, name, column, error, kind).run(segments, new_version);
 }
 
 namespace {

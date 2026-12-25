@@ -61,8 +61,12 @@ def test_incompressible_integers_are_not_bitpacked(tmp_path):
     n = 50_000
     table = pa.table({"id": pa.array([random.getrandbits(64) for _ in range(n)], type=pa.uint64())})
 
-    auto = _write(table, tmp_path / "auto.lance")
-    flat = _write(table, tmp_path / "flat.lance", structural_encoding=False)
+    _write(table, tmp_path / "auto.lance")
+    _write(table, tmp_path / "flat.lance", structural_encoding=False)
+    # The data files only: the manifest's size moves by a byte or two from one write to the next (230
+    # or 231 bytes over 12 writes of this table), which once made auto 2 bytes "larger" than flat.
+    auto = _size(tmp_path / "auto.lance" / "data")
+    flat = _size(tmp_path / "flat.lance" / "data")
 
     assert auto <= flat, (
         f"structural encoding made an incompressible column larger: {auto} vs {flat} bytes flat"
