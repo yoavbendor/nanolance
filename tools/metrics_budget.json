@@ -789,10 +789,6 @@
    "lines": 51,
    "cc": 22
   },
-  "src/index/fts/fts_index_build.cpp::create_inverted_index": {
-   "lines": 216,
-   "cc": 65
-  },
   "src/index/fts/fts_index_build.cpp::void": {
    "lines": 73,
    "cc": 18

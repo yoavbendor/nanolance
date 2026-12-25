@@ -31,6 +31,7 @@
 #include <nanoarrow/nanoarrow.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -759,14 +760,9 @@ bool write_metadata(const std::filesystem::path& dir, const fts::AnalyzerParams&
 
 namespace {
 
-bool create_inverted_index(const std::filesystem::path& dataset_path, const std::string& column,
-                           const InvertedIndexOptions& options, const index_build::SegmentTarget* target,
-                           const index_build::InvertedSegmentInputs& inputs, std::uint64_t& new_version,
-                           std::string& error) {
-    error.clear();
-    fts::AnalyzerParams params = options.params;
-
-    // Lance's rules (format.rs, tokenizer.rs): the block sizes, the format versions, their pairs.
+/// Lance's rules (format.rs, tokenizer.rs): the block sizes, the format versions, their pairs. Writes the
+/// resolved format version into `params`.
+bool check_format(fts::AnalyzerParams& params, std::string& error) {
     if (params.block_size != 128U && params.block_size != 256U) {
         error = "FTS inverted index block_size must be one of 128 or 256, got " + std::to_string(params.block_size);
         return false;
@@ -782,97 +778,101 @@ bool create_inverted_index(const std::filesystem::path& dataset_path, const std:
         return false;
     }
     params.format_version = format;
-    fts::Analyzer analyzer;
-    if (!analyzer.init(params, error)) {
-        return false;
-    }
-    pb::Manifest manifest;
-    std::uint64_t version = 0;
-    if (target != nullptr && target->manifest != nullptr) {
-        manifest = *target->manifest;
-        version = target->version;
-    } else if (!load_read_version(dataset_path, options.read_version, manifest, version, error)) {
-        return false;
-    }
-    const bool commit = target == nullptr || target->out == nullptr;
-    AddressToRowId to_row_id;  // stable row ids go into the index, row addresses otherwise
-    if (!AddressToRowId::build(manifest, to_row_id, error)) {
-        return false;
-    }
-    std::vector<std::string> parts;
-    const auto* f = index_location::find_field(manifest, column, parts);
-    if (f == nullptr) {
-        error = column.find('[') != std::string::npos
-                    ? "FTS field path '" + column + "' does not exist in the dataset schema"  // a list element path
-                    : "column '" + column + "' not found";
-        return false;
-    }
-    // A nested column: its documents are the text leaf below the struct fields (parts[1..]); the scan reads
-    // the top-level column, as a scalar index's does.
-    const std::vector<std::string> below(parts.begin() + 1, parts.end());
-    const bool elements = options.granularity == DocGranularity::ListElement;
-    // Lance's default names: the row index is <column>_idx, the list-element one <column>_list_element_idx.
-    const std::string name = options.name.empty() ? column + (elements ? "_list_element_idx" : "_idx") : options.name;
-    const auto existing = std::find_if(manifest.indices.begin(), manifest.indices.end(),
-                                       [&](const pb::IndexMetadata& i) { return i.name == name; });
-    if (commit && existing != manifest.indices.end() && !options.replace) {
-        error = "Index name '" + name + "' already exists, please specify a different name or use replace=True";
-        return false;
+    return true;
+}
+
+/// One INVERTED index build: committed as a new version, or (a segment target with `out`) left as the
+/// manifest entry for the caller. Pylance's stages, each reported to the progress callback: load_data
+/// (the documents, an old segment's first), tokenize_docs (one progress event per fragment, the documents
+/// counted so far), copy_partitions (the partition's files; this build writes one partition),
+/// write_metadata. Each event carries the stage's total, and "complete" the last count. Without a
+/// callback the work and its order are the same.
+class InvertedBuild {
+public:
+    InvertedBuild(const std::filesystem::path& dataset_path, const std::string& column,
+                  const InvertedIndexOptions& options, const index_build::SegmentTarget* target,
+                  const index_build::InvertedSegmentInputs& inputs, std::string& error)
+        : path_(dataset_path), column_(column), options_(options), target_(target), inputs_(inputs), error_(error),
+          progress_(target != nullptr ? target->progress : (options.progress ? &options.progress : nullptr)),
+          commit_(target == nullptr || target->out == nullptr) {}
+
+    bool run(std::uint64_t& new_version) {
+        error_.clear();
+        params_ = options_.params;
+        return check_format(params_, error_) && analyzer_.init(params_, error_) && load() && read_documents() &&
+               tokenize() && write_files() && finish(new_version);
     }
 
-    // The documents.
-    LanceScanRequest request;
-    request.has_version = true;
-    request.version = version;
-    const std::vector<std::string> columns = {parts.front()};
-    request.columns = &columns;
-    request.with_row_address = true;
-    request.fragment_ids = target != nullptr ? target->fragments : nullptr;
-    const auto is_text = [&](const ArrowSchema& schema) {
-        std::vector<std::size_t> path;
-        const ArrowSchema* text = schema.n_children == 2 && fts::text_child_path(schema.children[0], below, path)
-                                      ? fts::text_schema_at(schema.children[0], path)
-                                      : nullptr;
-        if (fts::text_schema_kind(text) == fts::TextColumn::kNone) {
-            error = "an INVERTED index needs a string column or a list of strings column; " + column + " is not one";
+private:
+    void report(int event, const char* stage, std::uint64_t total, const char* unit, std::uint64_t completed) const {
+        if (progress_ != nullptr) {
+            (*progress_)(event, stage, total, unit, completed);
+        }
+    }
+
+    /// The version to index, its row ids, the column, and the index's name (refused if taken, unless replaced).
+    bool load() {
+        if (target_ != nullptr && target_->manifest != nullptr) {
+            manifest_ = *target_->manifest;
+            version_ = target_->version;
+        } else if (!load_read_version(path_, options_.read_version, manifest_, version_, error_)) {
             return false;
         }
-        if (elements && fts::text_schema_kind(text) != fts::TextColumn::kStringList) {
-            error = "Invalid user input: FTS field path '" + column + "' has no List layer and cannot use ListElement document granularity";
+        if (!AddressToRowId::build(manifest_, to_row_id_, error_)) {  // stable row ids go into the index
+            return false;
+        }
+        std::vector<std::string> parts;
+        field_ = index_location::find_field(manifest_, column_, parts);
+        if (field_ == nullptr) {
+            error_ = column_.find('[') != std::string::npos
+                         ? "FTS field path '" + column_ + "' does not exist in the dataset schema"  // a list element path
+                         : "column '" + column_ + "' not found";
+            return false;
+        }
+        // A nested column: its documents are the text leaf below the struct fields (parts[1..]); the scan
+        // reads the top-level column, as a scalar index's does.
+        top_ = parts.front();
+        below_.assign(parts.begin() + 1, parts.end());
+        elements_ = options_.granularity == DocGranularity::ListElement;
+        // Lance's default names: the row index is <column>_idx, the list-element one <column>_list_element_idx.
+        name_ = options_.name.empty() ? column_ + (elements_ ? "_list_element_idx" : "_idx") : options_.name;
+        existing_ = std::any_of(manifest_.indices.begin(), manifest_.indices.end(),
+                                [&](const pb::IndexMetadata& i) { return i.name == name_; });
+        if (commit_ && existing_ && !options_.replace) {
+            error_ = "Index name '" + name_ + "' already exists, please specify a different name or use replace=True";
             return false;
         }
         return true;
-    };
-    Built built;
-    built.elements = elements;
-    built.with_positions = params.with_position;
-    built.format_version = format;
-    built.block_size = params.block_size;
-    // Pylance's stages: load_data (the documents, an old segment's first), tokenize_docs (one progress
-    // event per batch, the documents counted so far), copy_partitions (the partition's files; this build
-    // writes one partition), write_metadata. Each event carries the stage's total, and "complete" the last
-    // count. Without a callback the work and its order are the same.
-    const index_build::Progress* progress = target != nullptr ? target->progress : (options.progress ? &options.progress : nullptr);
-    const auto report = [&](int event, const char* name, std::uint64_t total, const char* unit, std::uint64_t completed) {
-        if (progress != nullptr) {
-            (*progress)(event, name, total, unit, completed);
+    }
+
+    /// The documents: an old segment's rows by address (deleted or not), then the scan of the fragments.
+    bool read_documents() {
+        request_.has_version = true;
+        request_.version = version_;
+        columns_ = {top_};
+        request_.columns = &columns_;
+        request_.with_row_address = true;
+        request_.fragment_ids = target_ != nullptr ? target_->fragments : nullptr;
+        old_rows_ = inputs_.rows != nullptr && !inputs_.rows->empty();
+        scan_ = request_.fragment_ids == nullptr || !request_.fragment_ids->empty();
+        report(0, "load_data", 0, "rows", 0);
+        if (old_rows_ && !take_old_rows()) {
+            return false;
         }
-    };
-    const bool old_rows = inputs.rows != nullptr && !inputs.rows->empty();
-    const bool scan = request.fragment_ids == nullptr || !request.fragment_ids->empty();
-    OwnedSchema taken;
-    arrow_owned::OwnedBatches rows;
-    OwnedSchema scanned;
-    arrow_owned::OwnedBatches batches;
-    report(0, "load_data", 0, "rows", 0);
-    if (old_rows) {
-        // An old segment's documents first, deleted or not.
-        LanceScanRequest by_address = request;
+        if (scan_ && !lance_dataset_scan_core(path_, request_, scanned_.s, batches_.v, error_)) {
+            return false;
+        }
+        report(2, "load_data", 0, "rows", 0);
+        return true;
+    }
+
+    bool take_old_rows() {
+        LanceScanRequest by_address = request_;
         by_address.fragment_ids = nullptr;
-        std::vector<std::uint64_t> addresses = *inputs.rows;
-        if (to_row_id.stable()) {  // the old segment's rows are ids
+        std::vector<std::uint64_t> addresses = *inputs_.rows;
+        if (to_row_id_.stable()) {  // the old segment's rows are ids
             RowIdToAddress resolver;
-            if (!RowIdToAddress::build(dataset_path, manifest, resolver, error)) {
+            if (!RowIdToAddress::build(path_, manifest_, resolver, error_)) {
                 return false;
             }
             for (auto& row : addresses) {
@@ -882,101 +882,168 @@ bool create_inverted_index(const std::filesystem::path& dataset_path, const std:
             }
             addresses.erase(std::remove(addresses.begin(), addresses.end(), UINT64_MAX), addresses.end());
         }
-        if (!lance_dataset_take_rows(dataset_path, by_address, addresses, taken.s, rows.v, error)) {
+        return lance_dataset_take_rows(path_, by_address, addresses, taken_.s, rows_.v, error_);
+    }
+
+    /// The column read is text (a string or a list of strings), and a list for list-element documents.
+    bool is_text(const ArrowSchema& schema) {
+        std::vector<std::size_t> path;
+        const ArrowSchema* text = schema.n_children == 2 && fts::text_child_path(schema.children[0], below_, path)
+                                      ? fts::text_schema_at(schema.children[0], path)
+                                      : nullptr;
+        if (fts::text_schema_kind(text) == fts::TextColumn::kNone) {
+            error_ = "an INVERTED index needs a string column or a list of strings column; " + column_ + " is not one";
             return false;
         }
-    }
-    if (scan && !lance_dataset_scan_core(dataset_path, request, scanned.s, batches.v, error)) {
-        return false;
-    }
-    report(2, "load_data", 0, "rows", 0);
-
-    // One progress event per fragment (the documents counted so far), as pylance reports: not per batch,
-    // whose size depends on how the scan was cut.
-    std::uint64_t tokenized = 0;
-    std::optional<std::uint64_t> current_fragment;
-    const std::function<void(std::size_t, std::uint64_t)> counted = [&](std::size_t rows_done, std::uint64_t fragment) {
-        if (current_fragment && *current_fragment != fragment) {
-            report(1, "tokenize_docs", 0, "rows", tokenized);
+        if (elements_ && fts::text_schema_kind(text) != fts::TextColumn::kStringList) {
+            error_ = "Invalid user input: FTS field path '" + column_ +
+                     "' has no List layer and cannot use ListElement document granularity";
+            return false;
         }
-        current_fragment = fragment;
-        tokenized += rows_done;
-    };
-    const std::function<void(std::size_t, std::uint64_t)>* counted_ptr = progress != nullptr ? &counted : nullptr;
-    report(0, "tokenize_docs", 0, "rows", 0);
-    if (old_rows && (!is_text(taken.s) || !add_documents(taken.s, rows.v, analyzer, to_row_id, built, below, error, counted_ptr))) {
-        return false;
-    }
-    if (scan && (!is_text(scanned.s) || !add_documents(scanned.s, batches.v, analyzer, to_row_id, built, below, error, counted_ptr))) {
-        return false;
-    }
-    if (current_fragment) {
-        report(1, "tokenize_docs", 0, "rows", tokenized);
-    }
-    report(2, "tokenize_docs", 0, "rows", tokenized);
-
-    // The files: the partition's (copy_partitions), then the metadata (write_metadata).
-    const auto uuid = target != nullptr && target->uuid != nullptr ? *target->uuid : new_uuid();
-    const auto dir = dataset_path / "_indices" / pb::uuid_string(uuid);
-    if (!index_location::create_index_dir(dir, error)) {
-        return false;
-    }
-    std::vector<WrittenFile> files;
-    report(0, "copy_partitions", 1, "partitions", 0);
-    if (!(write_postings(dir, built, files, error) && write_tokens(dir, built, files, error) &&
-          write_docs(dir, built, files, error))) {
-        index_location::remove_index_dir(dir);
-        return false;
-    }
-    report(1, "copy_partitions", 1, "partitions", 1);
-    report(2, "copy_partitions", 1, "partitions", 1);
-
-    report(0, "write_metadata", 1, "files", 0);
-    if (!write_metadata(dir, params, files, error)) {
-        index_location::remove_index_dir(dir);
-        return false;
-    }
-    report(1, "write_metadata", 1, "files", 1);
-    report(2, "write_metadata", 1, "files", 1);
-
-    // The manifest entry.
-    std::vector<std::uint32_t> fragment_ids;
-    if (target != nullptr && (target->coverage != nullptr || target->fragments != nullptr)) {
-        for (const auto id : target->coverage != nullptr ? *target->coverage : *target->fragments) {
-            fragment_ids.push_back(static_cast<std::uint32_t>(id));
-        }
-    } else {
-        for (const auto& frag : manifest.fragments) {
-            fragment_ids.push_back(static_cast<std::uint32_t>(frag.id));
-        }
-    }
-    std::sort(fragment_ids.begin(), fragment_ids.end());
-    std::vector<pb::IndexMetadata::File> index_files_list;
-    for (const auto& file : files) {
-        index_files_list.push_back({file.name, file.size});
-    }
-    const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(
-                         std::chrono::system_clock::now().time_since_epoch())
-                         .count();
-    auto entry = pb::make_index_metadata(uuid, {f->id}, name, version, fragment_ids,
-                                                       "/lance.table.InvertedIndexDetails", format,
-                                                       static_cast<std::uint64_t>(now), index_files_list,
-                                                       index_details(params, options.granularity));
-    if (!commit) {
-        *target->out = std::move(entry);
         return true;
     }
-    if (existing != manifest.indices.end()) {
-        manifest.indices.erase(std::remove_if(manifest.indices.begin(), manifest.indices.end(),
-                                              [&](const pb::IndexMetadata& i) { return i.name == name; }),
-                               manifest.indices.end());
+
+    /// Every document through the analyzer, one progress event per fragment (the documents counted so
+    /// far), as pylance reports: not per batch, whose size depends on how the scan was cut.
+    bool tokenize() {
+        built_.elements = elements_;
+        built_.with_positions = params_.with_position;
+        built_.format_version = params_.format_version;
+        built_.block_size = params_.block_size;
+        std::uint64_t tokenized = 0;
+        std::optional<std::uint64_t> current_fragment;
+        const std::function<void(std::size_t, std::uint64_t)> counted = [&](std::size_t rows_done,
+                                                                            std::uint64_t fragment) {
+            if (current_fragment && *current_fragment != fragment) {
+                report(1, "tokenize_docs", 0, "rows", tokenized);
+            }
+            current_fragment = fragment;
+            tokenized += rows_done;
+        };
+        const auto* counted_ptr = progress_ != nullptr ? &counted : nullptr;
+        report(0, "tokenize_docs", 0, "rows", 0);
+        if (old_rows_ && (!is_text(taken_.s) ||
+                          !add_documents(taken_.s, rows_.v, analyzer_, to_row_id_, built_, below_, error_, counted_ptr))) {
+            return false;
+        }
+        if (scan_ && (!is_text(scanned_.s) || !add_documents(scanned_.s, batches_.v, analyzer_, to_row_id_, built_,
+                                                             below_, error_, counted_ptr))) {
+            return false;
+        }
+        if (current_fragment) {
+            report(1, "tokenize_docs", 0, "rows", tokenized);
+        }
+        report(2, "tokenize_docs", 0, "rows", tokenized);
+        return true;
     }
-    manifest.indices.push_back(std::move(entry));
-    if (!commit_next_version(dataset_path, std::move(manifest), new_version, error)) {
-        index_location::remove_index_dir(dir);
-        return false;
+
+    /// The files: the partition's (copy_partitions), then the metadata (write_metadata).
+    bool write_files() {
+        uuid_ = target_ != nullptr && target_->uuid != nullptr ? *target_->uuid : new_uuid();
+        dir_ = path_ / "_indices" / pb::uuid_string(uuid_);
+        if (!index_location::create_index_dir(dir_, error_)) {
+            return false;
+        }
+        report(0, "copy_partitions", 1, "partitions", 0);
+        if (!(write_postings(dir_, built_, files_, error_) && write_tokens(dir_, built_, files_, error_) &&
+              write_docs(dir_, built_, files_, error_))) {
+            index_location::remove_index_dir(dir_);
+            return false;
+        }
+        report(1, "copy_partitions", 1, "partitions", 1);
+        report(2, "copy_partitions", 1, "partitions", 1);
+        report(0, "write_metadata", 1, "files", 0);
+        if (!write_metadata(dir_, params_, files_, error_)) {
+            index_location::remove_index_dir(dir_);
+            return false;
+        }
+        report(1, "write_metadata", 1, "files", 1);
+        report(2, "write_metadata", 1, "files", 1);
+        return true;
     }
-    return true;
+
+    /// The manifest entry: the fragments it covers (the target's, or every fragment), its files, now.
+    pb::IndexMetadata entry() const {
+        std::vector<std::uint32_t> fragment_ids;
+        if (target_ != nullptr && (target_->coverage != nullptr || target_->fragments != nullptr)) {
+            for (const auto id : target_->coverage != nullptr ? *target_->coverage : *target_->fragments) {
+                fragment_ids.push_back(static_cast<std::uint32_t>(id));
+            }
+        } else {
+            for (const auto& frag : manifest_.fragments) {
+                fragment_ids.push_back(static_cast<std::uint32_t>(frag.id));
+            }
+        }
+        std::sort(fragment_ids.begin(), fragment_ids.end());
+        std::vector<pb::IndexMetadata::File> index_files_list;
+        for (const auto& file : files_) {
+            index_files_list.push_back({file.name, file.size});
+        }
+        const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(
+                             std::chrono::system_clock::now().time_since_epoch())
+                             .count();
+        return pb::make_index_metadata(uuid_, {field_->id}, name_, version_, fragment_ids,
+                                       "/lance.table.InvertedIndexDetails", params_.format_version,
+                                       static_cast<std::uint64_t>(now), index_files_list,
+                                       index_details(params_, options_.granularity));
+    }
+
+    /// The entry handed back, or committed in place of any index of the same name.
+    bool finish(std::uint64_t& new_version) {
+        auto made = entry();
+        if (!commit_) {
+            *target_->out = std::move(made);
+            return true;
+        }
+        if (existing_) {
+            std::erase_if(manifest_.indices, [&](const pb::IndexMetadata& i) { return i.name == name_; });
+        }
+        manifest_.indices.push_back(std::move(made));
+        if (!commit_next_version(path_, std::move(manifest_), new_version, error_)) {
+            index_location::remove_index_dir(dir_);
+            return false;
+        }
+        return true;
+    }
+
+    const std::filesystem::path& path_;
+    const std::string& column_;
+    const InvertedIndexOptions& options_;
+    const index_build::SegmentTarget* target_;
+    const index_build::InvertedSegmentInputs& inputs_;
+    std::string& error_;
+    const index_build::Progress* progress_;
+    const bool commit_;
+    fts::AnalyzerParams params_;
+    fts::Analyzer analyzer_;
+    pb::Manifest manifest_;
+    std::uint64_t version_ = 0;
+    AddressToRowId to_row_id_;
+    const pb::Field* field_ = nullptr;
+    std::string top_;                 // the top-level column the scan reads
+    std::vector<std::string> below_;  // the path to the text below it
+    bool elements_ = false;           // one document per list element
+    std::string name_;
+    bool existing_ = false;  // an index of this name is there
+    LanceScanRequest request_;
+    std::vector<std::string> columns_;
+    bool old_rows_ = false;
+    bool scan_ = false;
+    OwnedSchema taken_;
+    arrow_owned::OwnedBatches rows_;
+    OwnedSchema scanned_;
+    arrow_owned::OwnedBatches batches_;
+    Built built_;
+    std::array<std::uint8_t, 16> uuid_{};
+    std::filesystem::path dir_;
+    std::vector<WrittenFile> files_;
+};
+
+bool create_inverted_index(const std::filesystem::path& dataset_path, const std::string& column,
+                           const InvertedIndexOptions& options, const index_build::SegmentTarget* target,
+                           const index_build::InvertedSegmentInputs& inputs, std::uint64_t& new_version,
+                           std::string& error) {
+    return InvertedBuild(dataset_path, column, options, target, inputs, error).run(new_version);
 }
 
 }  // namespace

@@ -399,6 +399,21 @@ Progress:
   against new. Breaking steps: 37 mutations, 35 change results (one by a crash); of the two left,
   one cannot change anything and one needs a new data file holding a tombstoned field. Off the read
   path. Budget 319 → 318.
+- [x] 2026-12-25 `create_inverted_index` (`src/index/fts/fts_index_build.cpp`, 216 lines): an INVERTED
+  index build, as a class whose `run` is pylance's stages in order -- the format checks, loading the
+  version and the column (and refusing a taken name), reading the documents (an old segment's by
+  address, then the scan), tokenizing (one progress event per fragment), writing the partition's
+  files and the metadata, then the manifest entry, handed back for a segment or committed. Same
+  output: 168 builds (20 analyzer settings over string, large string, list, struct-nested,
+  non-text, missing and list-element-path columns; row and list-element documents; settings the
+  Python layer refuses first, sent to the native call; given, taken and replaced names; deletions;
+  an old version; an emptied table; uncommitted segments over chosen, unordered and no fragments
+  and with a given uuid; optimize merging new rows into a segment, with deletions and with
+  retrain; each with and without stable row ids), with the error, the progress events, every index
+  entry and file and full-text answers with scores identical, old against new. Breaking steps: 35
+  mutations, 32 change results (three by a crash); the other three cannot be reached from a public
+  call (an old segment's rows under stable row ids, a scan of no fragments, a segment's own
+  manifest, which is the latest). Off the read path. Budget 318 → 317.
 
 ## Phase 4: examples that check themselves
 
