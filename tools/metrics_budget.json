@@ -1213,14 +1213,6 @@
    "lines": 69,
    "cc": 15
   },
-  "src/table/deletion_vector.cpp::parse_arrow_ipc_uint32_column": {
-   "lines": 215,
-   "cc": 47
-  },
-  "src/table/deletion_vector.cpp::parse_roaring_bitmap": {
-   "lines": 212,
-   "cc": 37
-  },
   "src/table/deletion_vector.cpp::write_deletion_file": {
    "lines": 102,
    "cc": 19

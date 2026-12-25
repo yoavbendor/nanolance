@@ -431,6 +431,20 @@ Progress:
   structured timestamp, duration, decimal and fixed-width forms -- 2,374,517 inputs, the type, the
   support flag and the refusal identical, old against new. Breaking steps: 14 mutations, every one
   changes results. Called once per field, not per row. Budget 316 → 315.
+- [x] 2026-12-25 `parse_arrow_ipc_uint32_column` (215 lines) and `parse_roaring_bitmap` (212 lines)
+  (`src/table/deletion_vector.cpp`): the two deletion-file formats. The Arrow IPC parser is now its
+  steps -- skipping to the first message, reading a message header, then the record batch's rows,
+  compression and values buffer; the roaring parser a reader class with one method per part
+  (header, descriptors, offsets, the declared-total budget, then run, bitmap and array containers).
+  Same output: 134 deletion files (both writers' Arrow and roaring files from 12 delete shapes on
+  small and large fragments, the tx datasets' files, the fuzz corpus, and crafted roaring bitmaps
+  with every container type, run and no-run cookies, and 3 to 40 containers), every truncation of
+  those up to 4 KiB and 400 byte changes of each, through both parsers under five value caps:
+  1,077,390 cases, the result, the error and the values identical, old against new. Breaking steps:
+  33 mutations, 31 change results (one by a hang, three by a crash); the two left are per-container
+  budget checks that the declared-total check before them already covers. On the read path, once
+  per deletion file: 2.1% fewer instructions than before on the real files (callgrind). Budget
+  315 → 313.
 
 ## Phase 4: examples that check themselves
 
