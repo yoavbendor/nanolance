@@ -101,15 +101,25 @@ jobs:
       # whole bench. Only a run with the index gate builds it. rust-cache keeps both the crate sources
       # (~/.cargo) and target/: caching target/ alone made cargo download the crates again, see newer
       # files and rebuild everything (6-10 minutes on every run).
-      - name: Cache the Rust Lance driver
+      # The finished binary, keyed on the driver's own source: linking it against the lance crate (thin LTO)
+      # takes about six minutes even with every dependency cached, and the driver rarely changes.
+      - name: Cache the built Rust Lance driver
+        id: rsbin
         if: ${{ steps.scope.outputs.perf == 'true' }}
+        uses: actions/cache@v4
+        with:
+          path: tools/lance_rs_bench/target/release/lance_rs_bench
+          key: lance-rs-bench-bin-${{ runner.os }}-${{ hashFiles('tools/lance_rs_bench/Cargo.toml', 'tools/lance_rs_bench/Cargo.lock', 'tools/lance_rs_bench/src/**') }}
+
+      - name: Cache the Rust Lance driver
+        if: ${{ steps.scope.outputs.perf == 'true' && steps.rsbin.outputs.cache-hit != 'true' }}
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: tools/lance_rs_bench -> target
           cache-on-failure: true
 
       - name: Build the Rust Lance driver
-        if: ${{ steps.scope.outputs.perf == 'true' }}
+        if: ${{ steps.scope.outputs.perf == 'true' && steps.rsbin.outputs.cache-hit != 'true' }}
         run: |
           # The lance crate's build scripts compile .proto files with protoc. protoc finds the well-known
           # types (google/protobuf/empty.proto and friends) only under /usr/include, which the

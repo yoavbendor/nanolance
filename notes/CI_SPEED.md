@@ -21,6 +21,11 @@ The same tests ran: pytest 4906 passed / 547 skipped before and after; ASan 151 
 targets for their full time; the interop suites' counts unchanged. A PR now waits about **10 minutes** where
 it waited 30. Caches are per branch with main as the fallback, so a branch's first run uses main's caches.
 
+Nightly-length runs, started by hand (fuzz_scale 7; linux-bench with the gate): memory safety 36 min (each
+fuzz target 7-21 min, all eight passed), linux-bench 26 min, of which 6 min linked the Rust driver though
+every dependency came from cache; the built driver is now cached by its source, so a gate run builds it
+only when it changes.
+
 The first runs on a branch with no cache, and the first run on main after this change, were slower (the
 Rust driver's first build with rust-cache took 21 minutes, once).
 
