@@ -1291,7 +1291,8 @@ bitpack/RLE/dict-RLE/constant/plain per column):</p>
 </code></pre></div></li>
 <li><strong>A fuzzer per parser, not just per entry point.</strong> <code>fuzz_decode</code> stops at the data file's footer
   and column metadata, so each format reached only <em>after</em> that point needs its own target, and CI
-  runs all seven on every push (<a href="https://github.com/yoavbendor/nanolance/blob/main/.github/workflows/memory-safety.yml"><code>.github/workflows/memory-safety.yml</code></a>):</li>
+  runs every target on each push that changes the library, side by side, for one to three minutes each,
+  and nightly for seven times as long (<code>tools/ci_fuzz.sh</code>) (<a href="https://github.com/yoavbendor/nanolance/blob/main/.github/workflows/memory-safety.yml"><code>.github/workflows/memory-safety.yml</code></a>):</li>
 </ul>
 <table>
 <thead>

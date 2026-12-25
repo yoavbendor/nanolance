@@ -922,6 +922,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#when-the-index-gate-runs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        When the index gate runs
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#skipping" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1063,6 +1074,13 @@ runs.</p>
 Rust build (cached by its lockfile). Full scale (<code>--rows 5000000</code> and the defaults in each script) takes longer.</p>
 <p>Not covered by the gate, though measured in the repo: the full-scale runs, the multimodal benchmark, the
 COCO and Speech Commands runs, memory footprint, and the pylance and Rust suites (tested for correctness by their own jobs).</p>
+<h2 id="when-the-index-gate-runs">When the index gate runs<a class="headerlink" href="#when-the-index-gate-runs" title="Permanent link">&para;</a></h2>
+<p>The matrix gate runs on every push. The index gate (about 18 minutes, and a Rust build) runs on every push
+to main, nightly on main, on a manual run, and on a branch push that changes what it measures: the index
+code (<code>src/index/</code>, the index headers), the two drivers (<code>tools/nlbench_index.cpp</code>, <code>tools/lance_rs_bench/</code>),
+the benchmark scripts, the gate, its baselines or the workflow. To run it on any other branch push, add the
+<code>full-ci</code> label to its pull request (then push again or re-run the job) or put <code>[full-ci]</code> in the commit
+message. <code>tools/ci_perf_scope.sh</code> makes the decision and the job's log says why.</p>
 <h2 id="skipping">Skipping<a class="headerlink" href="#skipping" title="Permanent link">&para;</a></h2>
 <p>When time is pressing, the gate's cost can be dropped:</p>
 <ul>
