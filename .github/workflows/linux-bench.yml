@@ -363,9 +363,19 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add bench/linux-ci-results.md
-          git commit -m "ci: linux benchmark + profile results [skip ci]" || { echo "no changes"; exit 0; }
-          git push
+          # main can move during the ~20 minute run (another PR merged): put the one results file on the
+          # latest main and push again. Fetching main itself, not rebasing, works in the shallow checkout.
+          cp bench/linux-ci-results.md "$RUNNER_TEMP/linux-ci-results.md"
+          for attempt in 1 2 3 4; do
+            git fetch -q --depth=1 origin main
+            git reset -q --hard FETCH_HEAD
+            cp "$RUNNER_TEMP/linux-ci-results.md" bench/linux-ci-results.md
+            git add bench/linux-ci-results.md
+            git commit -q -m "ci: linux benchmark + profile results [skip ci]" || { echo "no changes"; exit 0; }
+            git push origin HEAD:main && exit 0
+            sleep $((attempt * 10))
+          done
+          exit 1
 
   # Publishes the run to the gh-pages site (bench/), where the results are read when wanted and the README
   # summary image is served from. Runs one at a time across all branches (the concurrency group), so pushes to
