@@ -233,10 +233,6 @@
    "lines": 92,
    "cc": 28
   },
-  "src/dataset/index_segments.cpp::dataset_commit_index_segments": {
-   "lines": 238,
-   "cc": 64
-  },
   "src/dataset/index_segments.cpp::dataset_merge_index_segments": {
    "lines": 180,
    "cc": 56
