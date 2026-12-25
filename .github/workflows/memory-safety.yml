@@ -124,14 +124,8 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-
-      # Sanitized builds link 400+ static test executables with debug info, which fills the runner's
-      # ~14 GB free disk ("No space left on device" at link time). Drop preinstalled SDKs this job
-      # never uses (about 20 GB).
-      - name: Free disk space
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-          df -h /
+      # No disk cleanup here: this job builds the fuzzers and the seed tools, not the 400+ sanitized test
+      # executables the job above has to make room for (the cleanup took two minutes).
 
       - name: Install toolchain
         timeout-minutes: 15
