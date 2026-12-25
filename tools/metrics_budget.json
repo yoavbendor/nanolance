@@ -201,10 +201,6 @@
    "lines": 52,
    "cc": 19
   },
-  "src/dataset/dataset_ops.cpp::merge_insert_once": {
-   "lines": 263,
-   "cc": 70
-  },
   "src/dataset/dataset_ops.cpp::plan_bins": {
    "lines": 121,
    "cc": 38
@@ -1102,8 +1098,8 @@
    "cc": 69
   },
   "src/io/external_blob.cpp::fetch_external_blob": {
-   "lines": 94,
-   "cc": 20
+   "lines": 68,
+   "cc": 19
   },
   "src/scan/lance_table_reader.cpp::append_blob_v2_row": {
    "lines": 118,

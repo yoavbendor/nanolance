@@ -1083,191 +1083,224 @@ bool update_if_passes(const std::filesystem::path& dataset_path, std::uint64_t v
     return true;
 }
 
-}  // namespace
+/// One attempt of a merge insert over one read version, as named steps: read the dataset's schema,
+/// the source and its keys, the dataset's keys and row addresses, the UPDATE_IF condition, then
+/// which source rows are written and which dataset rows go, the rows no source row matched, and
+/// the commit (or, uncommitted, the transaction).
+class MergeInsertOnce {
+public:
+    using WM = MergeInsertSpec::WhenMatched;
 
-bool merge_insert_once(const std::filesystem::path& dataset_path, const MergeInsertSpec& spec,
-                       ArrowArrayStream& source, MergeInsertStats& stats, std::uint64_t& new_version,
-                       std::string& error, ReadVersion read_version) {
-    struct Release {
-        ArrowArrayStream* s;
-        ~Release() {
-            if (s->release != nullptr) {
-                s->release(s);
+    MergeInsertOnce(const std::filesystem::path& dataset_path, const MergeInsertSpec& spec, ArrowArrayStream& source,
+                    MergeInsertStats& stats, std::string& error)
+        : path_(dataset_path), spec_(spec), source_(source), stats_(stats), error_(error) {}
+    MergeInsertOnce(const MergeInsertOnce&) = delete;
+    MergeInsertOnce& operator=(const MergeInsertOnce&) = delete;
+    ~MergeInsertOnce() {
+        if (source_.release != nullptr) {
+            source_.release(&source_);
+        }
+    }
+
+    bool run(std::uint64_t& new_version, ReadVersion read_version) {
+        error_.clear();
+        stats_ = {};
+        if (spec_.on.empty()) {
+            error_ = "merge insert needs at least one key column";
+            return false;
+        }
+        if (!load_read_version(path_, read_version, manifest_, version_, error_)) {
+            return false;
+        }
+        stable_ = is_stable(manifest_);
+        if (!read_target_schema() || !read_source() || !read_target_keys()) {
+            return false;
+        }
+        if (spec_.when_matched == WM::UpdateIf && !update_if_conditions()) {
+            return false;
+        }
+        for (std::size_t sb = 0; sb < source_batches_.size(); ++sb) {
+            if (!merge_source_batch(sb)) {
+                return false;
             }
         }
-    } release_source{&source};
-    error.clear();
-    stats = {};
-    if (spec.on.empty()) {
-        error = "merge insert needs at least one key column";
-        return false;
-    }
-    pb::Manifest manifest;
-    std::uint64_t version = 0;
-    if (!load_read_version(dataset_path, read_version, manifest, version, error)) {
-        return false;
-    }
-    const bool stable = is_stable(manifest);
-    // The dataset's schema, to put the source's columns in its order.
-    OwnedSchema target_schema;
-    {
-        LanceScanRequest request;
-        request.has_version = true;
-        request.version = version;
-        if (!lance_dataset_schema(dataset_path, request, target_schema.s, error)) {
+        if (spec_.when_not_matched_by_source_delete && !delete_unmatched_by_source()) {
             return false;
         }
-    }
-    // The source, whole.
-    OwnedSchema source_schema;
-    if (source.get_schema(&source, &source_schema.s) != 0) {
-        error = "failed to read the source's schema";
-        return false;
-    }
-    std::vector<int64_t> order;  // source column for each dataset column
-    for (int64_t i = 0; i < target_schema.s.n_children; ++i) {
-        const auto k = child_index(source_schema.s, target_schema.s.children[i]->name);
-        if (k < 0) {
-            error = std::string("the source has no column '") + target_schema.s.children[i]->name + "'";
-            return false;
-        }
-        order.push_back(k);
-    }
-    if (source_schema.s.n_children != target_schema.s.n_children) {
-        error = "the source's columns are not the dataset's";
-        return false;
-    }
-    std::vector<std::shared_ptr<SharedBatch>> source_batches;
-    for (;;) {
-        ArrowArray b{};
-        if (source.get_next(&source, &b) != 0) {
-            const char* why = source.get_last_error != nullptr ? source.get_last_error(&source) : nullptr;
-            error = std::string("reading the source failed") + (why != nullptr ? std::string(": ") + why : "");
-            return false;
-        }
-        if (b.release == nullptr) {
-            break;
-        }
-        source_batches.push_back(std::make_shared<SharedBatch>(std::move(b)));
-    }
-    std::vector<int64_t> source_keys;
-    for (const auto& k : spec.on) {
-        const auto index = child_index(source_schema.s, k);
-        if (index < 0) {
-            error = "the source has no key column '" + k + "'";
-            return false;
-        }
-        source_keys.push_back(index);
+        return finish(new_version);
     }
 
-    // The dataset's keys and row addresses.
-    std::unordered_map<std::string, std::uint64_t> target;
-    std::vector<std::uint64_t> all_targets;
-    {
+private:
+    /// The dataset's schema, to put the source's columns in its order.
+    bool read_target_schema() {
         LanceScanRequest request;
         request.has_version = true;
-        request.version = version;
-        request.columns = &spec.on;
+        request.version = version_;
+        return lance_dataset_schema(path_, request, target_schema_.s, error_);
+    }
+
+    /// The source, whole: its schema, its columns in the dataset's order, its batches and its keys.
+    bool read_source() {
+        if (source_.get_schema(&source_, &source_schema_.s) != 0) {
+            error_ = "failed to read the source's schema";
+            return false;
+        }
+        for (int64_t i = 0; i < target_schema_.s.n_children; ++i) {
+            const auto k = child_index(source_schema_.s, target_schema_.s.children[i]->name);
+            if (k < 0) {
+                error_ = std::string("the source has no column '") + target_schema_.s.children[i]->name + "'";
+                return false;
+            }
+            order_.push_back(k);
+        }
+        if (source_schema_.s.n_children != target_schema_.s.n_children) {
+            error_ = "the source's columns are not the dataset's";
+            return false;
+        }
+        return read_source_batches() && find_source_keys();
+    }
+
+    bool read_source_batches() {
+        for (;;) {
+            ArrowArray b{};
+            if (source_.get_next(&source_, &b) != 0) {
+                const char* why = source_.get_last_error != nullptr ? source_.get_last_error(&source_) : nullptr;
+                error_ = std::string("reading the source failed") + (why != nullptr ? std::string(": ") + why : "");
+                return false;
+            }
+            if (b.release == nullptr) {
+                return true;
+            }
+            source_batches_.push_back(std::make_shared<SharedBatch>(std::move(b)));
+        }
+    }
+
+    bool find_source_keys() {
+        for (const auto& k : spec_.on) {
+            const auto index = child_index(source_schema_.s, k);
+            if (index < 0) {
+                error_ = "the source has no key column '" + k + "'";
+                return false;
+            }
+            source_keys_.push_back(index);
+        }
+        return true;
+    }
+
+    /// The dataset's keys and row addresses.
+    bool read_target_keys() {
+        LanceScanRequest request;
+        request.has_version = true;
+        request.version = version_;
+        request.columns = &spec_.on;
         request.with_row_address = true;
         OwnedSchema schema;
         OwnedBatches batches;
-        if (!scan(dataset_path, request, schema, batches, error)) {
+        if (!scan(path_, request, schema, batches, error_)) {
             return false;
         }
         std::vector<int64_t> keys;
-        for (const auto& k : spec.on) {
+        for (const auto& k : spec_.on) {
             keys.push_back(child_index(schema.s, k));
         }
         std::string key;
         for (const auto& b : batches.v) {
             BatchView view;
-            if (!view.set(schema.s, b, error)) {
+            if (!view.set(schema.s, b, error_)) {
                 return false;
             }
             const ArrowArray* addr = b.children[b.n_children - 1];
             const auto* values = static_cast<const std::uint64_t*>(addr->buffers[1]) + addr->offset;
             for (int64_t i = 0; i < b.length; ++i) {
-                all_targets.push_back(values[i]);
+                all_targets_.push_back(values[i]);
                 if (key_of(view.view, keys, i, key)) {
-                    target[key] = values[i];
+                    target_[key] = values[i];
                 }
             }
         }
+        return true;
     }
 
-    using WM = MergeInsertSpec::WhenMatched;
-    // UPDATE_IF: which matched source rows meet the condition.
-    std::vector<std::vector<std::uint8_t>> passes;
-    if (spec.when_matched == WM::UpdateIf) {
-        std::vector<std::vector<std::uint64_t>> targets(source_batches.size());
+    /// UPDATE_IF: which matched source rows meet the condition.
+    bool update_if_conditions() {
+        std::vector<std::vector<std::uint64_t>> targets(source_batches_.size());
         std::string k;
-        for (std::size_t b = 0; b < source_batches.size(); ++b) {
+        for (std::size_t b = 0; b < source_batches_.size(); ++b) {
             BatchView view;
-            if (!view.set(source_schema.s, source_batches[b]->array, error)) {
+            if (!view.set(source_schema_.s, source_batches_[b]->array, error_)) {
                 return false;
             }
-            targets[b].assign(static_cast<std::size_t>(source_batches[b]->array.length), UINT64_MAX);
-            for (int64_t i = 0; i < source_batches[b]->array.length; ++i) {
-                if (key_of(view.view, source_keys, i, k)) {
-                    const auto it = target.find(k);
-                    if (it != target.end()) {
+            targets[b].assign(static_cast<std::size_t>(source_batches_[b]->array.length), UINT64_MAX);
+            for (int64_t i = 0; i < source_batches_[b]->array.length; ++i) {
+                if (key_of(view.view, source_keys_, i, k)) {
+                    const auto it = target_.find(k);
+                    if (it != target_.end()) {
                         targets[b][static_cast<std::size_t>(i)] = it->second;
                     }
                 }
             }
         }
-        if (!update_if_passes(dataset_path, version, spec.when_matched_condition, target_schema.s, source_batches,
-                              order, targets, passes, error)) {
-            return false;
-        }
+        return update_if_passes(path_, version_, spec_.when_matched_condition, target_schema_.s, source_batches_,
+                                order_, targets, passes_, error_);
     }
 
-    // Which source rows are written, which target rows go.
-    std::set<std::uint64_t> matched;
-    std::map<std::uint64_t, std::vector<std::uint32_t>> deletions;
-    StagedFiles staged;
-    bool opened = false;
-    std::string key;
-    std::vector<std::uint64_t> kept_targets;  // stable ids: each written row's target address, or kNewRow
-    for (std::size_t sb = 0; sb < source_batches.size(); ++sb) {
-        const auto& shared = source_batches[sb];
+    void delete_target(std::uint64_t address) {
+        deletions_[address >> 32U].push_back(static_cast<std::uint32_t>(address & 0xFFFFFFFFULL));
+    }
+
+    /// A source row that matches the dataset row at `address`: whether it is written, and whether that row goes.
+    bool merge_matched(std::size_t sb, std::size_t i, std::uint64_t address, std::uint8_t& keep) {
+        matched_.insert(address);
+        if (spec_.when_matched == WM::Fail) {
+            error_ = "Merge insert failed: a source row matches an existing row, and when_matched is fail";
+            return false;
+        }
+        const bool update_if = spec_.when_matched == WM::UpdateIf && passes_[sb][i] != 0U;
+        if (update_if) {
+            keep = 1U;
+            delete_target(address);
+            ++stats_.updated;
+        } else if (spec_.when_matched == WM::UpdateAll || spec_.when_matched == WM::Delete) {
+            keep = spec_.when_matched == WM::UpdateAll ? 1U : 0U;
+            delete_target(address);
+            ++(spec_.when_matched == WM::UpdateAll ? stats_.updated : stats_.deleted);
+        }
+        if (stable_ && keep != 0U) {
+            kept_targets_.push_back(address);
+        }
+        return true;
+    }
+
+    /// Which rows of source batch `sb` are written (matched or new), then those rows written.
+    bool merge_source_batch(std::size_t sb) {
+        const auto& shared = source_batches_[sb];
         BatchView view;
-        if (!view.set(source_schema.s, shared->array, error)) {
+        if (!view.set(source_schema_.s, shared->array, error_)) {
             return false;
         }
         std::vector<std::uint8_t> keep(static_cast<std::size_t>(shared->array.length), 0U);
+        std::string key;
         for (int64_t i = 0; i < shared->array.length; ++i) {
-            const bool has_key = key_of(view.view, source_keys, i, key);
-            const auto it = has_key ? target.find(key) : target.end();
-            if (it != target.end()) {
-                matched.insert(it->second);
-                if (spec.when_matched == WM::Fail) {
-                    error = "Merge insert failed: a source row matches an existing row, and when_matched is fail";
+            const auto row = static_cast<std::size_t>(i);
+            const bool has_key = key_of(view.view, source_keys_, i, key);
+            const auto it = has_key ? target_.find(key) : target_.end();
+            if (it != target_.end()) {
+                if (!merge_matched(sb, row, it->second, keep[row])) {
                     return false;
                 }
-                const bool update_if =
-                    spec.when_matched == WM::UpdateIf && passes[sb][static_cast<std::size_t>(i)] != 0U;
-                if (update_if) {
-                    keep[static_cast<std::size_t>(i)] = 1U;
-                    deletions[it->second >> 32U].push_back(static_cast<std::uint32_t>(it->second & 0xFFFFFFFFULL));
-                    ++stats.updated;
-                } else if (spec.when_matched == WM::UpdateAll || spec.when_matched == WM::Delete) {
-                    keep[static_cast<std::size_t>(i)] = spec.when_matched == WM::UpdateAll ? 1U : 0U;
-                    deletions[it->second >> 32U].push_back(static_cast<std::uint32_t>(it->second & 0xFFFFFFFFULL));
-                    ++(spec.when_matched == WM::UpdateAll ? stats.updated : stats.deleted);
-                }
-                if (stable && keep[static_cast<std::size_t>(i)] != 0U) {
-                    kept_targets.push_back(it->second);
-                }
-            } else if (spec.when_not_matched_insert_all) {
-                keep[static_cast<std::size_t>(i)] = 1U;
-                ++stats.inserted;
-                if (stable) {
-                    kept_targets.push_back(kNewRow);
+            } else if (spec_.when_not_matched_insert_all) {
+                keep[row] = 1U;
+                ++stats_.inserted;
+                if (stable_) {
+                    kept_targets_.push_back(kNewRow);
                 }
             }
         }
-        // Runs of kept rows, as slices in the dataset's column order.
+        return write_kept(shared, keep);
+    }
+
+    /// Runs of kept rows, as slices in the dataset's column order.
+    bool write_kept(const std::shared_ptr<SharedBatch>& shared, const std::vector<std::uint8_t>& keep) {
         int64_t i = 0;
         while (i < shared->array.length) {
             if (keep[static_cast<std::size_t>(i)] == 0U) {
@@ -1278,28 +1311,33 @@ bool merge_insert_once(const std::filesystem::path& dataset_path, const MergeIns
             while (j < shared->array.length && keep[static_cast<std::size_t>(j)] != 0U) {
                 ++j;
             }
-            ArrowArray piece = slice_batch(shared, i, j - i, order);
-            if (!opened && (!staged.open(dataset_path, true, 0, error) ||
-                            (!spec.target_dirs.empty() &&
-                             !staged.set_fragment_targets(spec.target_dirs, spec.target_base_ids, error)))) {
+            ArrowArray piece = slice_batch(shared, i, j - i, order_);
+            if (!opened_ && (!staged_.open(path_, true, 0, error_) ||
+                             (!spec_.target_dirs.empty() &&
+                              !staged_.set_fragment_targets(spec_.target_dirs, spec_.target_base_ids, error_)))) {
                 piece.release(&piece);
                 return false;
             }
-            opened = true;
-            const bool ok = staged.write(piece, target_schema.s, error);
+            opened_ = true;
+            const bool ok = staged_.write(piece, target_schema_.s, error_);
             piece.release(&piece);
             if (!ok) {
                 return false;
             }
             i = j;
         }
+        return true;
     }
-    if (spec.when_not_matched_by_source_delete) {
+
+    /// WHEN NOT MATCHED BY SOURCE DELETE: the dataset rows no source row matched (and, with a
+    /// condition, that meet it) go.
+    bool delete_unmatched_by_source() {
         std::unordered_set<std::uint64_t> eligible;
-        if (!spec.when_not_matched_by_source_condition.empty()) {
+        const auto& condition = spec_.when_not_matched_by_source_condition;
+        if (!condition.empty()) {
             std::map<std::uint64_t, std::vector<std::uint32_t>> rows;
             std::uint64_t count = 0;
-            if (!matching_rows(dataset_path, version, &spec.when_not_matched_by_source_condition, rows, count, error)) {
+            if (!matching_rows(path_, version_, &condition, rows, count, error_)) {
                 return false;
             }
             for (const auto& [fragment, offsets] : rows) {
@@ -1308,47 +1346,87 @@ bool merge_insert_once(const std::filesystem::path& dataset_path, const MergeIns
                 }
             }
         }
-        for (const auto address : all_targets) {
-            if (matched.count(address) == 0U &&
-                (spec.when_not_matched_by_source_condition.empty() || eligible.count(address) != 0U)) {
-                deletions[address >> 32U].push_back(static_cast<std::uint32_t>(address & 0xFFFFFFFFULL));
-                ++stats.deleted;
+        for (const auto address : all_targets_) {
+            if (matched_.count(address) == 0U && (condition.empty() || eligible.count(address) != 0U)) {
+                delete_target(address);
+                ++stats_.deleted;
             }
         }
-    }
-    if (opened && !staged.finish(error)) {
-        return false;
-    }
-    std::vector<std::uint64_t> moved_ids;
-    std::vector<std::uint64_t> moved_created;
-    if (stable && !moved_row_meta(manifest, kept_targets, moved_ids, moved_created, error)) {
-        return false;
-    }
-    if (!apply_deletions(dataset_path, manifest, version, deletions, error)) {
-        return false;
-    }
-    const auto first_new = manifest.fragments.size();
-    if (opened) {
-        add_fragments(manifest, staged.mapping(), staged.files());
-    }
-    if (stable && !stamp_new_fragments(manifest, first_new, moved_ids, moved_created, version + 1U, error)) {
-        return false;
-    }
-    manifest.operation = pb::Manifest::Operation::Update;  // its transaction: Lance's Update
-    if (spec.uncommitted != nullptr) {
-        pb::Manifest parent;
-        if (!load_manifest_version(dataset_path, version, parent, error)) {
-            return false;
-        }
-        retain_relevant_indices(manifest.indices, manifest.fields, manifest.fragments);
-        auto [field, op] = derive_transaction_operation(parent, manifest);
-        spec.uncommitted->read_version = version;
-        spec.uncommitted->operation_field = field;
-        spec.uncommitted->operation = std::move(op);
-        new_version = version;
         return true;
     }
-    return commit(dataset_path, std::move(manifest), new_version, error, true, &deletions);
+
+    /// The written files and the deletions into the manifest, then the commit or, uncommitted, the transaction.
+    bool finish(std::uint64_t& new_version) {
+        if (opened_ && !staged_.finish(error_)) {
+            return false;
+        }
+        std::vector<std::uint64_t> moved_ids;
+        std::vector<std::uint64_t> moved_created;
+        if (stable_ && !moved_row_meta(manifest_, kept_targets_, moved_ids, moved_created, error_)) {
+            return false;
+        }
+        if (!apply_deletions(path_, manifest_, version_, deletions_, error_)) {
+            return false;
+        }
+        const auto first_new = manifest_.fragments.size();
+        if (opened_) {
+            add_fragments(manifest_, staged_.mapping(), staged_.files());
+        }
+        if (stable_ &&
+            !stamp_new_fragments(manifest_, first_new, moved_ids, moved_created, version_ + 1U, error_)) {
+            return false;
+        }
+        manifest_.operation = pb::Manifest::Operation::Update;  // its transaction: Lance's Update
+        if (spec_.uncommitted != nullptr) {
+            return describe_uncommitted(new_version);
+        }
+        return commit(path_, std::move(manifest_), new_version, error_, true, &deletions_);
+    }
+
+    bool describe_uncommitted(std::uint64_t& new_version) {
+        pb::Manifest parent;
+        if (!load_manifest_version(path_, version_, parent, error_)) {
+            return false;
+        }
+        retain_relevant_indices(manifest_.indices, manifest_.fields, manifest_.fragments);
+        auto [field, op] = derive_transaction_operation(parent, manifest_);
+        spec_.uncommitted->read_version = version_;
+        spec_.uncommitted->operation_field = field;
+        spec_.uncommitted->operation = std::move(op);
+        new_version = version_;
+        return true;
+    }
+
+    const std::filesystem::path& path_;
+    const MergeInsertSpec& spec_;
+    ArrowArrayStream& source_;
+    MergeInsertStats& stats_;
+    std::string& error_;
+
+    pb::Manifest manifest_;
+    std::uint64_t version_ = 0;
+    bool stable_ = false;
+    OwnedSchema target_schema_;
+    OwnedSchema source_schema_;
+    std::vector<int64_t> order_;  // source column for each dataset column
+    std::vector<std::shared_ptr<SharedBatch>> source_batches_;
+    std::vector<int64_t> source_keys_;
+    std::unordered_map<std::string, std::uint64_t> target_;  // dataset key -> row address
+    std::vector<std::uint64_t> all_targets_;
+    std::vector<std::vector<std::uint8_t>> passes_;  // UPDATE_IF: per source row, whether it meets the condition
+    std::set<std::uint64_t> matched_;
+    std::map<std::uint64_t, std::vector<std::uint32_t>> deletions_;
+    StagedFiles staged_;
+    bool opened_ = false;
+    std::vector<std::uint64_t> kept_targets_;  // stable ids: each written row's target address, or kNewRow
+};
+
+}  // namespace
+
+bool merge_insert_once(const std::filesystem::path& dataset_path, const MergeInsertSpec& spec,
+                       ArrowArrayStream& source, MergeInsertStats& stats, std::uint64_t& new_version,
+                       std::string& error, ReadVersion read_version) {
+    return MergeInsertOnce(dataset_path, spec, source, stats, error).run(new_version, read_version);
 }
 
 // ── columns ─────────────────────────────────────────────────────────────────────────────────────
