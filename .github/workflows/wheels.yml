@@ -27,6 +27,8 @@ on:
       - "bindings/python/tests/wheel_smoke.py"
       - ".github/workflows/wheels.yml"
   pull_request:
+    # labeled: adding the full-ci label reruns the workflow with every wheel.
+    types: [opened, synchronize, reopened, labeled]
     paths:
       - "bindings/python/pyproject.toml"
       - "bindings/python/CMakeLists.txt"
@@ -60,10 +62,12 @@ jobs:
         include:
           - os: ubuntu-24.04
             archs: x86_64
+            pr_build: "cp39-* cp313-*"
           # Apple silicon. Moved off `macos-14` while it was merely DEPRECATED, before it could be
           # retired -- see the note below for why a retired label is worse than it sounds.
           - os: macos-15
             archs: arm64
+            pr_build: "cp312-*"
           # Intel macOS. This was `macos-13` until that image was RETIRED, and the way it failed is
           # worth recording, because it does not look like a failure:
           #
@@ -79,8 +83,20 @@ jobs:
           # label still exists in actions/runner-images before assuming the runners are merely busy.
           - os: macos-15-intel
             archs: x86_64
+            pr_build: "cp312-*"
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+
+      # A pull request builds the oldest and newest Python on Linux and one on each Mac (each with the smoke
+      # test): the build differs between Python versions only in the binding's ABI, which those cover. Main,
+      # tags, a manual run and a pull request with the full-ci label build all five on every platform, and
+      # publishing (tags only) needs every one.
+      - name: Choose the Python versions
+        if: ${{ github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-ci') }}
+        run: |
+          echo "CIBW_BUILD=${{ matrix.pr_build }}" >> "$GITHUB_ENV"
+          echo "::notice::Pull request: building ${{ matrix.pr_build }} here; main, tags and the full-ci label build cp39-cp313."
 
       - uses: pypa/cibuildwheel@v2.21.3
         with:

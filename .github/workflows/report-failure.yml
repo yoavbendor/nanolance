@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: Apache-2.0
+name: Report a failed scheduled run
+
+# Called by a workflow's last job when its nightly (or main) run failed: opens an issue named after the
+# workflow, or comments on the open one, with a link to the run. A failure nobody was waiting on stays visible
+# until someone closes the issue.
+on:
+  workflow_call:
+
+permissions:
+  issues: write
+
+jobs:
+  issue:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Open or update the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TITLE: "CI: ${{ github.workflow }} failed on ${{ github.ref_name }} (${{ github.event_name }})"
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          body="Run: $RUN (commit ${GITHUB_SHA::7}). Close this issue when the workflow passes again."
+          number=$(gh api "repos/$REPO/issues?state=open&labels=ci-failure&per_page=100" \
+            --jq "map(select(.title == env.TITLE)) | .[0].number // empty")
+          if [ -n "$number" ]; then
+            gh api "repos/$REPO/issues/$number/comments" -f body="Failed again. $body" > /dev/null
+            echo "commented on #$number"
+          else
+            gh api "repos/$REPO/issues" -f title="$TITLE" -f body="$body" -f "labels[]=ci-failure" --jq .html_url
+          fi

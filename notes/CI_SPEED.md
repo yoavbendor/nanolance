@@ -1,5 +1,11 @@
 # Making nanolance's CI fast without testing less
 
+**Status (2026-12-25): steps 1–3 are implemented** in `bindings-python.yml`, `memory-safety.yml`,
+`linux-bench.yml`, `wheels.yml`, `.github/actions/bindings-setup`, `report-failure.yml`, `tools/ci_fuzz.sh`
+and `tools/ci_perf_scope.sh`. Two more findings while doing it: linux-bench installed the binding three
+times, and the nightly fuzzing the workflow's comment planned had never been scheduled. The wheel builds
+are not on ccache yet (the Linux ones run in a container); the PR subset covers them for now.
+
 Measured 2026-12-25 from the GitHub Actions API (the last 10 successful runs of each workflow, plus a
 step-by-step breakdown of PR #115's runs).
 

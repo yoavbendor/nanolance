@@ -126,7 +126,8 @@ Not asserted — exercised in CI ([`.github/workflows/memory-safety.yml`](https:
   ```
 - **A fuzzer per parser, not just per entry point.** `fuzz_decode` stops at the data file's footer
   and column metadata, so each format reached only *after* that point needs its own target, and CI
-  runs all seven on every push ([`.github/workflows/memory-safety.yml`](https://github.com/yoavbendor/nanolance/blob/main/.github/workflows/memory-safety.yml)):
+  runs every target on each push that changes the library, side by side, for one to three minutes each,
+  and nightly for seven times as long (`tools/ci_fuzz.sh`) ([`.github/workflows/memory-safety.yml`](https://github.com/yoavbendor/nanolance/blob/main/.github/workflows/memory-safety.yml)):
 
   | target | covers | why `fuzz_decode` does not reach it |
   |---|---|---|

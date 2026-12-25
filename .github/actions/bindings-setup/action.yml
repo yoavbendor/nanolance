@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: Apache-2.0
+# Shared by the jobs of bindings-python.yml: the toolchain, the FetchContent cache, ccache, and the binding
+# installed editable with its test dependencies. ccache makes the second and later jobs (and the next push)
+# rebuild only what changed.
+name: Set up the Python binding
+description: Toolchain, cached dependencies and ccache, then pip install -e bindings/python[test]
+runs:
+  using: composite
+  steps:
+    - name: Install toolchain
+      shell: bash
+      run: |
+        # A hung mirror once held a job for 38 minutes: give apt a deadline and one retry.
+        for attempt in 1 2; do
+          timeout 300 sudo apt-get update || true
+          timeout 600 sudo apt-get install -y --no-install-recommends cmake ninja-build g++-13 python3.12-dev \
+            libcurl4-openssl-dev && exit 0
+        done
+        exit 1
+
+    - name: Cache fetched deps
+      uses: actions/cache@v4
+      with:
+        path: .deps
+        key: deps-bindings-${{ runner.os }}-${{ hashFiles('CMakeLists.txt', 'bindings/python/CMakeLists.txt') }}
+
+    - name: ccache
+      uses: hendrikmuhs/ccache-action@v1.2
+      with:
+        key: bindings-${{ runner.os }}
+        max-size: 1G
+
+    - name: Install package + test deps
+      shell: bash
+      working-directory: bindings/python
+      env:
+        CMAKE_C_COMPILER_LAUNCHER: ccache
+        CMAKE_CXX_COMPILER_LAUNCHER: ccache
+        CCACHE_BASEDIR: ${{ github.workspace }}
+        CCACHE_NOHASHDIR: "true"
+      run: |
+        python3 -m pip install --upgrade pip
+        python3 -m pip install -e ".[test]"
+        ccache --show-stats || true
