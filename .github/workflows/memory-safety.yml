@@ -15,6 +15,7 @@ on:
       - "tests/**"
       - "CMakeLists.txt"
       - ".github/workflows/memory-safety.yml"
+      - "tools/ci_fuzz.sh"
   pull_request:
     paths:
       - "include/**"
@@ -23,6 +24,7 @@ on:
       - "tests/**"
       - "CMakeLists.txt"
       - ".github/workflows/memory-safety.yml"
+      - "tools/ci_fuzz.sh"
   workflow_dispatch:
   # Nightly: the same suite, and every fuzz target for seven times as long (FUZZ_SCALE), on main.
   schedule:

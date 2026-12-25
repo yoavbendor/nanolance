@@ -15,6 +15,7 @@ on:
       - "src/**"
       - "CMakeLists.txt"
       - ".github/workflows/bindings-python.yml"
+      - ".github/actions/bindings-setup/**"
   pull_request:
     paths:
       - "bindings/python/**"
@@ -26,6 +27,7 @@ on:
       - "src/**"
       - "CMakeLists.txt"
       - ".github/workflows/bindings-python.yml"
+      - ".github/actions/bindings-setup/**"
   workflow_dispatch:
 
 concurrency:
