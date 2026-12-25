@@ -1,5 +1,18 @@
 [
  {
+  "id": "20261225-132649-0f937a4",
+  "date": "2026-12-25 13:26 UTC",
+  "branch": "main",
+  "commit": "0f937a4",
+  "gate": "pass",
+  "record": "runs/20261225-132649-0f937a4.json",
+  "run_url": "https://github.com/yoavbendor/nanolance/actions/runs/51789676621",
+  "matrix_read_cpp_mt": 3.1129361376891587,
+  "scalar_query": 3.518920419717885,
+  "vector_search": 3.141570834427029,
+  "fts_search": 11.657956591966357
+ },
+ {
   "id": "20261225-115923-8fe9397",
   "date": "2026-12-25 11:59 UTC",
   "branch": "claude/nanom-docs-usability-049lu4",
