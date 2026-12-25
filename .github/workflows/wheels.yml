@@ -54,19 +54,30 @@ env:
 
 jobs:
   build:
-    name: ${{ matrix.os }} ${{ matrix.archs }}
+    name: ${{ matrix.os }} ${{ matrix.archs }}${{ matrix.libc && format(' {0}', matrix.libc) || '' }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
+        # `skip` is the whole of cibuildwheel's skip list for the row (it replaces pyproject.toml's, whose
+        # entries every row repeats). Linux is two rows, glibc and musl, so their wheels build side by side:
+        # one row building both took 14 minutes on a pull request, 8 of them for musl.
         include:
           - os: ubuntu-24.04
             archs: x86_64
+            libc: manylinux
+            skip: "*_i686 *-win32 pp* *-musllinux*"
             pr_build: "cp39-* cp313-*"
+          - os: ubuntu-24.04
+            archs: x86_64
+            libc: musllinux
+            skip: "*_i686 *-win32 pp* *-manylinux*"
+            pr_build: "cp313-*"
           # Apple silicon. Moved off `macos-14` while it was merely DEPRECATED, before it could be
           # retired -- see the note below for why a retired label is worse than it sounds.
           - os: macos-15
             archs: arm64
+            skip: "*_i686 *-win32 pp*"
             pr_build: "cp312-*"
           # Intel macOS. This was `macos-13` until that image was RETIRED, and the way it failed is
           # worth recording, because it does not look like a failure:
@@ -83,13 +94,15 @@ jobs:
           # label still exists in actions/runner-images before assuming the runners are merely busy.
           - os: macos-15-intel
             archs: x86_64
+            skip: "*_i686 *-win32 pp*"
             pr_build: "cp312-*"
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
-      # A pull request builds the oldest and newest Python on Linux and one on each Mac (each with the smoke
-      # test): the build differs between Python versions only in the binding's ABI, which those cover. Main,
+      # A pull request builds the oldest and newest Python on glibc Linux, the newest on musl Linux and one on
+      # each Mac (each with the smoke test): the build differs between Python versions only in the binding's
+      # ABI, which those cover. Main,
       # tags, a manual run and a pull request with the full-ci label build all five on every platform, and
       # publishing (tags only) needs every one.
       - name: Choose the Python versions
@@ -103,6 +116,7 @@ jobs:
           package-dir: bindings/python
         env:
           CIBW_ARCHS: ${{ matrix.archs }}
+          CIBW_SKIP: ${{ matrix.skip }}
           # Each wheel recompiles nanoarrow, zstd and nanolance from scratch; the runners have more
           # cores than cibuildwheel's default of one.
           CMAKE_BUILD_PARALLEL_LEVEL: "4"
@@ -112,7 +126,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: wheels-${{ matrix.os }}-${{ matrix.archs }}
+          name: wheels-${{ matrix.os }}-${{ matrix.archs }}${{ matrix.libc && format('-{0}', matrix.libc) || '' }}
           path: wheelhouse/*.whl
 
   sdist:

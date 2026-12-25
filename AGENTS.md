@@ -55,8 +55,8 @@ A pull request runs every correctness check: all C++ tests (ASan + UBSan include
 its stress run (on four workers, `pytest -n 4`), every fuzz target, interop with pylance and lance-c, wasm, the
 27-type benchmark matrix with its ratio check, and a wheel build on each platform. Three slower checks run in
 full off the PR path: the index performance gate (main and nightly; on a PR only when it touches index code or
-its benchmarks), long fuzzing (nightly), and all 15 wheels (main and tags; a PR builds 4). The `full-ci` label, or `[full-ci]` in a commit
-message for linux-bench, runs them on a PR. A failed nightly run opens an issue labelled `ci-failure`. Why and
+its benchmarks), long fuzzing (nightly), and all 20 wheels (main and tags; a PR builds 5: glibc and musl
+Linux, both Macs). The `full-ci` label, or `[full-ci]` in a commit message for linux-bench, runs them on a PR. A failed nightly run opens an issue labelled `ci-failure`. Why and
 the measurements: `notes/CI_SPEED.md`.
 
 ## Build notes
