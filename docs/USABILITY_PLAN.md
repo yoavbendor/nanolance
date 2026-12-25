@@ -385,6 +385,20 @@ Progress:
   against new. Breaking steps: 38 mutations, 34 change results (two by a crash). Two of the rest
   need an index that an older Lance wrote (no details, no fragment bitmap), and two cannot change
   anything. Off the read path. Budget 320 → 319.
+- [x] 2026-12-25 `operation` (`src/table/transaction_file.cpp`, 232 lines): the transaction a commit
+  records, as steps -- the operations a commit states (reserve, append, restore, overwrite), how the
+  fragments changed, whether the schema changed beyond field metadata, then one builder per message
+  (Rewrite, Project or Merge, Append, Delete, Update, CreateIndex, UpdateConfig). Same output: a
+  program calls `derive_transaction_operation` on every ordered pair of versions of three datasets
+  (nanolance's and pylance's histories of about 40 commits each -- appends, deletes, updates, each
+  merge_insert, added, renamed, cast and dropped columns, field, schema and table metadata, config,
+  indexes created, replaced, optimized and dropped, compaction, deferred remap, DataReplacement,
+  restore, overwrite -- and one with stable row ids), with the commit's stated operation as it was
+  and forced to each kind, plus cases no public call makes (an index changed under its uuid, a
+  field made non-nullable, a new non-nullable field): 31,201 messages, every byte identical, old
+  against new. Breaking steps: 37 mutations, 35 change results (one by a crash); of the two left,
+  one cannot change anything and one needs a new data file holding a tombstoned field. Off the read
+  path. Budget 319 → 318.
 
 ## Phase 4: examples that check themselves
 
