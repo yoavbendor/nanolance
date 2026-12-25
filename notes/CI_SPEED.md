@@ -15,7 +15,7 @@ are not on ccache yet (the Linux ones run in a container); the PR subset covers 
 | Memory safety: libFuzzer | 23 min | **11 min → ~5** | targets side by side (5 min for all eight); #117 drops the disk cleanup and an apt step that took 6 minutes to fetch packages the image has |
 | linux-bench, no index change | 35 min | **4 min** | clang build 17 s with ccache; the binding built once; no index gate or Rust build |
 | linux-bench, with the index gate | 35 min | ~22 min | the gate itself (18 min); on main, nightly, index changes and `full-ci` |
-| wheels (PR) | 25 min | ~10 min | 4 wheels instead of 15 |
+| wheels (PR) | 25 min | 12–14 min → ~7 | 6 wheels instead of 20; then (#121) 5, in four jobs side by side |
 
 The same tests ran: pytest 4906 passed / 547 skipped before and after; ASan 151 ctest tests; all eight fuzz
 targets for their full time; the interop suites' counts unchanged. A PR now waits about **10 minutes** where
@@ -25,6 +25,11 @@ Nightly-length runs, started by hand (fuzz_scale 7; linux-bench with the gate): 
 fuzz target 7-21 min, all eight passed), linux-bench 26 min, of which 6 min linked the Rust driver though
 every dependency came from cache; the built driver is now cached by its source, so a gate run builds it
 only when it changes.
+
+Wheels on a pull request (PR #120): the Linux job took 12–14 minutes, the longest check, because the
+pattern `cp39-* cp313-*` also picks the musl wheels: four Linux wheels in one job, 2.8 min for each glibc
+wheel and 3.8 min for each musl one, plus a container pull for each libc. Linux is now two jobs, glibc
+(cp39, cp313) and musl (cp313 on a PR, every version on main), side by side.
 
 The first runs on a branch with no cache, and the first run on main after this change, were slower (the
 Rust driver's first build with rust-cache took 21 minutes, once).
@@ -40,7 +45,7 @@ A typical PR waits about **30 minutes**: all workflows start together, so the wa
 |---|---|---|
 | linux-bench (runs on every branch push) | **35 min** | index benchmarks 17–19 min; Rust driver rebuilt 6–10 min on every run; clang build 3–5 min |
 | Python bindings | **31 min** (max 46) | the whole pytest suite run twice, serially, 9 min each; S3 and lance-c builds; everything in one job |
-| wheels (when packaging or `nanolance/**` changes) | **25 min** | 5 Python versions × 3 platforms, each recompiling nanolance from scratch (Linux 26 min) |
+| wheels (when packaging or `nanolance/**` changes) | **25 min** | 5 Python versions × 4 builds (glibc and musl Linux, two Macs), each recompiling nanolance from scratch (Linux 26 min) |
 | Memory safety | **24 min** (max 54) | ASan build 13 min, nothing cached; 9 fuzz targets run one after another, 2 min each (23 min) |
 | quickstart, ci-platforms, wasm, hygiene | 2–5 min | fine |
 
@@ -91,7 +96,7 @@ failure. One cost: Actions cache space (10 GB per repository; old entries are ev
 |---|---|---|---|
 | index benchmarks vs Rust Lance (18 min) | every push | when `src/index/**`, `tools/lance_rs_bench/**` or the bench scripts change, or with the `full-ci` label | every push to main, and nightly |
 | fuzzing | 2 min × 9 targets | unchanged (now in parallel) | nightly, 15 min per target (the workflow's comment already plans this; it was never set up) |
-| wheels | 15 builds | Linux cp39 + cp313 (the oldest and newest Python), macOS arm64 and Intel cp312, each with the smoke test | all 15 on main and on tags; publishing still needs all 15 |
+| wheels | 20 builds | glibc Linux cp39 + cp313 (the oldest and newest Python), musl Linux cp313, macOS arm64 and Intel cp312, each with the smoke test | all 20 on main and on tags; publishing still needs all 20 |
 
 Why the coverage stays: an index change still runs the index gate on its own PR; a change elsewhere
 cannot move index performance much, and main catches it the same day. A wheel's build differs by Python

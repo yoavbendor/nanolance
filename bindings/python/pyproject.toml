@@ -68,6 +68,7 @@ install.components = ["nanolance_python"]
 build = "cp39-* cp310-* cp311-* cp312-* cp313-*"
 # 32-bit and PyPy: nanolance assumes a 64-bit size_t in several decode-path bounds checks, and PyPy
 # is untested with nanobind here. Neither is worth claiming support for without a CI job behind it.
+# .github/workflows/wheels.yml repeats this list in each row's CIBW_SKIP (which replaces it): change both.
 skip = ["*_i686", "*-win32", "pp*"]
 build-frontend = "build"
 test-requires = ["pyarrow"]
