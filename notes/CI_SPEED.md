@@ -6,6 +6,24 @@ and `tools/ci_perf_scope.sh`. Two more findings while doing it: linux-bench inst
 times, and the nightly fuzzing the workflow's comment planned had never been scheduled. The wheel builds
 are not on ccache yet (the Linux ones run in a container); the PR subset covers them for now.
 
+## Measured after #116 (warm caches, PR #117)
+
+| workflow | before | after | what moved |
+|---|---|---|---|
+| Python bindings | 31 min | **7 min** | three jobs side by side; binding build 3 min → 70 s with ccache; pytest 9 min → 6 min on 4 workers |
+| Memory safety: ASan + UBSan | 16–24 min | **6 min** | build 15 min → 2.3 min with ccache; no apt |
+| Memory safety: libFuzzer | 23 min | **11 min → ~5** | targets side by side (5 min for all eight); #117 drops the disk cleanup and an apt step that took 6 minutes to fetch packages the image has |
+| linux-bench, no index change | 35 min | **4 min** | clang build 17 s with ccache; the binding built once; no index gate or Rust build |
+| linux-bench, with the index gate | 35 min | ~22 min | the gate itself (18 min); on main, nightly, index changes and `full-ci` |
+| wheels (PR) | 25 min | ~10 min | 4 wheels instead of 15 |
+
+The same tests ran: pytest 4906 passed / 547 skipped before and after; ASan 151 ctest tests; all eight fuzz
+targets for their full time; the interop suites' counts unchanged. A PR now waits about **10 minutes** where
+it waited 30. Caches are per branch with main as the fallback, so a branch's first run uses main's caches.
+
+The first runs on a branch with no cache, and the first run on main after this change, were slower (the
+Rust driver's first build with rust-cache took 21 minutes, once).
+
 Measured 2026-12-25 from the GitHub Actions API (the last 10 successful runs of each workflow, plus a
 step-by-step breakdown of PR #115's runs).
 

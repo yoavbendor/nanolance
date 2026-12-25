@@ -130,6 +130,13 @@ jobs:
       - name: Install toolchain
         timeout-minutes: 15
         run: |
+          # The ubuntu-24.04 image has clang 18 with its libFuzzer runtime, cmake and ninja: apt runs only if one
+          # is missing. (It once spent six minutes fetching cmake and ninja packages the image already had.)
+          if command -v clang++-18 cmake ninja > /dev/null \
+              && [ -f /usr/lib/llvm-18/lib/clang/18/lib/linux/libclang_rt.fuzzer-x86_64.a ]; then
+            echo "toolchain present: $(clang++-18 --version | head -1); $(cmake --version | head -1); ninja $(ninja --version)"
+            exit 0
+          fi
           for attempt in 1 2; do
             timeout 300 sudo apt-get update || true
             timeout 600 sudo apt-get install -y --no-install-recommends cmake ninja-build clang-18 libclang-rt-18-dev \
