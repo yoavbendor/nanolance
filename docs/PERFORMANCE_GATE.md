@@ -70,6 +70,15 @@ Rust build (cached by its lockfile). Full scale (`--rows 5000000` and the defaul
 Not covered by the gate, though measured in the repo: the full-scale runs, the multimodal benchmark, the
 COCO and Speech Commands runs, memory footprint, and the pylance and Rust suites (tested for correctness by their own jobs).
 
+## When the index gate runs
+
+The matrix gate runs on every push. The index gate (about 18 minutes, and a Rust build) runs on every push
+to main, nightly on main, on a manual run, and on a branch push that changes what it measures: the index
+code (`src/index/`, the index headers), the two drivers (`tools/nlbench_index.cpp`, `tools/lance_rs_bench/`),
+the benchmark scripts, the gate, its baselines or the workflow. To run it on any other branch push, add the
+`full-ci` label to its pull request (then push again or re-run the job) or put `[full-ci]` in the commit
+message. `tools/ci_perf_scope.sh` makes the decision and the job's log says why.
+
 ## Skipping
 
 When time is pressing, the gate's cost can be dropped:

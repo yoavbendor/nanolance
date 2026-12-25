@@ -15,6 +15,7 @@ on:
       - "tests/**"
       - "CMakeLists.txt"
       - ".github/workflows/memory-safety.yml"
+      - "tools/ci_fuzz.sh"
   pull_request:
     paths:
       - "include/**"
@@ -23,11 +24,18 @@ on:
       - "tests/**"
       - "CMakeLists.txt"
       - ".github/workflows/memory-safety.yml"
+      - "tools/ci_fuzz.sh"
   workflow_dispatch:
+  # Nightly: the same suite, and every fuzz target for seven times as long (FUZZ_SCALE), on main.
+  schedule:
+    - cron: "17 2 * * *"
 
 concurrency:
-  group: memory-safety-${{ github.ref }}
+  group: memory-safety-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
+
+permissions:
+  contents: read
 
 # nanom, nanos3reader and nanowire are private: git reads these keys from the environment and clones those three
 # repositories (submodule and CMake FetchContent) with a read-only token. Other URLs are untouched.
@@ -44,6 +52,7 @@ jobs:
   sanitizers:
     name: ASan + UBSan (ctest)
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
@@ -56,10 +65,14 @@ jobs:
           df -h /
 
       - name: Install toolchain
+        timeout-minutes: 15
         run: |
-          # Tolerate flaky third-party apt repos on the runner (azure-cli mirror occasionally 404s).
-          sudo apt-get update || true
-          sudo apt-get install -y --no-install-recommends cmake ninja-build g++-13 python3 python3-pip libfuse3-dev
+          # The ubuntu-24.04 image has gcc 13, cmake and ninja: apt runs only if one is missing. (It once hung
+          # for 38 minutes.) libfuse3-dev is not needed: the FUSE example is off below.
+          if ! command -v g++-13 cmake ninja > /dev/null; then
+            timeout 300 sudo apt-get update || true
+            timeout 600 sudo apt-get install -y --no-install-recommends cmake ninja-build g++-13
+          fi
           # pyarrow + pylance drive the arrowipc2lance / interop smoke tests (they error, not skip, when
           # missing). Mirrors the bench workflow's setup so the same suite runs under sanitizers.
           python3 -m pip install --quiet --break-system-packages pyarrow pylance || python3 -m pip install --quiet pyarrow pylance
@@ -70,6 +83,13 @@ jobs:
           path: .deps
           key: deps-asan-${{ runner.os }}-${{ hashFiles('CMakeLists.txt') }}
 
+      # A push rebuilds only what it changed; a cold cache costs nothing over no cache.
+      - name: ccache
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: asan-${{ runner.os }}
+          max-size: 2G
+
       - name: Configure (address,undefined)
         run: |
           # NANOLANCE_WERROR=ON: the gcc side of the warning ratchet (linux-bench.yml is the clang
@@ -79,10 +99,16 @@ jobs:
             -DCMAKE_C_COMPILER=gcc-13 -DCMAKE_CXX_COMPILER=g++-13 \
             -DNANOLANCE_WERROR=ON \
             -DNANOLANCE_SANITIZER=address,undefined \
-            -DNANOLANCE_BUILD_EXAMPLES=OFF -DNANOLANCE_BUILD_FUSE_EXAMPLE=OFF
+            -DNANOLANCE_BUILD_EXAMPLES=OFF -DNANOLANCE_BUILD_FUSE_EXAMPLE=OFF \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
 
       - name: Build
-        run: cmake --build build-asan -j
+        env:
+          CCACHE_BASEDIR: ${{ github.workspace }}
+          CCACHE_NOHASHDIR: "true"
+        run: |
+          cmake --build build-asan -j
+          ccache --show-stats || true
 
       # UBSan halts on any undefined behavior; ASan catches OOB/use-after-free; LSan (detect_leaks=1)
       # catches leaks — across the whole suite.
@@ -95,6 +121,7 @@ jobs:
   fuzz:
     name: libFuzzer (decode chain + PageLayout)
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
@@ -107,15 +134,26 @@ jobs:
           df -h /
 
       - name: Install toolchain
+        timeout-minutes: 15
         run: |
-          sudo apt-get update || true
-          sudo apt-get install -y --no-install-recommends cmake ninja-build clang-18 libclang-rt-18-dev
+          for attempt in 1 2; do
+            timeout 300 sudo apt-get update || true
+            timeout 600 sudo apt-get install -y --no-install-recommends cmake ninja-build clang-18 libclang-rt-18-dev \
+              && exit 0
+          done
+          exit 1
 
       - name: Cache fetched deps
         uses: actions/cache@v4
         with:
           path: .deps
           key: deps-fuzz-${{ runner.os }}-${{ hashFiles('CMakeLists.txt') }}
+
+      - name: ccache
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: fuzz-${{ runner.os }}
+          max-size: 1G
 
       - name: Configure fuzzers
         run: |
@@ -124,19 +162,11 @@ jobs:
             -DCMAKE_C_COMPILER=clang-18 -DCMAKE_CXX_COMPILER=clang++-18 \
             -DNANOLANCE_BUILD_FUZZERS=ON \
             -DNANOLANCE_BUILD_TESTS=OFF -DNANOLANCE_BUILD_TOOLS=OFF \
-            -DNANOLANCE_BUILD_EXAMPLES=OFF -DNANOLANCE_BUILD_FUSE_EXAMPLE=OFF
+            -DNANOLANCE_BUILD_EXAMPLES=OFF -DNANOLANCE_BUILD_FUSE_EXAMPLE=OFF \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
 
       - name: Build fuzzers
         run: cmake --build build-fuzz --target nanolance_fuzz_decode nanolance_fuzz_page_layout nanolance_fuzz_fsst nanolance_fuzz_fsst_encode nanolance_fuzz_lz4 nanolance_fuzz_deletion_vector nanolance_fuzz_column_decode nanolance_fuzz_repdef -j
-
-      # 2 minutes per push per target is enough to catch regressions; extend for a nightly run.
-      - name: Fuzz the decode chain
-        env:
-          UBSAN_OPTIONS: halt_on_error=1
-          ASAN_OPTIONS: detect_leaks=0:abort_on_error=1
-        run: |
-          mkdir -p corpus
-          ./build-fuzz/nanolance_fuzz_decode -max_total_time=120 -print_final_stats=1 corpus
 
       # Seed the PageLayout corpus with REAL descriptors before fuzzing. Starting from valid grammar
       # is worth far more than the two minutes of budget it saves: from random bytes the fuzzer
@@ -147,7 +177,8 @@ jobs:
         run: |
           cmake -S . -B build-seed -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DNANOLANCE_BUILD_TESTS=OFF -DNANOLANCE_BUILD_EXAMPLES=OFF \
-            -DNANOLANCE_BUILD_FUSE_EXAMPLE=OFF
+            -DNANOLANCE_BUILD_FUSE_EXAMPLE=OFF \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
           cmake --build build-seed --target nlance_pagelayout arrowipc2lance -j
           python3 -m pip install --quiet pyarrow
           mkdir -p seed-datasets
@@ -250,78 +281,24 @@ jobs:
             ./build-seed/nlance-pagelayout --dump-fuzz-pages corpus-column-decode "$ds" || true
           done
 
-      - name: Fuzz the PageLayout descriptor parser
+      # Every target, side by side on the runner's cores, each for its own full time (tools/ci_fuzz.sh lists
+      # them, with their corpora, sanitizer options and times: 1-3 minutes each on a push). What each one
+      # covers:
+      # - decode: the file decode chain (footer, column metadata).
+      # - page_layout: the PageLayout descriptor parser, seeded with the real descriptors written above.
+      # - column_decode: page decoding itself (descriptor + buffers -> values): dictionaries, bit-unpacking,
+      #   RLE, definition levels, FullZip, fixed_size_list. tests/fuzz/corpus/column_decode holds the
+      #   reproducers it has caught (a zstd size header that asked for 8 GB).
+      # - repdef: repetition/definition unravelling for list columns; asserts the Arrow list invariants.
+      # - fsst, fsst_encode: the FSST decompressor, and the encoder (every value must come back exactly).
+      # - lz4: the LZ4 block decompressor.
+      # - deletion_vector: the deletion-file parsers (Arrow IPC framing + flatbuffers + zstd, roaring
+      #   bitmaps), seeded with tests/fuzz/corpus/deletion_vector so past bugs fail at once if they return.
+      # The nightly run gives each target seven times as long.
+      - name: Fuzz every target
         env:
-          UBSAN_OPTIONS: halt_on_error=1
-          ASAN_OPTIONS: detect_leaks=1:abort_on_error=1
-        run: |
-          mkdir -p corpus-page-layout-found
-          ./build-fuzz/nanolance_fuzz_page_layout -max_total_time=120 -print_final_stats=1 \
-            corpus-page-layout-found corpus-page-layout
-
-      # Page decoding itself: descriptor + buffers -> values. fuzz_decode stops at the footer and
-      # column metadata, so this is the only target that reaches dictionaries, bit-unpacking, RLE,
-      # definition levels, FullZip and fixed_size_list. tests/fuzz/corpus/column_decode holds the
-      # reproducers it has caught (a zstd size header that asked for 8 GB).
-      - name: Fuzz page decoding
-        env:
-          UBSAN_OPTIONS: halt_on_error=1
-          ASAN_OPTIONS: detect_leaks=1:abort_on_error=1
-        run: |
-          mkdir -p corpus-column-decode-found
-          ./build-fuzz/nanolance_fuzz_column_decode -max_total_time=180 -rss_limit_mb=2048 \
-            -print_final_stats=1 corpus-column-decode-found corpus-column-decode tests/fuzz/corpus/column_decode
-
-      # Repetition/definition unravelling for list columns. Asserts the Arrow list invariants
-      # (offsets from 0, non-decreasing, ending at the child length) on every input it accepts.
-      - name: Fuzz the rep/def unraveler
-        env:
-          UBSAN_OPTIONS: halt_on_error=1
-          ASAN_OPTIONS: detect_leaks=1:abort_on_error=1
-        run: |
-          mkdir -p corpus-repdef
-          ./build-fuzz/nanolance_fuzz_repdef -max_total_time=60 -print_final_stats=1 corpus-repdef
-
-      - name: Fuzz the FSST decompressor
-        env:
-          UBSAN_OPTIONS: halt_on_error=1
-          ASAN_OPTIONS: detect_leaks=1:abort_on_error=1
-        run: |
-          mkdir -p corpus-fsst
-          ./build-fuzz/nanolance_fuzz_fsst -max_total_time=120 -print_final_stats=1 corpus-fsst
-
-      # The FSST encoder (roadmap F2): train, compress, and decode through the serialized table --
-      # every value must come back exactly, at most twice its size compressed.
-      - name: Fuzz the FSST encoder
-        env:
-          UBSAN_OPTIONS: halt_on_error=1
-          ASAN_OPTIONS: detect_leaks=1:abort_on_error=1
-        run: |
-          mkdir -p corpus-fsst-encode
-          ./build-fuzz/nanolance_fuzz_fsst_encode -max_total_time=90 -print_final_stats=1 corpus-fsst-encode
-
-      - name: Fuzz the LZ4 block decompressor
-        env:
-          UBSAN_OPTIONS: halt_on_error=1
-          ASAN_OPTIONS: detect_leaks=1:abort_on_error=1
-        run: |
-          mkdir -p corpus-lz4
-          ./build-fuzz/nanolance_fuzz_lz4 -max_total_time=120 -print_final_stats=1 corpus-lz4
-
-      # The deletion-file parsers: an Arrow IPC file (framing + flatbuffer vtable walk + zstd body)
-      # and a roaring bitmap. Not reachable from fuzz_decode, which stops at the data file and never
-      # opens a deletion file.
-      - name: Fuzz the deletion-file parsers
-        env:
-          UBSAN_OPTIONS: halt_on_error=1
-          ASAN_OPTIONS: detect_leaks=1:abort_on_error=1
-        run: |
-          # Seeded from tests/fuzz/corpus/deletion_vector, which holds the minimized reproducers for
-          # everything this target has already caught. libFuzzer replays a seed directory before it
-          # mutates, so those bugs fail the job immediately if they come back.
-          mkdir -p corpus-deletion-vector
-          ./build-fuzz/nanolance_fuzz_deletion_vector -max_total_time=120 -print_final_stats=1 \
-            corpus-deletion-vector tests/fuzz/corpus/deletion_vector
+          FUZZ_SCALE: ${{ github.event_name == 'schedule' && '7' || '1' }}
+        run: tools/ci_fuzz.sh build-fuzz
 
       - name: Upload crash reproducers
         if: failure()
@@ -332,4 +309,13 @@ jobs:
             crash-*
             oom-*
             timeout-*
+            fuzz-*.log
           if-no-files-found: ignore
+
+  # A failed nightly run opens (or adds to) an issue, so a failure nobody was waiting for is not missed.
+  report:
+    needs: [sanitizers, fuzz]
+    if: ${{ failure() && github.event_name == 'schedule' }}
+    permissions:
+      issues: write
+    uses: ./.github/workflows/report-failure.yml

@@ -49,6 +49,16 @@ python3 eval/run.py                        # the eval's reference solutions stil
 | datasets published on the Hugging Face Hub, read by both | [docs/REAL_DATASETS.md](docs/REAL_DATASETS.md) |
 | fuzzing and sanitizers | `tests/fuzz/`, `.github/workflows/memory-safety.yml` |
 
+## CI: what a pull request waits for
+
+A pull request runs every correctness check: all C++ tests (ASan + UBSan included), the whole pytest suite and
+its stress run (on four workers, `pytest -n 4`), every fuzz target, interop with pylance and lance-c, wasm, the
+27-type benchmark matrix with its ratio check, and a wheel build on each platform. Three slower checks run in
+full off the PR path: the index performance gate (main and nightly; on a PR only when it touches index code or
+its benchmarks), long fuzzing (nightly), and all 15 wheels (main and tags; a PR builds 4). The `full-ci` label, or `[full-ci]` in a commit
+message for linux-bench, runs them on a PR. A failed nightly run opens an issue labelled `ci-failure`. Why and
+the measurements: `notes/CI_SPEED.md`.
+
 ## Build notes
 
 - Standalone: `cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build -j`.
