@@ -1294,8 +1294,8 @@ must stay readable by stock <code>lance</code> (checked against <code>pylance</c
 its stress run (on four workers, <code>pytest -n 4</code>), every fuzz target, interop with pylance and lance-c, wasm, the
 27-type benchmark matrix with its ratio check, and a wheel build on each platform. Three slower checks run in
 full off the PR path: the index performance gate (main and nightly; on a PR only when it touches index code or
-its benchmarks), long fuzzing (nightly), and all 15 wheels (main and tags; a PR builds 4). The <code>full-ci</code> label, or <code>[full-ci]</code> in a commit
-message for linux-bench, runs them on a PR. A failed nightly run opens an issue labelled <code>ci-failure</code>. Why and
+its benchmarks), long fuzzing (nightly), and all 20 wheels (main and tags; a PR builds 5: glibc and musl
+Linux, both Macs). The <code>full-ci</code> label, or <code>[full-ci]</code> in a commit message for linux-bench, runs them on a PR. A failed nightly run opens an issue labelled <code>ci-failure</code>. Why and
 the measurements: <code>notes/CI_SPEED.md</code>.</p>
 <h2 id="build-notes">Build notes<a class="headerlink" href="#build-notes" title="Permanent link">&para;</a></h2>
 <ul>
