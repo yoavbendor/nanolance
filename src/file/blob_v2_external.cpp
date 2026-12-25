@@ -1061,6 +1061,10 @@ bool blob_v2_read(const BlobV2Location& location, const std::uint64_t offset, co
         if (io::fetch_external_blob(location.file, at, length, out.data(), out.size(), got, message) !=
                 io::BlobStatus::Ok ||
             got != out.size()) {
+            if (message.empty()) {  // a short read: the object ends before the blob's range does
+                message = "it ends before the blob's range (" + std::to_string(got) + " of " + std::to_string(length) +
+                          " bytes at offset " + std::to_string(at) + "); was it replaced by a shorter one?";
+            }
             error = "cannot read external blob " + location.file + ": " + message;
             out.clear();
             return false;

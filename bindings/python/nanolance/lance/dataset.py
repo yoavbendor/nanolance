@@ -3507,6 +3507,15 @@ class MergeInsertBuilder:
         self._target_bases = None
         self._target_all_bases = False
         self._include_primary = True
+        self._allow_outside = False
+
+    def allow_external_blob_outside_bases(self, allow: bool = True) -> "MergeInsertBuilder":
+        """Accept external blob URIs outside the dataset's registered bases, stored as absolute URIs, as
+        ``write_dataset(..., allow_external_blob_outside_bases=True)`` does. nanolance-only: pylance 12.0.0's
+        merge_insert has no such switch and refuses them. The dataset it writes reads in pylance as one
+        written by write_dataset with the flag."""
+        self._allow_outside = bool(allow)
+        return self
 
     def when_matched_update_all(self, condition: Optional[str] = None) -> "MergeInsertBuilder":
         """Update matched rows; with `condition` (SQL over `source.<col>` and `target.<col>`), only
@@ -3639,12 +3648,15 @@ class MergeInsertBuilder:
                 )
             if self._update_all and not self._delete_by_source and not self._update_condition:
                 return self._rewrite_columns(reader.read_all())
+        given = set(reader.schema.names)
         if len(reader.schema.names) < len(target.names):
             reader = self._fill_missing_columns(reader, target)
-        blob_columns = [i for i, f in enumerate(target) if _is_blob_v2(f)]
+        # The source's external blob URIs, refused as Lance refuses them. A blob column the source leaves out
+        # keeps the dataset's own blobs, whose links were accepted when they were written: not checked again.
+        blob_columns = [i for i, f in enumerate(target) if _is_blob_v2(f) and f.name in given]
 
-        def checked(batch):  # a source's external blob URIs, refused as Lance refuses them
-            return _blob_batch(batch, blob_columns, "reference", False) if blob_columns else batch
+        def checked(batch):
+            return _blob_batch(batch, blob_columns, "reference", self._allow_outside) if blob_columns else batch
 
         if blob_columns:  # refused before the merge starts, not from inside its stream
             batches = [checked(_conform(b, target)) for b in reader]
@@ -3736,6 +3748,34 @@ class MergeInsertBuilder:
         return Transaction(int(read_version), operation), stats
 
 
+    def _blobs_as_input(self, rows: List[int], name: str, field: pa.Field) -> pa.Array:
+        """The blobs of column `name` at scan positions `rows`, as the writer takes them: an external blob
+        is its URI (with its range, if it has one), any other blob its bytes, a null blob null. A merge
+        that leaves the column out keeps them so. Only the internal blobs' bytes are read."""
+        described = self._ds.take(rows, columns=[name]).column(name).to_pylist()
+        n = len(described)
+        data, uris, positions, sizes = [None] * n, [None] * n, [None] * n, [None] * n
+        internal = [i for i, d in enumerate(described) if d is not None and d["kind"] != _BLOB_KIND_EXTERNAL]
+        if internal:
+            with native():
+                got = self._ds._take([rows[i] for i in internal], [name], False,
+                                     blob_handling=_nanolance.BLOB_BINARY).column(name).to_pylist()
+            for i, value in zip(internal, got):
+                data[i] = value
+        for i, d in enumerate(described):
+            if d is not None and d["kind"] == _BLOB_KIND_EXTERNAL:
+                uris[i] = d["blob_uri"]
+                if d["size"]:  # size 0: the whole object, sized when read
+                    positions[i], sizes[i] = d["position"], d["size"]
+        storage = field.type.storage_type if isinstance(field.type, pa.ExtensionType) else field.type
+        children = {"data": pa.array(data, pa.large_binary()), "uri": pa.array(uris, pa.utf8()),
+                    "position": pa.array(positions, pa.uint64()), "size": pa.array(sizes, pa.uint64())}
+        struct = pa.StructArray.from_arrays(
+            [children[storage.field(k).name].cast(storage.field(k).type) for k in range(storage.num_fields)],
+            fields=list(storage), mask=pa.array([d is None for d in described], pa.bool_()))
+        return pa.ExtensionArray.from_storage(field.type, struct) if isinstance(field.type, pa.ExtensionType) \
+            else struct
+
     def _fill_missing_columns(self, reader: pa.RecordBatchReader, target: pa.Schema,
                               read_old: bool = True) -> pa.RecordBatchReader:
         """A source with part of the dataset's columns, made whole: a matched row keeps the values
@@ -3761,6 +3801,10 @@ class MergeInsertBuilder:
         matched = at.drop_null()
         if len(matched) and read_old:
             old = self._ds.take(matched.to_pylist(), columns=missing)
+            for n in missing:  # a blob column comes back as descriptions; the writer takes blobs
+                if _is_blob_v2(target.field(n)):
+                    blobs = self._blobs_as_input(matched.to_pylist(), n, target.field(n))
+                    old = old.set_column(old.schema.get_field_index(n), n, blobs)
         else:
             old = pa.table({n: pa.array([], target.field(n).type) for n in missing})
         # Row i of `old` belongs to the i-th matched source row; the others take null.
@@ -5400,6 +5444,9 @@ def _is_blob_field(field: pa.Field) -> bool:
     """A blob column, as a scan returns it: a Blob v2 or a legacy blob column."""
     metadata = field.metadata or {}
     return metadata.get(b"lance-encoding:blob") == b"true" or _is_blob_v2(field)
+
+
+_BLOB_KIND_EXTERNAL = 3  # a blob description's kind: 0 inline, 1 packed, 2 dedicated, 3 external
 
 
 def _is_blob_v2(field: pa.Field) -> bool:

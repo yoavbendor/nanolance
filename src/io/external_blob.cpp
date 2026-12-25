@@ -21,6 +21,10 @@
 #include <string>
 #include <utility>
 
+#ifndef _WIN32
+#include <sys/stat.h>
+#endif
+
 #ifdef NANO_LANCE_READER_HAS_S3
 #ifdef NANO_LANCE_S3_AWS_SDK
 #include <s3_aws_sdk_stream.h>
@@ -97,10 +101,46 @@ NanoLanceS3Factory& s3_factory() {
 constexpr std::size_t kS3ReadAheadBytes = 32U * 1024U * 1024U;
 #endif
 
+// What a local file is, to see that the one a handle has open is still the one at its path: a file
+// replaced (written elsewhere and renamed over it, as editors and atomic writers do) or rewritten has
+// another inode, size or modification time, and its handle is reopened.
+struct FileStamp {
+    std::uintmax_t size = 0;
+    std::filesystem::file_time_type modified{};
+    unsigned long long device = 0;
+    unsigned long long inode = 0;
+    bool operator==(const FileStamp& o) const {
+        return size == o.size && modified == o.modified && device == o.device && inode == o.inode;
+    }
+};
+
+bool stamp_file(const std::string& path, FileStamp& out) {
+    const std::filesystem::path fs_path = nano_lance::utf8::from_utf8(path);
+    std::error_code ec;
+    out.size = std::filesystem::file_size(fs_path, ec);
+    if (ec) {
+        return false;
+    }
+    out.modified = std::filesystem::last_write_time(fs_path, ec);
+    if (ec) {
+        return false;
+    }
+#ifndef _WIN32
+    struct stat st {};
+    if (::stat(path.c_str(), &st) != 0) {
+        return false;
+    }
+    out.device = static_cast<unsigned long long>(st.st_dev);
+    out.inode = static_cast<unsigned long long>(st.st_ino);
+#endif
+    return true;
+}
+
 // One open object handle: a file stream, a (seekable, range-GET-backed) S3 stream, or an http(s) object.
 struct BlobHandle {
     bool is_s3 = false;
     std::ifstream file;
+    FileStamp stamp;  // file:// only: the file as it was when opened
     std::unique_ptr<std::istream> s3stream;
 #ifdef NANO_LANCE_READER_HAS_HTTP
     std::unique_ptr<nanos3reader::HttpRangeSource> http;
@@ -165,7 +205,12 @@ std::string unsupported_scheme_text() {
 BlobHandle* open_handle(const std::string& suri, Scheme scheme, std::string& error) {
     auto fresh = std::make_unique<BlobHandle>();
     if (scheme == Scheme::File) {
-        fresh->file.open(file_uri_to_path(suri), std::ios::binary);
+        const std::string path = file_uri_to_path(suri);
+        if (!stamp_file(path, fresh->stamp)) {
+            error = "failed to open file:// path";
+            return nullptr;
+        }
+        fresh->file.open(path, std::ios::binary);
         if (!fresh->file) {
             error = "failed to open file:// path";
             return nullptr;
@@ -191,6 +236,12 @@ BlobHandle* open_handle(const std::string& suri, Scheme scheme, std::string& err
         g_handles.pop_back();
     }
     return g_handles.front().second.get();
+}
+
+// Whether the file at a file:// handle's path is still the one it has open (one stat per read).
+bool file_unchanged(const BlobHandle& handle, const std::string& suri) {
+    FileStamp now;
+    return stamp_file(file_uri_to_path(suri), now) && now == handle.stamp;
 }
 
 #ifdef NANO_LANCE_READER_HAS_HTTP
@@ -234,6 +285,10 @@ BlobStatus fetch_external_blob(const std::string& suri, std::uint64_t position, 
         }
     }
     BlobHandle* handle = find_handle(suri);
+    if (handle != nullptr && scheme == Scheme::File && !file_unchanged(*handle, suri)) {
+        drop_front_handle();  // the file at the path is not the one open: read the one there now
+        handle = nullptr;
+    }
     if (handle == nullptr && (handle = open_handle(suri, scheme, error)) == nullptr) {
         return BlobStatus::IoError;
     }
