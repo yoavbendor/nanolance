@@ -1276,10 +1276,6 @@
   "src/table/row_ids.cpp::resolve_row_ids": {
    "lines": 65,
    "cc": 20
-  },
-  "src/table/transaction_file.cpp::operation": {
-   "lines": 232,
-   "cc": 77
   }
  }
 }
