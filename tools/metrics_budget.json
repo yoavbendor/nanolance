@@ -149,10 +149,6 @@
    "lines": 67,
    "cc": 29
   },
-  "src/arrow/schema_mapper.cpp::parse_format": {
-   "lines": 208,
-   "cc": 60
-  },
   "src/base/float_text.hpp::to_text": {
    "lines": 59,
    "cc": 23

@@ -424,6 +424,13 @@ Progress:
   messages): 327,230 cases, the result, the error and a dump of every part of the operation
   identical, old against new. Breaking steps: 45 mutations, every one changes results. Off the read
   path. Budget 317 → 316.
+- [x] 2026-12-25 `parse_format` (`src/arrow/schema_mapper.cpp`, 208 lines): an Arrow C format string's
+  Lance logical type, as a table of the formats that name their type whole (27 of them) and one
+  function each for timestamp (with the UTC-offset refusal), duration and decimal formats. Same
+  output: every string of up to 4 characters over the 39 characters Arrow formats use, and
+  structured timestamp, duration, decimal and fixed-width forms -- 2,374,517 inputs, the type, the
+  support flag and the refusal identical, old against new. Breaking steps: 14 mutations, every one
+  changes results. Called once per field, not per row. Budget 316 → 315.
 
 ## Phase 4: examples that check themselves
 
