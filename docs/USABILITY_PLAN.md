@@ -414,6 +414,16 @@ Progress:
   mutations, 32 change results (three by a crash); the other three cannot be reached from a public
   call (an old segment's rows under stable row ids, a scan of no fragments, a segment's own
   manifest, which is the latest). Off the read path. Budget 318 → 317.
+- [x] 2026-12-25 `decode_operation` (`src/table/dataset_operation.cpp`, 200 lines, complexity 113): a
+  transaction's operation read back, as one small decoder per operation kind chosen from a table
+  (kinds without one, Clone among them, are refused before any field is read), sharing Overwrite's
+  and Merge's first fields. Same output: a program decodes every transaction file of the three
+  datasets above (95 operations) as its own kind and as each of the 18 numbers around them, 5,700
+  byte-level mutations of them, and 320,000 generated messages (random fields of every wire type
+  holding real fragments, indices, data files, schema fields and base paths, or nested random
+  messages): 327,230 cases, the result, the error and a dump of every part of the operation
+  identical, old against new. Breaking steps: 45 mutations, every one changes results. Off the read
+  path. Budget 317 → 316.
 
 ## Phase 4: examples that check themselves
 

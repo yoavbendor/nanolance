@@ -1165,10 +1165,6 @@
    "lines": 27,
    "cc": 19
   },
-  "src/table/dataset_operation.cpp::decode_operation": {
-   "lines": 200,
-   "cc": 113
-  },
   "src/table/dataset_refs.cpp::check_valid_branch": {
    "lines": 42,
    "cc": 17
