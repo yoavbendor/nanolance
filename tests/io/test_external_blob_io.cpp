@@ -48,6 +48,27 @@ std::string fetch(const std::string& uri, std::uint64_t position, std::uint64_t 
 
 }  // namespace
 
+// A file this thread holds open, then replaced (written elsewhere and renamed over it), rewritten in place and cut
+// short: each read returns what the path holds now, not the bytes of the file the old handle has open.
+int check_replaced_file(const std::filesystem::path& dir) {
+    const auto path = dir / "replaced.txt";
+    const std::string uri = "file://" + path.string();
+    std::string error;
+    io::BlobStatus status{};
+    write_file(path, "version one");
+    require(fetch(uri, 0, kAll, status, error) == "version one", "the first file is read");
+    write_file(dir / "replaced.tmp", "VERSION TWO, longer");
+    std::filesystem::rename(dir / "replaced.tmp", path);
+    require(fetch(uri, 0, kAll, status, error) == "VERSION TWO, longer", "a file renamed over the path is read anew");
+    write_file(path, "v3");
+    require(fetch(uri, 0, kAll, status, error) == "v3", "a file rewritten shorter is read anew");
+    std::size_t n = 99;
+    std::uint8_t buf[8]{};
+    require(io::fetch_external_blob(uri, 0, 7, buf, sizeof buf, n, error) == io::BlobStatus::Ok && n == 2,
+            "a range longer than the new file returns only its bytes");
+    return 4;
+}
+
 int main() {
     int checks = 0;
     const auto dir = std::filesystem::temp_directory_path() /
@@ -164,6 +185,8 @@ int main() {
                 "unset, a file outside the former base is served again");
         checks += 1;
     }
+
+    checks += check_replaced_file(dir);
 
     std::error_code ec;
     std::filesystem::remove_all(dir, ec);

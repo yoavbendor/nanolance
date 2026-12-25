@@ -210,6 +210,70 @@ def test_dataset_operations_on_two_blob_columns(tmp_path, external):
         nl.dataset(paths[nl]).merge_insert("id").when_not_matched_insert_all().execute(_rows(lance, 900, 30, external))
 
 
+def test_merge_of_some_columns_keeps_every_blob(tmp_path, external):
+    """A merge whose source leaves the blob column out keeps each matched row's blob as it was, whatever its
+    kind (inline, packed, dedicated, external whole or ranged, empty, null), in both write modes, and gives an
+    inserted row a null blob. It once failed ("`uri` is null"): the kept blobs were read back as descriptions
+    and handed to the writer as blobs. A kept external link outside the bases is not refused again."""
+    lance = require_pylance()
+    values = _values(lance, external)
+    table = _table(lance, values, inline_size_threshold=8, dedicated_size_threshold=1000)
+    table = table.append_column("title", pa.array(["old"] * len(values)))
+    for mode in ("auto", "rewrite_columns"):
+        path = str(tmp_path / mode)
+        nl.write_dataset(table, path, allow_external_blob_outside_bases=True)
+        before = nl.dataset(path).to_table(blob_handling="all_binary").sort_by("id")["blob"].to_pylist()
+        ids = list(range(len(values))) + ([100] if mode == "auto" else [])
+        source = pa.table({"id": pa.array(ids, pa.int64()), "title": ["new"] * len(ids)})
+        builder = nl.dataset(path).merge_insert("id").when_matched_update_all().write_mode(mode)
+        stats = (builder.when_not_matched_insert_all() if mode == "auto" else builder).execute(source)
+        assert stats["num_updated_rows"] == len(values)
+        for reader in (nl, lance):
+            after = reader.dataset(path).to_table(blob_handling="all_binary").sort_by("id")
+            assert after["title"].to_pylist() == ["new"] * len(ids)
+            assert after["blob"].to_pylist() == before + ([None] if mode == "auto" else [])
+
+
+def test_merge_insert_outside_links_opt_in(tmp_path, external):
+    """merge_insert refuses an external link outside the bases, as pylance does; the nanolance-only
+    allow_external_blob_outside_bases() stores it, as write_dataset's flag does, and pylance reads it."""
+    lance = require_pylance()
+    path = str(tmp_path / "d")
+    nl.write_dataset(_table(lance, [b"a"]), path)
+    source = _table(lance, [b"x", lance.blob.Blob.from_uri(external)])
+    merge = lambda: nl.dataset(path).merge_insert("id").when_matched_update_all().when_not_matched_insert_all()
+    with pytest.raises(OSError, match="outside registered external bases"):
+        merge().execute(source)
+    assert merge().allow_external_blob_outside_bases().execute(source)["num_inserted_rows"] == 1
+    for reader in (nl, lance):
+        got = reader.dataset(path).to_table(blob_handling="all_binary").sort_by("id")["blob"].to_pylist()
+        assert got == [b"x", bytes(range(256)) * 4]
+
+
+def test_replaced_file_is_read_anew(tmp_path):
+    """An open dataset reads an external file:// blob as the path holds it now: a file renamed over it (as
+    editors and atomic writers replace one) or rewritten is read anew, as pylance reads it, not from the old
+    file's open handle; a range the new file no longer holds is an error that says so."""
+    lance = require_pylance()
+    doc = tmp_path / "doc.txt"
+    doc.write_bytes(b"version one")
+    path = str(tmp_path / "d")
+    nl.write_dataset(_table(lance, [lance.blob.Blob.from_uri(doc.as_uri()),
+                                    lance.blob.Blob.from_uri(doc.as_uri(), position=0, size=7)]),
+                     path, allow_external_blob_outside_bases=True)
+    ds = nl.dataset(path)
+    read = lambda: [f.readall() for f in ds.take_blobs("blob", indices=[0, 1])]
+    assert read() == [b"version one", b"version"]
+    (tmp_path / "doc.tmp").write_bytes(b"VERSION TWO, longer")
+    os.replace(tmp_path / "doc.tmp", doc)
+    assert read() == [b"VERSION TWO, longer", b"VERSION"] == \
+        [f.readall() for f in lance.dataset(path).take_blobs("blob", indices=[0, 1])]
+    doc.write_bytes(b"v3")
+    assert ds.take_blobs("blob", indices=[0])[0].readall() == b"v3"
+    with pytest.raises(Exception, match="ends before the blob's range"):
+        ds.take_blobs("blob", indices=[1])[0].readall()
+
+
 def test_append_rules(tmp_path):
     lance = require_pylance()
     storage = pa.struct([pa.field("data", pa.large_binary()), pa.field("uri", pa.utf8())])
