@@ -193,10 +193,6 @@
    "lines": 128,
    "cc": 33
   },
-  "src/dataset/dataset_ops.cpp::dataset_compact_commit": {
-   "lines": 244,
-   "cc": 57
-  },
   "src/dataset/dataset_ops.cpp::key_of": {
    "lines": 52,
    "cc": 19

@@ -2350,148 +2350,206 @@ bool dataset_compact_execute(const std::filesystem::path& dataset_path, const Co
     return true;
 }
 
-bool dataset_compact_commit(const std::filesystem::path& dataset_path, const CompactionOptions& options,
-                            std::uint64_t read_version, const std::vector<CompactionRewrite>& rewrites,
-                            CompactionMetrics& metrics, std::uint64_t& new_version, std::string& error) {
-    error.clear();
-    metrics = {};
-    new_version = read_version;
-    if (std::all_of(rewrites.begin(), rewrites.end(),
-                    [](const CompactionRewrite& r) { return r.old_fragment_ids.empty(); })) {
+namespace {
+
+/// Committing a compaction's rewrites, as Lance does, in named steps: check and gather the
+/// rewrites (the fragments they replace, the new ones, the metrics), a conflict check against the
+/// latest version, a version reserving the new fragments' ids, the rewrite on top of it (the new
+/// fragments numbered and in place, the deletion flags), the indexes (Lance's deferred remap
+/// through the fragment reuse index, or the rewritten fragments leaving their coverage), the
+/// commit, then the indexes taking the compacted fragments back in.
+class CompactCommit {
+public:
+    CompactCommit(const std::filesystem::path& dataset_path, const CompactionOptions& options,
+                  std::uint64_t read_version, const std::vector<CompactionRewrite>& rewrites,
+                  CompactionMetrics& metrics, std::string& error)
+        : path_(dataset_path), options_(options), read_version_(read_version), rewrites_(rewrites),
+          metrics_(metrics), error_(error) {}
+
+    bool run(std::uint64_t& new_version) {
+        error_.clear();
+        metrics_ = {};
+        new_version = read_version_;
+        if (std::all_of(rewrites_.begin(), rewrites_.end(),
+                        [](const CompactionRewrite& r) { return r.old_fragment_ids.empty(); })) {
+            return true;
+        }
+        if (!load_manifest_version(path_, read_version_, original_, error_)) {
+            return false;
+        }
+        if (options_.defer_index_remap && is_stable(original_)) {
+            error_ = "defer_index_remap is not supported on a dataset with stable row ids";
+            return false;
+        }
+        if (!gather_rewrites() || !check_latest() || !reserve(new_version) || !place_new_fragments()) {
+            return false;
+        }
+        if (options_.defer_index_remap ? !remap_deferred() : !leave_index_coverage()) {
+            return false;
+        }
+        manifest_.operation = pb::Manifest::Operation::Rewrite;
+        if (!commit(path_, std::move(manifest_), new_version, error_, false)) {
+            return false;
+        }
+        if (options_.defer_index_remap || !options_.reindex || affected_.empty()) {
+            return true;
+        }
+        reindex(new_version);
         return true;
     }
-    pb::Manifest original;
-    if (!load_manifest_version(dataset_path, read_version, original, error)) {
-        return false;
-    }
-    if (options.defer_index_remap && is_stable(original)) {
-        error = "defer_index_remap is not supported on a dataset with stable row ids";
-        return false;
-    }
-    // The rewritten fragments, and the new ones (their messages decoded, ids assigned below).
-    std::vector<std::uint64_t> rewritten_ids;
-    std::vector<pb::DataFragment> created;
-    std::vector<std::size_t> created_per_rewrite;
-    for (const auto& rewrite : rewrites) {
-        for (const auto id : rewrite.old_fragment_ids) {
-            const auto it = std::find_if(original.fragments.begin(), original.fragments.end(),
-                                         [&](const pb::DataFragment& f) { return f.id == id; });
-            if (it == original.fragments.end()) {
-                error = "fragment " + std::to_string(id) + " is not in version " + std::to_string(read_version);
-                return false;
-            }
-            rewritten_ids.push_back(id);
-            // Lance counts a fragment's deletion file among the files a compaction removes.
-            metrics.files_removed += it->files.size() + (it->deletion_file.present ? 1U : 0U);
-        }
-        for (const auto& message : rewrite.new_fragments) {
-            pb::DataFragment f;
-            if (!pb::decode_data_fragment(message, f)) {
-                error = "a rewritten fragment is malformed";
-                return false;
-            }
-            created.push_back(std::move(f));
-        }
-        created_per_rewrite.push_back(rewrite.new_fragments.size());
-    }
-    metrics.fragments_removed = rewritten_ids.size();
-    metrics.fragments_added = created.size();
-    metrics.files_added = created.size();
 
-    // The first rewritten fragment (of those the compaction replaces) that `current` no longer holds as `original`
-    // does: a writer changed it since the read version.
-    const auto changed_rewrite = [&](const pb::Manifest& current) -> std::optional<std::uint64_t> {
-        for (const auto rewritten : rewritten_ids) {
+private:
+    const pb::DataFragment* original_fragment(std::uint64_t id) const {
+        const auto it = std::find_if(original_.fragments.begin(), original_.fragments.end(),
+                                     [&](const pb::DataFragment& f) { return f.id == id; });
+        return it == original_.fragments.end() ? nullptr : &*it;
+    }
+
+    bool rewritten(std::uint64_t id) const {
+        return std::find(rewritten_ids_.begin(), rewritten_ids_.end(), id) != rewritten_ids_.end();
+    }
+
+    /// The `k`-th new fragment, once in place at the end of the manifest.
+    const pb::DataFragment& new_fragment(std::size_t k) const {
+        return manifest_.fragments[manifest_.fragments.size() - created_count_ + k];
+    }
+
+    /// The rewritten fragments, and the new ones (their messages decoded, ids assigned later).
+    bool gather_rewrites() {
+        for (const auto& rewrite : rewrites_) {
+            for (const auto id : rewrite.old_fragment_ids) {
+                const auto* f = original_fragment(id);
+                if (f == nullptr) {
+                    error_ = "fragment " + std::to_string(id) + " is not in version " + std::to_string(read_version_);
+                    return false;
+                }
+                rewritten_ids_.push_back(id);
+                // Lance counts a fragment's deletion file among the files a compaction removes.
+                metrics_.files_removed += f->files.size() + (f->deletion_file.present ? 1U : 0U);
+            }
+            for (const auto& message : rewrite.new_fragments) {
+                pb::DataFragment f;
+                if (!pb::decode_data_fragment(message, f)) {
+                    error_ = "a rewritten fragment is malformed";
+                    return false;
+                }
+                created_.push_back(std::move(f));
+            }
+            created_per_rewrite_.push_back(rewrite.new_fragments.size());
+        }
+        created_count_ = created_.size();
+        metrics_.fragments_removed = rewritten_ids_.size();
+        metrics_.fragments_added = created_.size();
+        metrics_.files_added = created_.size();
+        return true;
+    }
+
+    /// The first rewritten fragment that `current` no longer holds as the read version does: a
+    /// writer changed it since.
+    std::optional<std::uint64_t> changed_rewrite(const pb::Manifest& current) const {
+        for (const auto id : rewritten_ids_) {
             const auto now = std::find_if(current.fragments.begin(), current.fragments.end(),
-                                          [&](const pb::DataFragment& f) { return f.id == rewritten; });
-            const auto then = std::find_if(original.fragments.begin(), original.fragments.end(),
-                                           [&](const pb::DataFragment& f) { return f.id == rewritten; });
-            if (now == current.fragments.end() || pb::encode_data_fragment(*now) != pb::encode_data_fragment(*then)) {
-                return rewritten;
+                                          [&](const pb::DataFragment& f) { return f.id == id; });
+            if (now == current.fragments.end() ||
+                pb::encode_data_fragment(*now) != pb::encode_data_fragment(*original_fragment(id))) {
+                return id;
             }
         }
         return std::nullopt;
-    };
-    // As Lance commits a compaction: first a version reserving the new fragments' ids, then the rewrite, made on
-    // top of the reserving version. A fragment it rewrote that a writer changed in between makes it a conflict,
-    // and it is planned again. That is checked first, so a conflict known before the reservation leaves no
-    // reserved version behind (the planning again reserves once, as an undisturbed compaction does).
-    pb::Manifest latest;
-    std::uint64_t latest_version = 0;
-    if (!load_latest_manifest(dataset_path, latest, latest_version, error)) {
+    }
+
+    bool conflict_in(const pb::Manifest& current) {
+        if (const auto changed = changed_rewrite(current)) {
+            error_ = "commit conflict: fragment " + std::to_string(*changed) + " changed during the compaction";
+            return true;
+        }
         return false;
     }
-    if (const auto changed = changed_rewrite(latest)) {
-        error = "commit conflict: fragment " + std::to_string(*changed) + " changed during the compaction";
-        return false;
+
+    /// As Lance commits a compaction: first a version reserving the new fragments' ids, then the
+    /// rewrite on top of it. A fragment it rewrote that a writer changed in between makes it a
+    /// conflict, to be planned again. That is checked first, so a conflict known before the
+    /// reservation leaves no reserved version behind.
+    bool check_latest() {
+        pb::Manifest latest;
+        std::uint64_t latest_version = 0;
+        return load_latest_manifest(path_, latest, latest_version, error_) && !conflict_in(latest);
     }
-    pb::Manifest reserve = original;
-    reserve.operation = pb::Manifest::Operation::Reserve;
-    reserve.reserved_fragments = static_cast<std::uint32_t>(created.size());
-    if (!created.empty()) {
-        note_fragment_id(reserve, next_fragment_id(original) + created.size() - 1U);
+
+    bool reserve(std::uint64_t& new_version) {
+        pb::Manifest reserve = original_;
+        reserve.operation = pb::Manifest::Operation::Reserve;
+        reserve.reserved_fragments = static_cast<std::uint32_t>(created_.size());
+        if (!created_.empty()) {
+            note_fragment_id(reserve, next_fragment_id(original_) + created_.size() - 1U);
+        }
+        if (!commit_next_version(path_, std::move(reserve), reserved_version_, error_)) {
+            return false;
+        }
+        new_version = reserved_version_;
+        return load_manifest_version(path_, reserved_version_, manifest_, error_) && !conflict_in(manifest_);
     }
-    std::uint64_t reserved_version = 0;
-    if (!commit_next_version(dataset_path, std::move(reserve), reserved_version, error)) {
-        return false;
+
+    /// The new fragments numbered from the reserved ids and put in place of the rewritten ones; the
+    /// deletion-file flags dropped when no fragment has deletions left.
+    bool place_new_fragments() {
+        const std::uint64_t first_new_id = manifest_.max_fragment_id + 1U - created_.size();
+        for (std::size_t k = 0; k < created_.size(); ++k) {
+            created_[k].id = first_new_id + k;
+        }
+        std::erase_if(manifest_.fragments, [&](const pb::DataFragment& f) { return rewritten(f.id); });
+        for (auto& f : created_) {
+            manifest_.fragments.push_back(std::move(f));
+        }
+        const bool deletions = std::any_of(manifest_.fragments.begin(), manifest_.fragments.end(),
+                                           [](const pb::DataFragment& f) { return f.deletion_file.present; });
+        if (!deletions) {
+            manifest_.reader_feature_flags &= ~pb::kFlagDeletionFiles;
+            manifest_.writer_feature_flags &= ~pb::kFlagDeletionFiles;
+        }
+        return true;
     }
-    new_version = reserved_version;
-    pb::Manifest manifest;
-    if (!load_manifest_version(dataset_path, reserved_version, manifest, error)) {
-        return false;
+
+    using CoverageGroup = std::pair<std::vector<std::uint32_t>, std::vector<std::uint32_t>>;
+
+    /// One rewritten fragment into its reuse group: its surviving row addresses, its row counts.
+    bool add_old_fragment(std::uint64_t id, FragReuseWriteGroup& group, CoverageGroup& coverage) {
+        const auto& f = *original_fragment(id);
+        std::vector<std::uint32_t> deleted;
+        if (f.deletion_file.present &&
+            !read_manifest_deletion_vector(path_, original_, f.id, f.deletion_file, deleted, error_)) {
+            return false;
+        }
+        for (std::uint64_t offset = 0; offset < f.physical_rows; ++offset) {
+            if (!std::binary_search(deleted.begin(), deleted.end(), static_cast<std::uint32_t>(offset))) {
+                group.changed_row_addrs.push_back((f.id << 32U) | offset);
+            }
+        }
+        group.old_fragments.push_back({f.id, f.physical_rows,
+                                       f.deletion_file.present ? f.deletion_file.num_deleted_rows : 0U});
+        coverage.first.push_back(static_cast<std::uint32_t>(f.id));
+        return true;
     }
-    if (const auto changed = changed_rewrite(manifest)) {
-        error = "commit conflict: fragment " + std::to_string(*changed) + " changed during the compaction";
-        return false;
-    }
-    const std::uint64_t first_new_id = manifest.max_fragment_id + 1U - created.size();
-    for (std::size_t k = 0; k < created.size(); ++k) {
-        created[k].id = first_new_id + k;
-    }
-    std::erase_if(manifest.fragments, [&](const pb::DataFragment& f) {
-        return std::find(rewritten_ids.begin(), rewritten_ids.end(), f.id) != rewritten_ids.end();
-    });
-    for (auto& f : created) {
-        manifest.fragments.push_back(std::move(f));
-    }
-    const bool deletions = std::any_of(manifest.fragments.begin(), manifest.fragments.end(),
-                                       [](const pb::DataFragment& f) { return f.deletion_file.present; });
-    if (!deletions) {
-        manifest.reader_feature_flags &= ~pb::kFlagDeletionFiles;
-        manifest.writer_feature_flags &= ~pb::kFlagDeletionFiles;
-    }
-    std::vector<std::string> affected;
-    std::map<std::string, std::set<std::uint64_t>> take_back_by_index;
-    if (options.defer_index_remap) {
-        // Lance's deferred remap, in the rewrite's own version: the groups (surviving row addresses and digests)
-        // go into the fragment reuse index, and each index's coverage moves to the new fragments as the reader
-        // will remap it. The rewritten rows keep their old addresses in the indexes.
+
+    /// Lance's deferred remap, in the rewrite's own version: the groups (surviving row addresses
+    /// and digests) go into the fragment reuse index, and each index's coverage moves to the new
+    /// fragments as the reader will remap it. The rewritten rows keep their old addresses in the
+    /// indexes.
+    bool remap_deferred() {
         std::vector<FragReuseWriteGroup> groups;
-        std::vector<std::pair<std::vector<std::uint32_t>, std::vector<std::uint32_t>>> coverage_groups;
+        std::vector<CoverageGroup> coverage_groups;
         std::vector<std::uint32_t> new_ids;
         std::size_t at = 0;
-        for (std::size_t r = 0; r < rewrites.size(); ++r) {
+        for (std::size_t r = 0; r < rewrites_.size(); ++r) {
             FragReuseWriteGroup group;
-            std::pair<std::vector<std::uint32_t>, std::vector<std::uint32_t>> coverage_group;
-            for (const auto id : rewrites[r].old_fragment_ids) {
-                const auto& f = *std::find_if(original.fragments.begin(), original.fragments.end(),
-                                              [&](const pb::DataFragment& g) { return g.id == id; });
-                std::vector<std::uint32_t> deleted;
-                if (f.deletion_file.present &&
-                    !read_manifest_deletion_vector(dataset_path, original, f.id, f.deletion_file, deleted, error)) {
+            CoverageGroup coverage_group;
+            for (const auto id : rewrites_[r].old_fragment_ids) {
+                if (!add_old_fragment(id, group, coverage_group)) {
                     return false;
                 }
-                for (std::uint64_t offset = 0; offset < f.physical_rows; ++offset) {
-                    if (!std::binary_search(deleted.begin(), deleted.end(), static_cast<std::uint32_t>(offset))) {
-                        group.changed_row_addrs.push_back((f.id << 32U) | offset);
-                    }
-                }
-                group.old_fragments.push_back({f.id, f.physical_rows,
-                                               f.deletion_file.present ? f.deletion_file.num_deleted_rows : 0U});
-                coverage_group.first.push_back(static_cast<std::uint32_t>(f.id));
             }
-            for (std::size_t k = 0; k < created_per_rewrite[r]; ++k, ++at) {
-                const auto& f = manifest.fragments[manifest.fragments.size() - created.size() + at];
+            for (std::size_t k = 0; k < created_per_rewrite_[r]; ++k, ++at) {
+                const auto& f = new_fragment(at);
                 group.new_fragments.push_back({f.id, f.physical_rows, 0U});
                 coverage_group.second.push_back(static_cast<std::uint32_t>(f.id));
                 new_ids.push_back(static_cast<std::uint32_t>(f.id));
@@ -2499,7 +2557,7 @@ bool dataset_compact_commit(const std::filesystem::path& dataset_path, const Com
             groups.push_back(std::move(group));
             coverage_groups.push_back(std::move(coverage_group));
         }
-        for (auto& index : manifest.indices) {
+        for (auto& index : manifest_.indices) {
             if (is_system_index(index) || !index.has_fragment_bitmap) {
                 continue;
             }
@@ -2507,94 +2565,124 @@ bool dataset_compact_commit(const std::filesystem::path& dataset_path, const Com
             remap_coverage(index.fragment_ids, coverage_groups);
             index.fragment_bitmap_changed = index.fragment_bitmap_changed || index.fragment_ids != before;
         }
-        // The fragment reuse index: its previous versions, this one, and the coverage of the new fragments
-        // (the earlier ones it covered, less those this compaction rewrote).
+        return write_reuse_index(groups, std::move(new_ids));
+    }
+
+    /// The fragment reuse index: its previous versions, this one, and the coverage of the new
+    /// fragments (the earlier ones it covered, less those this compaction rewrote).
+    bool write_reuse_index(const std::vector<FragReuseWriteGroup>& groups, std::vector<std::uint32_t> coverage) {
         const pb::IndexMetadata* prior = nullptr;
-        for (const auto& index : original.indices) {
+        for (const auto& index : original_.indices) {
             if (index.name == kFragReuseIndexName) {
                 prior = &index;
             }
         }
-        std::vector<std::uint32_t> coverage = new_ids;
         if (prior != nullptr) {
             for (const auto id : prior->fragment_ids) {
-                if (std::find(rewritten_ids.begin(), rewritten_ids.end(), id) == rewritten_ids.end()) {
+                if (!rewritten(id)) {
                     coverage.push_back(id);
                 }
             }
         }
         pb::IndexMetadata entry;
-        if (!fragment_reuse_index_entry(prior, reserved_version + 1U, groups, coverage, entry, error)) {
+        if (!fragment_reuse_index_entry(prior, reserved_version_ + 1U, groups, coverage, entry, error_)) {
             return false;
         }
-        std::erase_if(manifest.indices, [](const pb::IndexMetadata& index) {
+        std::erase_if(manifest_.indices, [](const pb::IndexMetadata& index) {
             return index.name == kFragReuseIndexName;
         });
-        manifest.indices.push_back(std::move(entry));
-    } else {
-        // An index keeps covering the fragments the compaction left alone. Those it rewrote leave its
-        // coverage -- it points at their rows' old addresses -- and Lance scans them instead.
-        for (const auto& index : manifest.indices) {
-            const bool touched = std::any_of(index.fragment_ids.begin(), index.fragment_ids.end(), [&](std::uint32_t id) {
-                return std::find(rewritten_ids.begin(), rewritten_ids.end(), id) != rewritten_ids.end();
-            });
+        manifest_.indices.push_back(std::move(entry));
+        return true;
+    }
+
+    /// An index keeps covering the fragments the compaction left alone. Those it rewrote leave its
+    /// coverage -- it points at their rows' old addresses -- and Lance scans them instead.
+    bool leave_index_coverage() {
+        for (const auto& index : manifest_.indices) {
+            const bool touched = std::any_of(index.fragment_ids.begin(), index.fragment_ids.end(),
+                                             [&](std::uint32_t id) { return rewritten(id); });
+            if (!touched || is_system_index(index)) {
+                continue;
+            }
             // Lance does not remap a zone map: the rewritten fragments leave it until optimize_indices.
             const bool zone_map = index.details_type_url.find("ZoneMap") != std::string::npos;
-            if (touched && !is_system_index(index) && !zone_map &&
-                std::find(affected.begin(), affected.end(), index.name) == affected.end()) {
-                affected.push_back(index.name);
+            if (!zone_map && std::find(affected_.begin(), affected_.end(), index.name) == affected_.end()) {
+                affected_.push_back(index.name);
             }
-            // The new fragments of each rewrite whose old fragments this index covered all of (Lance remaps
-            // just those into it; the planner does not mix covered and uncovered fragments in one rewrite).
-            if (touched && !is_system_index(index)) {
-                auto& take_back = take_back_by_index[index.name];
-                const std::set<std::uint32_t> had(index.fragment_ids.begin(), index.fragment_ids.end());
-                std::size_t at = 0;
-                for (std::size_t r = 0; r < rewrites.size(); ++r) {
-                    const auto& old_ids = rewrites[r].old_fragment_ids;
-                    const bool all = std::all_of(old_ids.begin(), old_ids.end(), [&](std::uint64_t id) {
-                        return had.count(static_cast<std::uint32_t>(id)) != 0U;
-                    });
-                    for (std::size_t k = 0; k < created_per_rewrite[r]; ++k, ++at) {
-                        if (all) {
-                            take_back.insert(manifest.fragments[manifest.fragments.size() - created.size() + at].id);
-                        }
-                    }
+            note_take_back(index);
+        }
+        drop_fragments_from_indices(manifest_.indices, rewritten_ids_);
+        return true;
+    }
+
+    /// The new fragments of each rewrite whose old fragments `index` covered all of (Lance remaps
+    /// just those into it; the planner does not mix covered and uncovered fragments in one rewrite).
+    void note_take_back(const pb::IndexMetadata& index) {
+        auto& take_back = take_back_by_index_[index.name];
+        const std::set<std::uint32_t> had(index.fragment_ids.begin(), index.fragment_ids.end());
+        std::size_t at = 0;
+        for (std::size_t r = 0; r < rewrites_.size(); ++r) {
+            const auto& old_ids = rewrites_[r].old_fragment_ids;
+            const bool all = std::all_of(old_ids.begin(), old_ids.end(), [&](std::uint64_t id) {
+                return had.count(static_cast<std::uint32_t>(id)) != 0U;
+            });
+            for (std::size_t k = 0; k < created_per_rewrite_[r]; ++k, ++at) {
+                if (all) {
+                    take_back.insert(new_fragment(at).id);
                 }
             }
         }
-        drop_fragments_from_indices(manifest.indices, rewritten_ids);
     }
-    manifest.operation = pb::Manifest::Operation::Rewrite;
-    if (!commit(dataset_path, std::move(manifest), new_version, error, false)) {
-        return false;
-    }
-    if (options.defer_index_remap || !options.reindex || affected.empty()) {
-        return true;
-    }
-    // The indexes take the compacted fragments back in: all together, or one by one when one of them
-    // cannot be rebuilt (its coverage then stays narrower; the rows are scanned, never lost).
-    OptimizeIndicesOptions reindex;
-    reindex.index_names = affected;
-    reindex.only_fragments = take_back_by_index;
-    OptimizeIndicesResult done;
-    std::string why;
-    if (dataset_optimize_indices(dataset_path, reindex, done, why)) {
-        metrics.indexes_reindexed = done.optimized;
-        new_version = done.version;
-        return true;
-    }
-    for (const auto& name : affected) {
-        reindex.index_names = {name};
-        if (dataset_optimize_indices(dataset_path, reindex, done, why)) {
-            metrics.indexes_reindexed.insert(metrics.indexes_reindexed.end(), done.optimized.begin(),
-                                             done.optimized.end());
+
+    /// The indexes take the compacted fragments back in: all together, or one by one when one of
+    /// them cannot be rebuilt (its coverage then stays narrower; the rows are scanned, never lost).
+    void reindex(std::uint64_t& new_version) {
+        OptimizeIndicesOptions reindex;
+        reindex.index_names = affected_;
+        reindex.only_fragments = take_back_by_index_;
+        OptimizeIndicesResult done;
+        std::string why;
+        if (dataset_optimize_indices(path_, reindex, done, why)) {
+            metrics_.indexes_reindexed = done.optimized;
             new_version = done.version;
-        } else {
-            metrics.indexes_not_reindexed.push_back(name);
+            return;
+        }
+        for (const auto& name : affected_) {
+            reindex.index_names = {name};
+            if (dataset_optimize_indices(path_, reindex, done, why)) {
+                metrics_.indexes_reindexed.insert(metrics_.indexes_reindexed.end(), done.optimized.begin(),
+                                                  done.optimized.end());
+                new_version = done.version;
+            } else {
+                metrics_.indexes_not_reindexed.push_back(name);
+            }
         }
     }
-    return true;
+
+    const std::filesystem::path& path_;
+    const CompactionOptions& options_;
+    const std::uint64_t read_version_;
+    const std::vector<CompactionRewrite>& rewrites_;
+    CompactionMetrics& metrics_;
+    std::string& error_;
+
+    pb::Manifest original_;
+    std::vector<std::uint64_t> rewritten_ids_;
+    std::vector<pb::DataFragment> created_;
+    std::size_t created_count_ = 0;
+    std::vector<std::size_t> created_per_rewrite_;
+    std::uint64_t reserved_version_ = 0;
+    pb::Manifest manifest_;
+    std::vector<std::string> affected_;
+    std::map<std::string, std::set<std::uint64_t>> take_back_by_index_;
+};
+
+}  // namespace
+
+bool dataset_compact_commit(const std::filesystem::path& dataset_path, const CompactionOptions& options,
+                            std::uint64_t read_version, const std::vector<CompactionRewrite>& rewrites,
+                            CompactionMetrics& metrics, std::uint64_t& new_version, std::string& error) {
+    return CompactCommit(dataset_path, options, read_version, rewrites, metrics, error).run(new_version);
 }
 
 bool compact_once(const std::filesystem::path& dataset_path, const CompactionOptions& options,

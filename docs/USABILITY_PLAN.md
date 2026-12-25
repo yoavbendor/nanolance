@@ -359,6 +359,19 @@ Progress:
   Lance does (every match changes; an ambiguous one is refused with Lance's error and key), with
   `test_merge_insert_key_multiplicity.py` (41 cases against pylance, 23 failing before; 380 more
   shapes compared by hand, 252 differing before and none after).
+- [x] 2026-12-25 `dataset_compact_commit` (`src/dataset/dataset_ops.cpp`, 244 lines, cc 57): a
+  `CompactCommit` whose `run` is the steps of committing a compaction (gather the rewrites and the
+  metrics, check the latest version for a conflict, reserve the new fragments' ids, put the new
+  fragments in place, then Lance's deferred remap through the fragment reuse index or the rewritten
+  fragments leaving the indexes' coverage, the commit, the reindex). Same output: 147 compactions
+  (plain, deleted, indexed with BTREE, BITMAP, ZONEMAP and INVERTED, partly indexed and mostly
+  deleted tables, with and without stable row ids, eight option sets, a second deferred compaction
+  over the first's reuse index, plans committed after another writer appended or deleted, and the
+  refusals), with metrics, returned versions, fragments, file hashes, feature flags, every index's
+  coverage, versions and details, and query answers from both engines identical, old against new.
+  Breaking steps: 26 mutations, 25 change results (one by a crash). The one left, the conflict check
+  after the reservation, only matters when a writer commits during the call. Off the read path.
+  Budget 321 → 320.
 
 ## Phase 4: examples that check themselves
 
