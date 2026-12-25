@@ -341,6 +341,37 @@ Progress:
   it: deleted rows counted as rows (76 entries change), a range slice starting at the fragment's
   first row (2). The filter's bind refusal is not shown: with it ignored the scan raises the same
   error later, so the dump cannot tell. Interop: the same pytest run, 4887 passed. Budget 323 → 322.
+- [x] 2026-12-25 `merge_insert_once` (`src/dataset/dataset_ops.cpp`, 263 lines, cc 70): a
+  `MergeInsertOnce` whose `run` is the steps of one attempt (the dataset's schema, the source and its
+  keys, the dataset's keys and row addresses, the UPDATE_IF condition, each source batch -- matched
+  rows, new rows, the kept runs written -- the rows no source row matched, then the commit or the
+  uncommitted transaction). Same output: 1,520 merges (every `when_matched` kind, insert or not,
+  delete-by-source with and without a condition, on plain, multi-fragment, deleted, stable-row-id,
+  null-holding, already-merged and indexed tables, from an older read version, uncommitted ones
+  committed, writes to a second storage base, the refusals), with stats, error texts, rows with
+  addresses and ids, fragments, data file hashes and indices identical, old against new. Breaking
+  steps: 24 mutations, 23 change 1 to 1,024 results; the one left, keeping indices in an uncommitted
+  Update, cannot change one (Lance's Update transaction carries no indices). Off the read path.
+  Budget 322 → 321.
+  Found on the way: a key that is not unique. One source row matching several dataset rows changed
+  only the last of them; two source rows matching one dataset row were both written, and under
+  stable row ids that left a table neither engine could read. Fixed in the next commit to do what
+  Lance does (every match changes; an ambiguous one is refused with Lance's error and key), with
+  `test_merge_insert_key_multiplicity.py` (41 cases against pylance, 23 failing before; 380 more
+  shapes compared by hand, 252 differing before and none after).
+- [x] 2026-12-25 `dataset_compact_commit` (`src/dataset/dataset_ops.cpp`, 244 lines, cc 57): a
+  `CompactCommit` whose `run` is the steps of committing a compaction (gather the rewrites and the
+  metrics, check the latest version for a conflict, reserve the new fragments' ids, put the new
+  fragments in place, then Lance's deferred remap through the fragment reuse index or the rewritten
+  fragments leaving the indexes' coverage, the commit, the reindex). Same output: 147 compactions
+  (plain, deleted, indexed with BTREE, BITMAP, ZONEMAP and INVERTED, partly indexed and mostly
+  deleted tables, with and without stable row ids, eight option sets, a second deferred compaction
+  over the first's reuse index, plans committed after another writer appended or deleted, and the
+  refusals), with metrics, returned versions, fragments, file hashes, feature flags, every index's
+  coverage, versions and details, and query answers from both engines identical, old against new.
+  Breaking steps: 26 mutations, 25 change results (one by a crash). The one left, the conflict check
+  after the reservation, only matters when a writer commits during the call. Off the read path.
+  Budget 321 → 320.
 
 ## Phase 4: examples that check themselves
 

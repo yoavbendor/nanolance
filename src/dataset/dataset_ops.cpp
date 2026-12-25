@@ -27,10 +27,12 @@
 #include "table/transaction_file.hpp"
 
 #include <algorithm>
+#include <cstdio>
 #include <cstring>
 #include <map>
 #include <memory>
 #include <set>
+#include <sstream>
 #include <unordered_map>
 #include <unordered_set>
 #include <chrono>
@@ -569,6 +571,86 @@ bool key_of(const ArrowArrayView& batch, const std::vector<int64_t>& columns, in
     return true;
 }
 
+/// How a key value is written in an error, by the schema's format (a date) or the array's
+/// storage type: 'd' / 'D' a date32 / date64 as YYYY-MM-DD, 'B' true or false, 'i' signed integer
+/// (timestamps as their integer), 'u' unsigned, 'f' floating point, 's' text (quoted), 'x' binary (hex); any
+/// other type as "<value>".
+char key_value_kind(const char* format, ArrowType type) {
+    if (std::strcmp(format, "tdD") == 0 || std::strcmp(format, "tdm") == 0) {
+        return format[2] == 'D' ? 'd' : 'D';
+    }
+    static const std::map<ArrowType, char> kinds = {
+        {NANOARROW_TYPE_INT8, 'i'},       {NANOARROW_TYPE_INT16, 'i'},        {NANOARROW_TYPE_INT32, 'i'},
+        {NANOARROW_TYPE_INT64, 'i'},      {NANOARROW_TYPE_DATE32, 'i'},       {NANOARROW_TYPE_DATE64, 'i'},
+        {NANOARROW_TYPE_TIMESTAMP, 'i'},  {NANOARROW_TYPE_BOOL, 'B'},         {NANOARROW_TYPE_UINT8, 'u'},
+        {NANOARROW_TYPE_UINT16, 'u'},     {NANOARROW_TYPE_UINT32, 'u'},       {NANOARROW_TYPE_UINT64, 'u'},
+        {NANOARROW_TYPE_HALF_FLOAT, 'f'}, {NANOARROW_TYPE_FLOAT, 'f'},        {NANOARROW_TYPE_DOUBLE, 'f'},
+        {NANOARROW_TYPE_STRING, 's'},     {NANOARROW_TYPE_LARGE_STRING, 's'}, {NANOARROW_TYPE_STRING_VIEW, 's'},
+        {NANOARROW_TYPE_BINARY, 'x'},     {NANOARROW_TYPE_LARGE_BINARY, 'x'}, {NANOARROW_TYPE_BINARY_VIEW, 'x'},
+        {NANOARROW_TYPE_FIXED_SIZE_BINARY, 'x'},
+    };
+    const auto it = kinds.find(type);
+    return it == kinds.end() ? '?' : it->second;
+}
+
+std::string key_value_text(const char* format, const ArrowArrayView* v, int64_t at) {
+    const char kind = key_value_kind(format, v->storage_type);
+    switch (kind) {
+        case 'i':
+            return std::to_string(ArrowArrayViewGetIntUnsafe(v, at));
+        case 'u':
+            return std::to_string(ArrowArrayViewGetUIntUnsafe(v, at));
+        case 'B':
+            return ArrowArrayViewGetIntUnsafe(v, at) != 0 ? "true" : "false";
+        case 'd':
+        case 'D': {
+            auto days = ArrowArrayViewGetIntUnsafe(v, at);
+            if (kind == 'D') {
+                days /= 86'400'000;  // milliseconds, cut toward zero to days, as Lance prints them
+            }
+            const std::chrono::year_month_day date{std::chrono::sys_days{std::chrono::days{days}}};
+            char text[32];
+            std::snprintf(text, sizeof(text), "%04d-%02u-%02u", static_cast<int>(date.year()),
+                          static_cast<unsigned>(date.month()), static_cast<unsigned>(date.day()));
+            return text;
+        }
+        case 'f': {
+            std::ostringstream text;
+            text << ArrowArrayViewGetDoubleUnsafe(v, at);
+            return text.str();
+        }
+        case 's': {
+            const auto bv = ArrowArrayViewGetBytesUnsafe(v, at);
+            return '"' + std::string(static_cast<const char*>(bv.data.data), static_cast<std::size_t>(bv.size_bytes)) +
+                   '"';
+        }
+        case 'x': {
+            const auto bv = ArrowArrayViewGetBytesUnsafe(v, at);
+            static constexpr char kHex[] = "0123456789abcdef";
+            std::string hex;
+            for (int64_t k = 0; k < bv.size_bytes; ++k) {
+                const auto byte = static_cast<unsigned char>(bv.data.as_char[k]);
+                hex += kHex[byte >> 4U];
+                hex += kHex[byte & 0xFU];
+            }
+            return hex;
+        }
+        default:
+            return "<value>";
+    }
+}
+
+/// A row's key as text, for an error: `name = value` per key column, as Lance names a key.
+std::string key_text(const ArrowSchema& schema, const ArrowArrayView& batch, const std::vector<int64_t>& columns,
+                     int64_t row) {
+    std::string out;
+    for (const auto c : columns) {
+        out += (out.empty() ? "" : ", ") + std::string(schema.children[c]->name) + " = " +
+               key_value_text(schema.children[c]->format, batch.children[c], row + batch.offset);
+    }
+    return out;
+}
+
 struct BatchView {
     ArrowArrayView view{};
     bool init = false;
@@ -1083,191 +1165,268 @@ bool update_if_passes(const std::filesystem::path& dataset_path, std::uint64_t v
     return true;
 }
 
-}  // namespace
+/// One attempt of a merge insert over one read version, as named steps: read the dataset's schema,
+/// the source and its keys, the dataset's keys and row addresses, the UPDATE_IF condition, then
+/// which source rows are written and which dataset rows go, the rows no source row matched, and
+/// the commit (or, uncommitted, the transaction).
+class MergeInsertOnce {
+public:
+    using WM = MergeInsertSpec::WhenMatched;
 
-bool merge_insert_once(const std::filesystem::path& dataset_path, const MergeInsertSpec& spec,
-                       ArrowArrayStream& source, MergeInsertStats& stats, std::uint64_t& new_version,
-                       std::string& error, ReadVersion read_version) {
-    struct Release {
-        ArrowArrayStream* s;
-        ~Release() {
-            if (s->release != nullptr) {
-                s->release(s);
+    MergeInsertOnce(const std::filesystem::path& dataset_path, const MergeInsertSpec& spec, ArrowArrayStream& source,
+                    MergeInsertStats& stats, std::string& error)
+        : path_(dataset_path), spec_(spec), source_(source), stats_(stats), error_(error) {}
+    MergeInsertOnce(const MergeInsertOnce&) = delete;
+    MergeInsertOnce& operator=(const MergeInsertOnce&) = delete;
+    ~MergeInsertOnce() {
+        if (source_.release != nullptr) {
+            source_.release(&source_);
+        }
+    }
+
+    bool run(std::uint64_t& new_version, ReadVersion read_version) {
+        error_.clear();
+        stats_ = {};
+        if (spec_.on.empty()) {
+            error_ = "merge insert needs at least one key column";
+            return false;
+        }
+        if (!load_read_version(path_, read_version, manifest_, version_, error_)) {
+            return false;
+        }
+        stable_ = is_stable(manifest_);
+        if (!read_target_schema() || !read_source() || !read_target_keys()) {
+            return false;
+        }
+        if (spec_.when_matched == WM::UpdateIf && !update_if_conditions()) {
+            return false;
+        }
+        for (std::size_t sb = 0; sb < source_batches_.size(); ++sb) {
+            if (!merge_source_batch(sb)) {
+                return false;
             }
         }
-    } release_source{&source};
-    error.clear();
-    stats = {};
-    if (spec.on.empty()) {
-        error = "merge insert needs at least one key column";
-        return false;
-    }
-    pb::Manifest manifest;
-    std::uint64_t version = 0;
-    if (!load_read_version(dataset_path, read_version, manifest, version, error)) {
-        return false;
-    }
-    const bool stable = is_stable(manifest);
-    // The dataset's schema, to put the source's columns in its order.
-    OwnedSchema target_schema;
-    {
-        LanceScanRequest request;
-        request.has_version = true;
-        request.version = version;
-        if (!lance_dataset_schema(dataset_path, request, target_schema.s, error)) {
+        if (spec_.when_not_matched_by_source_delete && !delete_unmatched_by_source()) {
             return false;
         }
-    }
-    // The source, whole.
-    OwnedSchema source_schema;
-    if (source.get_schema(&source, &source_schema.s) != 0) {
-        error = "failed to read the source's schema";
-        return false;
-    }
-    std::vector<int64_t> order;  // source column for each dataset column
-    for (int64_t i = 0; i < target_schema.s.n_children; ++i) {
-        const auto k = child_index(source_schema.s, target_schema.s.children[i]->name);
-        if (k < 0) {
-            error = std::string("the source has no column '") + target_schema.s.children[i]->name + "'";
-            return false;
-        }
-        order.push_back(k);
-    }
-    if (source_schema.s.n_children != target_schema.s.n_children) {
-        error = "the source's columns are not the dataset's";
-        return false;
-    }
-    std::vector<std::shared_ptr<SharedBatch>> source_batches;
-    for (;;) {
-        ArrowArray b{};
-        if (source.get_next(&source, &b) != 0) {
-            const char* why = source.get_last_error != nullptr ? source.get_last_error(&source) : nullptr;
-            error = std::string("reading the source failed") + (why != nullptr ? std::string(": ") + why : "");
-            return false;
-        }
-        if (b.release == nullptr) {
-            break;
-        }
-        source_batches.push_back(std::make_shared<SharedBatch>(std::move(b)));
-    }
-    std::vector<int64_t> source_keys;
-    for (const auto& k : spec.on) {
-        const auto index = child_index(source_schema.s, k);
-        if (index < 0) {
-            error = "the source has no key column '" + k + "'";
-            return false;
-        }
-        source_keys.push_back(index);
+        return finish(new_version);
     }
 
-    // The dataset's keys and row addresses.
-    std::unordered_map<std::string, std::uint64_t> target;
-    std::vector<std::uint64_t> all_targets;
-    {
+private:
+    /// The dataset's schema, to put the source's columns in its order.
+    bool read_target_schema() {
         LanceScanRequest request;
         request.has_version = true;
-        request.version = version;
-        request.columns = &spec.on;
+        request.version = version_;
+        return lance_dataset_schema(path_, request, target_schema_.s, error_);
+    }
+
+    /// The source, whole: its schema, its columns in the dataset's order, its batches and its keys.
+    bool read_source() {
+        if (source_.get_schema(&source_, &source_schema_.s) != 0) {
+            error_ = "failed to read the source's schema";
+            return false;
+        }
+        for (int64_t i = 0; i < target_schema_.s.n_children; ++i) {
+            const auto k = child_index(source_schema_.s, target_schema_.s.children[i]->name);
+            if (k < 0) {
+                error_ = std::string("the source has no column '") + target_schema_.s.children[i]->name + "'";
+                return false;
+            }
+            order_.push_back(k);
+        }
+        if (source_schema_.s.n_children != target_schema_.s.n_children) {
+            error_ = "the source's columns are not the dataset's";
+            return false;
+        }
+        return read_source_batches() && find_source_keys();
+    }
+
+    bool read_source_batches() {
+        for (;;) {
+            ArrowArray b{};
+            if (source_.get_next(&source_, &b) != 0) {
+                const char* why = source_.get_last_error != nullptr ? source_.get_last_error(&source_) : nullptr;
+                error_ = std::string("reading the source failed") + (why != nullptr ? std::string(": ") + why : "");
+                return false;
+            }
+            if (b.release == nullptr) {
+                return true;
+            }
+            source_batches_.push_back(std::make_shared<SharedBatch>(std::move(b)));
+        }
+    }
+
+    bool find_source_keys() {
+        for (const auto& k : spec_.on) {
+            const auto index = child_index(source_schema_.s, k);
+            if (index < 0) {
+                error_ = "the source has no key column '" + k + "'";
+                return false;
+            }
+            source_keys_.push_back(index);
+        }
+        return true;
+    }
+
+    /// The dataset's keys and row addresses.
+    bool read_target_keys() {
+        LanceScanRequest request;
+        request.has_version = true;
+        request.version = version_;
+        request.columns = &spec_.on;
         request.with_row_address = true;
         OwnedSchema schema;
         OwnedBatches batches;
-        if (!scan(dataset_path, request, schema, batches, error)) {
+        if (!scan(path_, request, schema, batches, error_)) {
             return false;
         }
         std::vector<int64_t> keys;
-        for (const auto& k : spec.on) {
+        for (const auto& k : spec_.on) {
             keys.push_back(child_index(schema.s, k));
         }
         std::string key;
         for (const auto& b : batches.v) {
             BatchView view;
-            if (!view.set(schema.s, b, error)) {
+            if (!view.set(schema.s, b, error_)) {
                 return false;
             }
             const ArrowArray* addr = b.children[b.n_children - 1];
             const auto* values = static_cast<const std::uint64_t*>(addr->buffers[1]) + addr->offset;
             for (int64_t i = 0; i < b.length; ++i) {
-                all_targets.push_back(values[i]);
+                all_targets_.push_back(values[i]);
                 if (key_of(view.view, keys, i, key)) {
-                    target[key] = values[i];
+                    target_[key].push_back(values[i]);
                 }
             }
         }
+        return true;
     }
 
-    using WM = MergeInsertSpec::WhenMatched;
-    // UPDATE_IF: which matched source rows meet the condition.
-    std::vector<std::vector<std::uint8_t>> passes;
-    if (spec.when_matched == WM::UpdateIf) {
-        std::vector<std::vector<std::uint64_t>> targets(source_batches.size());
-        std::string k;
-        for (std::size_t b = 0; b < source_batches.size(); ++b) {
-            BatchView view;
-            if (!view.set(source_schema.s, source_batches[b]->array, error)) {
-                return false;
-            }
-            targets[b].assign(static_cast<std::size_t>(source_batches[b]->array.length), UINT64_MAX);
-            for (int64_t i = 0; i < source_batches[b]->array.length; ++i) {
-                if (key_of(view.view, source_keys, i, k)) {
-                    const auto it = target.find(k);
-                    if (it != target.end()) {
-                        targets[b][static_cast<std::size_t>(i)] = it->second;
+    /// UPDATE_IF: which (source row, matched dataset row) pairs meet the condition. Round r pairs
+    /// each source row with the r-th dataset row of its key; there is always one round, so that a
+    /// missing or invalid condition is refused even when nothing matches.
+    bool update_if_conditions() {
+        std::size_t rounds = 1;
+        for (const auto& [key, addresses] : target_) {
+            rounds = std::max(rounds, addresses.size());
+        }
+        passes_.resize(rounds);
+        for (std::size_t r = 0; r < rounds; ++r) {
+            std::vector<std::vector<std::uint64_t>> targets(source_batches_.size());
+            std::string k;
+            for (std::size_t b = 0; b < source_batches_.size(); ++b) {
+                BatchView view;
+                if (!view.set(source_schema_.s, source_batches_[b]->array, error_)) {
+                    return false;
+                }
+                targets[b].assign(static_cast<std::size_t>(source_batches_[b]->array.length), UINT64_MAX);
+                for (int64_t i = 0; i < source_batches_[b]->array.length; ++i) {
+                    const auto it = key_of(view.view, source_keys_, i, k) ? target_.find(k) : target_.end();
+                    if (it != target_.end() && r < it->second.size()) {
+                        targets[b][static_cast<std::size_t>(i)] = it->second[r];
                     }
                 }
             }
+            if (!update_if_passes(path_, version_, spec_.when_matched_condition, target_schema_.s, source_batches_,
+                                  order_, targets, passes_[r], error_)) {
+                return false;
+            }
         }
-        if (!update_if_passes(dataset_path, version, spec.when_matched_condition, target_schema.s, source_batches,
-                              order, targets, passes, error)) {
-            return false;
-        }
+        return true;
     }
 
-    // Which source rows are written, which target rows go.
-    std::set<std::uint64_t> matched;
-    std::map<std::uint64_t, std::vector<std::uint32_t>> deletions;
-    StagedFiles staged;
-    bool opened = false;
-    std::string key;
-    std::vector<std::uint64_t> kept_targets;  // stable ids: each written row's target address, or kNewRow
-    for (std::size_t sb = 0; sb < source_batches.size(); ++sb) {
-        const auto& shared = source_batches[sb];
+    void delete_target(std::uint64_t address) {
+        deletions_[address >> 32U].push_back(static_cast<std::uint32_t>(address & 0xFFFFFFFFULL));
+    }
+
+    /// A source row whose key the dataset rows at `addresses` have. Each of them it applies to (an
+    /// update, an UPDATE_IF whose condition holds for the pair, a delete) goes; an update writes the
+    /// source row once per dataset row it replaces, as Lance does: the first copy with the batch's
+    /// kept rows (`keep`), the others into `extra`. A dataset row a second source row applies to
+    /// is refused, as Lance refuses an ambiguous merge.
+    bool merge_matched(const BatchView& view, std::size_t sb, std::size_t i,
+                       const std::vector<std::uint64_t>& addresses, std::uint8_t& keep,
+                       std::vector<std::pair<int64_t, std::uint64_t>>& extra) {
+        matched_.insert(addresses.begin(), addresses.end());
+        if (spec_.when_matched == WM::Fail) {
+            error_ = "Merge insert failed: a source row matches an existing row, and when_matched is fail";
+            return false;
+        }
+        const bool writes = spec_.when_matched == WM::UpdateAll || spec_.when_matched == WM::UpdateIf;
+        for (std::size_t r = 0; r < addresses.size(); ++r) {
+            const auto address = addresses[r];
+            const bool applies = spec_.when_matched == WM::UpdateIf ? passes_[r][sb][i] != 0U
+                                                                    : writes || spec_.when_matched == WM::Delete;
+            if (!applies) {
+                continue;
+            }
+            if (!applied_.insert(address).second) {
+                error_ = "Invalid user input: Ambiguous merge inserts are prohibited: multiple source rows match the "
+                         "same target row on (" +
+                         key_text(source_schema_.s, view.view, source_keys_, static_cast<int64_t>(i)) +
+                         "). Please ensure each target row is matched by at most one source row.";
+                return false;
+            }
+            delete_target(address);
+            ++(writes ? stats_.updated : stats_.deleted);
+            if (!writes) {
+                continue;
+            }
+            if (keep == 0U) {
+                keep = 1U;
+                if (stable_) {
+                    kept_targets_.push_back(address);
+                }
+            } else {
+                extra.emplace_back(static_cast<int64_t>(i), address);
+            }
+        }
+        return true;
+    }
+
+    /// Which rows of source batch `sb` are written (matched or new), then those rows written.
+    bool merge_source_batch(std::size_t sb) {
+        const auto& shared = source_batches_[sb];
         BatchView view;
-        if (!view.set(source_schema.s, shared->array, error)) {
+        if (!view.set(source_schema_.s, shared->array, error_)) {
             return false;
         }
         std::vector<std::uint8_t> keep(static_cast<std::size_t>(shared->array.length), 0U);
+        std::vector<std::pair<int64_t, std::uint64_t>> extra;  // more copies of a row: (row, dataset row replaced)
+        std::string key;
         for (int64_t i = 0; i < shared->array.length; ++i) {
-            const bool has_key = key_of(view.view, source_keys, i, key);
-            const auto it = has_key ? target.find(key) : target.end();
-            if (it != target.end()) {
-                matched.insert(it->second);
-                if (spec.when_matched == WM::Fail) {
-                    error = "Merge insert failed: a source row matches an existing row, and when_matched is fail";
+            const auto row = static_cast<std::size_t>(i);
+            const bool has_key = key_of(view.view, source_keys_, i, key);
+            const auto it = has_key ? target_.find(key) : target_.end();
+            if (it != target_.end()) {
+                if (!merge_matched(view, sb, row, it->second, keep[row], extra)) {
                     return false;
                 }
-                const bool update_if =
-                    spec.when_matched == WM::UpdateIf && passes[sb][static_cast<std::size_t>(i)] != 0U;
-                if (update_if) {
-                    keep[static_cast<std::size_t>(i)] = 1U;
-                    deletions[it->second >> 32U].push_back(static_cast<std::uint32_t>(it->second & 0xFFFFFFFFULL));
-                    ++stats.updated;
-                } else if (spec.when_matched == WM::UpdateAll || spec.when_matched == WM::Delete) {
-                    keep[static_cast<std::size_t>(i)] = spec.when_matched == WM::UpdateAll ? 1U : 0U;
-                    deletions[it->second >> 32U].push_back(static_cast<std::uint32_t>(it->second & 0xFFFFFFFFULL));
-                    ++(spec.when_matched == WM::UpdateAll ? stats.updated : stats.deleted);
-                }
-                if (stable && keep[static_cast<std::size_t>(i)] != 0U) {
-                    kept_targets.push_back(it->second);
-                }
-            } else if (spec.when_not_matched_insert_all) {
-                keep[static_cast<std::size_t>(i)] = 1U;
-                ++stats.inserted;
-                if (stable) {
-                    kept_targets.push_back(kNewRow);
+            } else if (spec_.when_not_matched_insert_all) {
+                keep[row] = 1U;
+                ++stats_.inserted;
+                if (stable_) {
+                    kept_targets_.push_back(kNewRow);
                 }
             }
         }
-        // Runs of kept rows, as slices in the dataset's column order.
+        if (!write_kept(shared, keep)) {
+            return false;
+        }
+        for (const auto& [row, address] : extra) {
+            if (!write_rows(shared, row, 1)) {
+                return false;
+            }
+            if (stable_) {
+                kept_targets_.push_back(address);
+            }
+        }
+        return true;
+    }
+
+    /// Runs of kept rows, as slices in the dataset's column order.
+    bool write_kept(const std::shared_ptr<SharedBatch>& shared, const std::vector<std::uint8_t>& keep) {
         int64_t i = 0;
         while (i < shared->array.length) {
             if (keep[static_cast<std::size_t>(i)] == 0U) {
@@ -1278,28 +1437,38 @@ bool merge_insert_once(const std::filesystem::path& dataset_path, const MergeIns
             while (j < shared->array.length && keep[static_cast<std::size_t>(j)] != 0U) {
                 ++j;
             }
-            ArrowArray piece = slice_batch(shared, i, j - i, order);
-            if (!opened && (!staged.open(dataset_path, true, 0, error) ||
-                            (!spec.target_dirs.empty() &&
-                             !staged.set_fragment_targets(spec.target_dirs, spec.target_base_ids, error)))) {
-                piece.release(&piece);
-                return false;
-            }
-            opened = true;
-            const bool ok = staged.write(piece, target_schema.s, error);
-            piece.release(&piece);
-            if (!ok) {
+            if (!write_rows(shared, i, j - i)) {
                 return false;
             }
             i = j;
         }
+        return true;
     }
-    if (spec.when_not_matched_by_source_delete) {
+
+    /// Rows [first, first + count) of a source batch, in the dataset's column order, into the new files.
+    bool write_rows(const std::shared_ptr<SharedBatch>& shared, int64_t first, int64_t count) {
+        ArrowArray piece = slice_batch(shared, first, count, order_);
+        if (!opened_ && (!staged_.open(path_, true, 0, error_) ||
+                         (!spec_.target_dirs.empty() &&
+                          !staged_.set_fragment_targets(spec_.target_dirs, spec_.target_base_ids, error_)))) {
+            piece.release(&piece);
+            return false;
+        }
+        opened_ = true;
+        const bool ok = staged_.write(piece, target_schema_.s, error_);
+        piece.release(&piece);
+        return ok;
+    }
+
+    /// WHEN NOT MATCHED BY SOURCE DELETE: the dataset rows no source row matched (and, with a
+    /// condition, that meet it) go.
+    bool delete_unmatched_by_source() {
         std::unordered_set<std::uint64_t> eligible;
-        if (!spec.when_not_matched_by_source_condition.empty()) {
+        const auto& condition = spec_.when_not_matched_by_source_condition;
+        if (!condition.empty()) {
             std::map<std::uint64_t, std::vector<std::uint32_t>> rows;
             std::uint64_t count = 0;
-            if (!matching_rows(dataset_path, version, &spec.when_not_matched_by_source_condition, rows, count, error)) {
+            if (!matching_rows(path_, version_, &condition, rows, count, error_)) {
                 return false;
             }
             for (const auto& [fragment, offsets] : rows) {
@@ -1308,47 +1477,89 @@ bool merge_insert_once(const std::filesystem::path& dataset_path, const MergeIns
                 }
             }
         }
-        for (const auto address : all_targets) {
-            if (matched.count(address) == 0U &&
-                (spec.when_not_matched_by_source_condition.empty() || eligible.count(address) != 0U)) {
-                deletions[address >> 32U].push_back(static_cast<std::uint32_t>(address & 0xFFFFFFFFULL));
-                ++stats.deleted;
+        for (const auto address : all_targets_) {
+            if (matched_.count(address) == 0U && (condition.empty() || eligible.count(address) != 0U)) {
+                delete_target(address);
+                ++stats_.deleted;
             }
         }
-    }
-    if (opened && !staged.finish(error)) {
-        return false;
-    }
-    std::vector<std::uint64_t> moved_ids;
-    std::vector<std::uint64_t> moved_created;
-    if (stable && !moved_row_meta(manifest, kept_targets, moved_ids, moved_created, error)) {
-        return false;
-    }
-    if (!apply_deletions(dataset_path, manifest, version, deletions, error)) {
-        return false;
-    }
-    const auto first_new = manifest.fragments.size();
-    if (opened) {
-        add_fragments(manifest, staged.mapping(), staged.files());
-    }
-    if (stable && !stamp_new_fragments(manifest, first_new, moved_ids, moved_created, version + 1U, error)) {
-        return false;
-    }
-    manifest.operation = pb::Manifest::Operation::Update;  // its transaction: Lance's Update
-    if (spec.uncommitted != nullptr) {
-        pb::Manifest parent;
-        if (!load_manifest_version(dataset_path, version, parent, error)) {
-            return false;
-        }
-        retain_relevant_indices(manifest.indices, manifest.fields, manifest.fragments);
-        auto [field, op] = derive_transaction_operation(parent, manifest);
-        spec.uncommitted->read_version = version;
-        spec.uncommitted->operation_field = field;
-        spec.uncommitted->operation = std::move(op);
-        new_version = version;
         return true;
     }
-    return commit(dataset_path, std::move(manifest), new_version, error, true, &deletions);
+
+    /// The written files and the deletions into the manifest, then the commit or, uncommitted, the transaction.
+    bool finish(std::uint64_t& new_version) {
+        if (opened_ && !staged_.finish(error_)) {
+            return false;
+        }
+        std::vector<std::uint64_t> moved_ids;
+        std::vector<std::uint64_t> moved_created;
+        if (stable_ && !moved_row_meta(manifest_, kept_targets_, moved_ids, moved_created, error_)) {
+            return false;
+        }
+        if (!apply_deletions(path_, manifest_, version_, deletions_, error_)) {
+            return false;
+        }
+        const auto first_new = manifest_.fragments.size();
+        if (opened_) {
+            add_fragments(manifest_, staged_.mapping(), staged_.files());
+        }
+        if (stable_ &&
+            !stamp_new_fragments(manifest_, first_new, moved_ids, moved_created, version_ + 1U, error_)) {
+            return false;
+        }
+        manifest_.operation = pb::Manifest::Operation::Update;  // its transaction: Lance's Update
+        if (spec_.uncommitted != nullptr) {
+            return describe_uncommitted(new_version);
+        }
+        return commit(path_, std::move(manifest_), new_version, error_, true, &deletions_);
+    }
+
+    bool describe_uncommitted(std::uint64_t& new_version) {
+        pb::Manifest parent;
+        if (!load_manifest_version(path_, version_, parent, error_)) {
+            return false;
+        }
+        retain_relevant_indices(manifest_.indices, manifest_.fields, manifest_.fragments);
+        auto [field, op] = derive_transaction_operation(parent, manifest_);
+        spec_.uncommitted->read_version = version_;
+        spec_.uncommitted->operation_field = field;
+        spec_.uncommitted->operation = std::move(op);
+        new_version = version_;
+        return true;
+    }
+
+    const std::filesystem::path& path_;
+    const MergeInsertSpec& spec_;
+    ArrowArrayStream& source_;
+    MergeInsertStats& stats_;
+    std::string& error_;
+
+    pb::Manifest manifest_;
+    std::uint64_t version_ = 0;
+    bool stable_ = false;
+    OwnedSchema target_schema_;
+    OwnedSchema source_schema_;
+    std::vector<int64_t> order_;  // source column for each dataset column
+    std::vector<std::shared_ptr<SharedBatch>> source_batches_;
+    std::vector<int64_t> source_keys_;
+    std::unordered_map<std::string, std::vector<std::uint64_t>> target_;  // dataset key -> its rows' addresses
+    std::vector<std::uint64_t> all_targets_;
+    // UPDATE_IF: per round (the r-th dataset row of a key), per source row, whether the pair meets the condition
+    std::vector<std::vector<std::vector<std::uint8_t>>> passes_;
+    std::set<std::uint64_t> matched_;
+    std::unordered_set<std::uint64_t> applied_;  // dataset rows a source row updated or deleted
+    std::map<std::uint64_t, std::vector<std::uint32_t>> deletions_;
+    StagedFiles staged_;
+    bool opened_ = false;
+    std::vector<std::uint64_t> kept_targets_;  // stable ids: each written row's target address, or kNewRow
+};
+
+}  // namespace
+
+bool merge_insert_once(const std::filesystem::path& dataset_path, const MergeInsertSpec& spec,
+                       ArrowArrayStream& source, MergeInsertStats& stats, std::uint64_t& new_version,
+                       std::string& error, ReadVersion read_version) {
+    return MergeInsertOnce(dataset_path, spec, source, stats, error).run(new_version, read_version);
 }
 
 // ── columns ─────────────────────────────────────────────────────────────────────────────────────
@@ -2139,148 +2350,206 @@ bool dataset_compact_execute(const std::filesystem::path& dataset_path, const Co
     return true;
 }
 
-bool dataset_compact_commit(const std::filesystem::path& dataset_path, const CompactionOptions& options,
-                            std::uint64_t read_version, const std::vector<CompactionRewrite>& rewrites,
-                            CompactionMetrics& metrics, std::uint64_t& new_version, std::string& error) {
-    error.clear();
-    metrics = {};
-    new_version = read_version;
-    if (std::all_of(rewrites.begin(), rewrites.end(),
-                    [](const CompactionRewrite& r) { return r.old_fragment_ids.empty(); })) {
+namespace {
+
+/// Committing a compaction's rewrites, as Lance does, in named steps: check and gather the
+/// rewrites (the fragments they replace, the new ones, the metrics), a conflict check against the
+/// latest version, a version reserving the new fragments' ids, the rewrite on top of it (the new
+/// fragments numbered and in place, the deletion flags), the indexes (Lance's deferred remap
+/// through the fragment reuse index, or the rewritten fragments leaving their coverage), the
+/// commit, then the indexes taking the compacted fragments back in.
+class CompactCommit {
+public:
+    CompactCommit(const std::filesystem::path& dataset_path, const CompactionOptions& options,
+                  std::uint64_t read_version, const std::vector<CompactionRewrite>& rewrites,
+                  CompactionMetrics& metrics, std::string& error)
+        : path_(dataset_path), options_(options), read_version_(read_version), rewrites_(rewrites),
+          metrics_(metrics), error_(error) {}
+
+    bool run(std::uint64_t& new_version) {
+        error_.clear();
+        metrics_ = {};
+        new_version = read_version_;
+        if (std::all_of(rewrites_.begin(), rewrites_.end(),
+                        [](const CompactionRewrite& r) { return r.old_fragment_ids.empty(); })) {
+            return true;
+        }
+        if (!load_manifest_version(path_, read_version_, original_, error_)) {
+            return false;
+        }
+        if (options_.defer_index_remap && is_stable(original_)) {
+            error_ = "defer_index_remap is not supported on a dataset with stable row ids";
+            return false;
+        }
+        if (!gather_rewrites() || !check_latest() || !reserve(new_version) || !place_new_fragments()) {
+            return false;
+        }
+        if (options_.defer_index_remap ? !remap_deferred() : !leave_index_coverage()) {
+            return false;
+        }
+        manifest_.operation = pb::Manifest::Operation::Rewrite;
+        if (!commit(path_, std::move(manifest_), new_version, error_, false)) {
+            return false;
+        }
+        if (options_.defer_index_remap || !options_.reindex || affected_.empty()) {
+            return true;
+        }
+        reindex(new_version);
         return true;
     }
-    pb::Manifest original;
-    if (!load_manifest_version(dataset_path, read_version, original, error)) {
-        return false;
-    }
-    if (options.defer_index_remap && is_stable(original)) {
-        error = "defer_index_remap is not supported on a dataset with stable row ids";
-        return false;
-    }
-    // The rewritten fragments, and the new ones (their messages decoded, ids assigned below).
-    std::vector<std::uint64_t> rewritten_ids;
-    std::vector<pb::DataFragment> created;
-    std::vector<std::size_t> created_per_rewrite;
-    for (const auto& rewrite : rewrites) {
-        for (const auto id : rewrite.old_fragment_ids) {
-            const auto it = std::find_if(original.fragments.begin(), original.fragments.end(),
-                                         [&](const pb::DataFragment& f) { return f.id == id; });
-            if (it == original.fragments.end()) {
-                error = "fragment " + std::to_string(id) + " is not in version " + std::to_string(read_version);
-                return false;
-            }
-            rewritten_ids.push_back(id);
-            // Lance counts a fragment's deletion file among the files a compaction removes.
-            metrics.files_removed += it->files.size() + (it->deletion_file.present ? 1U : 0U);
-        }
-        for (const auto& message : rewrite.new_fragments) {
-            pb::DataFragment f;
-            if (!pb::decode_data_fragment(message, f)) {
-                error = "a rewritten fragment is malformed";
-                return false;
-            }
-            created.push_back(std::move(f));
-        }
-        created_per_rewrite.push_back(rewrite.new_fragments.size());
-    }
-    metrics.fragments_removed = rewritten_ids.size();
-    metrics.fragments_added = created.size();
-    metrics.files_added = created.size();
 
-    // The first rewritten fragment (of those the compaction replaces) that `current` no longer holds as `original`
-    // does: a writer changed it since the read version.
-    const auto changed_rewrite = [&](const pb::Manifest& current) -> std::optional<std::uint64_t> {
-        for (const auto rewritten : rewritten_ids) {
+private:
+    const pb::DataFragment* original_fragment(std::uint64_t id) const {
+        const auto it = std::find_if(original_.fragments.begin(), original_.fragments.end(),
+                                     [&](const pb::DataFragment& f) { return f.id == id; });
+        return it == original_.fragments.end() ? nullptr : &*it;
+    }
+
+    bool rewritten(std::uint64_t id) const {
+        return std::find(rewritten_ids_.begin(), rewritten_ids_.end(), id) != rewritten_ids_.end();
+    }
+
+    /// The `k`-th new fragment, once in place at the end of the manifest.
+    const pb::DataFragment& new_fragment(std::size_t k) const {
+        return manifest_.fragments[manifest_.fragments.size() - created_count_ + k];
+    }
+
+    /// The rewritten fragments, and the new ones (their messages decoded, ids assigned later).
+    bool gather_rewrites() {
+        for (const auto& rewrite : rewrites_) {
+            for (const auto id : rewrite.old_fragment_ids) {
+                const auto* f = original_fragment(id);
+                if (f == nullptr) {
+                    error_ = "fragment " + std::to_string(id) + " is not in version " + std::to_string(read_version_);
+                    return false;
+                }
+                rewritten_ids_.push_back(id);
+                // Lance counts a fragment's deletion file among the files a compaction removes.
+                metrics_.files_removed += f->files.size() + (f->deletion_file.present ? 1U : 0U);
+            }
+            for (const auto& message : rewrite.new_fragments) {
+                pb::DataFragment f;
+                if (!pb::decode_data_fragment(message, f)) {
+                    error_ = "a rewritten fragment is malformed";
+                    return false;
+                }
+                created_.push_back(std::move(f));
+            }
+            created_per_rewrite_.push_back(rewrite.new_fragments.size());
+        }
+        created_count_ = created_.size();
+        metrics_.fragments_removed = rewritten_ids_.size();
+        metrics_.fragments_added = created_.size();
+        metrics_.files_added = created_.size();
+        return true;
+    }
+
+    /// The first rewritten fragment that `current` no longer holds as the read version does: a
+    /// writer changed it since.
+    std::optional<std::uint64_t> changed_rewrite(const pb::Manifest& current) const {
+        for (const auto id : rewritten_ids_) {
             const auto now = std::find_if(current.fragments.begin(), current.fragments.end(),
-                                          [&](const pb::DataFragment& f) { return f.id == rewritten; });
-            const auto then = std::find_if(original.fragments.begin(), original.fragments.end(),
-                                           [&](const pb::DataFragment& f) { return f.id == rewritten; });
-            if (now == current.fragments.end() || pb::encode_data_fragment(*now) != pb::encode_data_fragment(*then)) {
-                return rewritten;
+                                          [&](const pb::DataFragment& f) { return f.id == id; });
+            if (now == current.fragments.end() ||
+                pb::encode_data_fragment(*now) != pb::encode_data_fragment(*original_fragment(id))) {
+                return id;
             }
         }
         return std::nullopt;
-    };
-    // As Lance commits a compaction: first a version reserving the new fragments' ids, then the rewrite, made on
-    // top of the reserving version. A fragment it rewrote that a writer changed in between makes it a conflict,
-    // and it is planned again. That is checked first, so a conflict known before the reservation leaves no
-    // reserved version behind (the planning again reserves once, as an undisturbed compaction does).
-    pb::Manifest latest;
-    std::uint64_t latest_version = 0;
-    if (!load_latest_manifest(dataset_path, latest, latest_version, error)) {
+    }
+
+    bool conflict_in(const pb::Manifest& current) {
+        if (const auto changed = changed_rewrite(current)) {
+            error_ = "commit conflict: fragment " + std::to_string(*changed) + " changed during the compaction";
+            return true;
+        }
         return false;
     }
-    if (const auto changed = changed_rewrite(latest)) {
-        error = "commit conflict: fragment " + std::to_string(*changed) + " changed during the compaction";
-        return false;
+
+    /// As Lance commits a compaction: first a version reserving the new fragments' ids, then the
+    /// rewrite on top of it. A fragment it rewrote that a writer changed in between makes it a
+    /// conflict, to be planned again. That is checked first, so a conflict known before the
+    /// reservation leaves no reserved version behind.
+    bool check_latest() {
+        pb::Manifest latest;
+        std::uint64_t latest_version = 0;
+        return load_latest_manifest(path_, latest, latest_version, error_) && !conflict_in(latest);
     }
-    pb::Manifest reserve = original;
-    reserve.operation = pb::Manifest::Operation::Reserve;
-    reserve.reserved_fragments = static_cast<std::uint32_t>(created.size());
-    if (!created.empty()) {
-        note_fragment_id(reserve, next_fragment_id(original) + created.size() - 1U);
+
+    bool reserve(std::uint64_t& new_version) {
+        pb::Manifest reserve = original_;
+        reserve.operation = pb::Manifest::Operation::Reserve;
+        reserve.reserved_fragments = static_cast<std::uint32_t>(created_.size());
+        if (!created_.empty()) {
+            note_fragment_id(reserve, next_fragment_id(original_) + created_.size() - 1U);
+        }
+        if (!commit_next_version(path_, std::move(reserve), reserved_version_, error_)) {
+            return false;
+        }
+        new_version = reserved_version_;
+        return load_manifest_version(path_, reserved_version_, manifest_, error_) && !conflict_in(manifest_);
     }
-    std::uint64_t reserved_version = 0;
-    if (!commit_next_version(dataset_path, std::move(reserve), reserved_version, error)) {
-        return false;
+
+    /// The new fragments numbered from the reserved ids and put in place of the rewritten ones; the
+    /// deletion-file flags dropped when no fragment has deletions left.
+    bool place_new_fragments() {
+        const std::uint64_t first_new_id = manifest_.max_fragment_id + 1U - created_.size();
+        for (std::size_t k = 0; k < created_.size(); ++k) {
+            created_[k].id = first_new_id + k;
+        }
+        std::erase_if(manifest_.fragments, [&](const pb::DataFragment& f) { return rewritten(f.id); });
+        for (auto& f : created_) {
+            manifest_.fragments.push_back(std::move(f));
+        }
+        const bool deletions = std::any_of(manifest_.fragments.begin(), manifest_.fragments.end(),
+                                           [](const pb::DataFragment& f) { return f.deletion_file.present; });
+        if (!deletions) {
+            manifest_.reader_feature_flags &= ~pb::kFlagDeletionFiles;
+            manifest_.writer_feature_flags &= ~pb::kFlagDeletionFiles;
+        }
+        return true;
     }
-    new_version = reserved_version;
-    pb::Manifest manifest;
-    if (!load_manifest_version(dataset_path, reserved_version, manifest, error)) {
-        return false;
+
+    using CoverageGroup = std::pair<std::vector<std::uint32_t>, std::vector<std::uint32_t>>;
+
+    /// One rewritten fragment into its reuse group: its surviving row addresses, its row counts.
+    bool add_old_fragment(std::uint64_t id, FragReuseWriteGroup& group, CoverageGroup& coverage) {
+        const auto& f = *original_fragment(id);
+        std::vector<std::uint32_t> deleted;
+        if (f.deletion_file.present &&
+            !read_manifest_deletion_vector(path_, original_, f.id, f.deletion_file, deleted, error_)) {
+            return false;
+        }
+        for (std::uint64_t offset = 0; offset < f.physical_rows; ++offset) {
+            if (!std::binary_search(deleted.begin(), deleted.end(), static_cast<std::uint32_t>(offset))) {
+                group.changed_row_addrs.push_back((f.id << 32U) | offset);
+            }
+        }
+        group.old_fragments.push_back({f.id, f.physical_rows,
+                                       f.deletion_file.present ? f.deletion_file.num_deleted_rows : 0U});
+        coverage.first.push_back(static_cast<std::uint32_t>(f.id));
+        return true;
     }
-    if (const auto changed = changed_rewrite(manifest)) {
-        error = "commit conflict: fragment " + std::to_string(*changed) + " changed during the compaction";
-        return false;
-    }
-    const std::uint64_t first_new_id = manifest.max_fragment_id + 1U - created.size();
-    for (std::size_t k = 0; k < created.size(); ++k) {
-        created[k].id = first_new_id + k;
-    }
-    std::erase_if(manifest.fragments, [&](const pb::DataFragment& f) {
-        return std::find(rewritten_ids.begin(), rewritten_ids.end(), f.id) != rewritten_ids.end();
-    });
-    for (auto& f : created) {
-        manifest.fragments.push_back(std::move(f));
-    }
-    const bool deletions = std::any_of(manifest.fragments.begin(), manifest.fragments.end(),
-                                       [](const pb::DataFragment& f) { return f.deletion_file.present; });
-    if (!deletions) {
-        manifest.reader_feature_flags &= ~pb::kFlagDeletionFiles;
-        manifest.writer_feature_flags &= ~pb::kFlagDeletionFiles;
-    }
-    std::vector<std::string> affected;
-    std::map<std::string, std::set<std::uint64_t>> take_back_by_index;
-    if (options.defer_index_remap) {
-        // Lance's deferred remap, in the rewrite's own version: the groups (surviving row addresses and digests)
-        // go into the fragment reuse index, and each index's coverage moves to the new fragments as the reader
-        // will remap it. The rewritten rows keep their old addresses in the indexes.
+
+    /// Lance's deferred remap, in the rewrite's own version: the groups (surviving row addresses
+    /// and digests) go into the fragment reuse index, and each index's coverage moves to the new
+    /// fragments as the reader will remap it. The rewritten rows keep their old addresses in the
+    /// indexes.
+    bool remap_deferred() {
         std::vector<FragReuseWriteGroup> groups;
-        std::vector<std::pair<std::vector<std::uint32_t>, std::vector<std::uint32_t>>> coverage_groups;
+        std::vector<CoverageGroup> coverage_groups;
         std::vector<std::uint32_t> new_ids;
         std::size_t at = 0;
-        for (std::size_t r = 0; r < rewrites.size(); ++r) {
+        for (std::size_t r = 0; r < rewrites_.size(); ++r) {
             FragReuseWriteGroup group;
-            std::pair<std::vector<std::uint32_t>, std::vector<std::uint32_t>> coverage_group;
-            for (const auto id : rewrites[r].old_fragment_ids) {
-                const auto& f = *std::find_if(original.fragments.begin(), original.fragments.end(),
-                                              [&](const pb::DataFragment& g) { return g.id == id; });
-                std::vector<std::uint32_t> deleted;
-                if (f.deletion_file.present &&
-                    !read_manifest_deletion_vector(dataset_path, original, f.id, f.deletion_file, deleted, error)) {
+            CoverageGroup coverage_group;
+            for (const auto id : rewrites_[r].old_fragment_ids) {
+                if (!add_old_fragment(id, group, coverage_group)) {
                     return false;
                 }
-                for (std::uint64_t offset = 0; offset < f.physical_rows; ++offset) {
-                    if (!std::binary_search(deleted.begin(), deleted.end(), static_cast<std::uint32_t>(offset))) {
-                        group.changed_row_addrs.push_back((f.id << 32U) | offset);
-                    }
-                }
-                group.old_fragments.push_back({f.id, f.physical_rows,
-                                               f.deletion_file.present ? f.deletion_file.num_deleted_rows : 0U});
-                coverage_group.first.push_back(static_cast<std::uint32_t>(f.id));
             }
-            for (std::size_t k = 0; k < created_per_rewrite[r]; ++k, ++at) {
-                const auto& f = manifest.fragments[manifest.fragments.size() - created.size() + at];
+            for (std::size_t k = 0; k < created_per_rewrite_[r]; ++k, ++at) {
+                const auto& f = new_fragment(at);
                 group.new_fragments.push_back({f.id, f.physical_rows, 0U});
                 coverage_group.second.push_back(static_cast<std::uint32_t>(f.id));
                 new_ids.push_back(static_cast<std::uint32_t>(f.id));
@@ -2288,7 +2557,7 @@ bool dataset_compact_commit(const std::filesystem::path& dataset_path, const Com
             groups.push_back(std::move(group));
             coverage_groups.push_back(std::move(coverage_group));
         }
-        for (auto& index : manifest.indices) {
+        for (auto& index : manifest_.indices) {
             if (is_system_index(index) || !index.has_fragment_bitmap) {
                 continue;
             }
@@ -2296,94 +2565,124 @@ bool dataset_compact_commit(const std::filesystem::path& dataset_path, const Com
             remap_coverage(index.fragment_ids, coverage_groups);
             index.fragment_bitmap_changed = index.fragment_bitmap_changed || index.fragment_ids != before;
         }
-        // The fragment reuse index: its previous versions, this one, and the coverage of the new fragments
-        // (the earlier ones it covered, less those this compaction rewrote).
+        return write_reuse_index(groups, std::move(new_ids));
+    }
+
+    /// The fragment reuse index: its previous versions, this one, and the coverage of the new
+    /// fragments (the earlier ones it covered, less those this compaction rewrote).
+    bool write_reuse_index(const std::vector<FragReuseWriteGroup>& groups, std::vector<std::uint32_t> coverage) {
         const pb::IndexMetadata* prior = nullptr;
-        for (const auto& index : original.indices) {
+        for (const auto& index : original_.indices) {
             if (index.name == kFragReuseIndexName) {
                 prior = &index;
             }
         }
-        std::vector<std::uint32_t> coverage = new_ids;
         if (prior != nullptr) {
             for (const auto id : prior->fragment_ids) {
-                if (std::find(rewritten_ids.begin(), rewritten_ids.end(), id) == rewritten_ids.end()) {
+                if (!rewritten(id)) {
                     coverage.push_back(id);
                 }
             }
         }
         pb::IndexMetadata entry;
-        if (!fragment_reuse_index_entry(prior, reserved_version + 1U, groups, coverage, entry, error)) {
+        if (!fragment_reuse_index_entry(prior, reserved_version_ + 1U, groups, coverage, entry, error_)) {
             return false;
         }
-        std::erase_if(manifest.indices, [](const pb::IndexMetadata& index) {
+        std::erase_if(manifest_.indices, [](const pb::IndexMetadata& index) {
             return index.name == kFragReuseIndexName;
         });
-        manifest.indices.push_back(std::move(entry));
-    } else {
-        // An index keeps covering the fragments the compaction left alone. Those it rewrote leave its
-        // coverage -- it points at their rows' old addresses -- and Lance scans them instead.
-        for (const auto& index : manifest.indices) {
-            const bool touched = std::any_of(index.fragment_ids.begin(), index.fragment_ids.end(), [&](std::uint32_t id) {
-                return std::find(rewritten_ids.begin(), rewritten_ids.end(), id) != rewritten_ids.end();
-            });
+        manifest_.indices.push_back(std::move(entry));
+        return true;
+    }
+
+    /// An index keeps covering the fragments the compaction left alone. Those it rewrote leave its
+    /// coverage -- it points at their rows' old addresses -- and Lance scans them instead.
+    bool leave_index_coverage() {
+        for (const auto& index : manifest_.indices) {
+            const bool touched = std::any_of(index.fragment_ids.begin(), index.fragment_ids.end(),
+                                             [&](std::uint32_t id) { return rewritten(id); });
+            if (!touched || is_system_index(index)) {
+                continue;
+            }
             // Lance does not remap a zone map: the rewritten fragments leave it until optimize_indices.
             const bool zone_map = index.details_type_url.find("ZoneMap") != std::string::npos;
-            if (touched && !is_system_index(index) && !zone_map &&
-                std::find(affected.begin(), affected.end(), index.name) == affected.end()) {
-                affected.push_back(index.name);
+            if (!zone_map && std::find(affected_.begin(), affected_.end(), index.name) == affected_.end()) {
+                affected_.push_back(index.name);
             }
-            // The new fragments of each rewrite whose old fragments this index covered all of (Lance remaps
-            // just those into it; the planner does not mix covered and uncovered fragments in one rewrite).
-            if (touched && !is_system_index(index)) {
-                auto& take_back = take_back_by_index[index.name];
-                const std::set<std::uint32_t> had(index.fragment_ids.begin(), index.fragment_ids.end());
-                std::size_t at = 0;
-                for (std::size_t r = 0; r < rewrites.size(); ++r) {
-                    const auto& old_ids = rewrites[r].old_fragment_ids;
-                    const bool all = std::all_of(old_ids.begin(), old_ids.end(), [&](std::uint64_t id) {
-                        return had.count(static_cast<std::uint32_t>(id)) != 0U;
-                    });
-                    for (std::size_t k = 0; k < created_per_rewrite[r]; ++k, ++at) {
-                        if (all) {
-                            take_back.insert(manifest.fragments[manifest.fragments.size() - created.size() + at].id);
-                        }
-                    }
+            note_take_back(index);
+        }
+        drop_fragments_from_indices(manifest_.indices, rewritten_ids_);
+        return true;
+    }
+
+    /// The new fragments of each rewrite whose old fragments `index` covered all of (Lance remaps
+    /// just those into it; the planner does not mix covered and uncovered fragments in one rewrite).
+    void note_take_back(const pb::IndexMetadata& index) {
+        auto& take_back = take_back_by_index_[index.name];
+        const std::set<std::uint32_t> had(index.fragment_ids.begin(), index.fragment_ids.end());
+        std::size_t at = 0;
+        for (std::size_t r = 0; r < rewrites_.size(); ++r) {
+            const auto& old_ids = rewrites_[r].old_fragment_ids;
+            const bool all = std::all_of(old_ids.begin(), old_ids.end(), [&](std::uint64_t id) {
+                return had.count(static_cast<std::uint32_t>(id)) != 0U;
+            });
+            for (std::size_t k = 0; k < created_per_rewrite_[r]; ++k, ++at) {
+                if (all) {
+                    take_back.insert(new_fragment(at).id);
                 }
             }
         }
-        drop_fragments_from_indices(manifest.indices, rewritten_ids);
     }
-    manifest.operation = pb::Manifest::Operation::Rewrite;
-    if (!commit(dataset_path, std::move(manifest), new_version, error, false)) {
-        return false;
-    }
-    if (options.defer_index_remap || !options.reindex || affected.empty()) {
-        return true;
-    }
-    // The indexes take the compacted fragments back in: all together, or one by one when one of them
-    // cannot be rebuilt (its coverage then stays narrower; the rows are scanned, never lost).
-    OptimizeIndicesOptions reindex;
-    reindex.index_names = affected;
-    reindex.only_fragments = take_back_by_index;
-    OptimizeIndicesResult done;
-    std::string why;
-    if (dataset_optimize_indices(dataset_path, reindex, done, why)) {
-        metrics.indexes_reindexed = done.optimized;
-        new_version = done.version;
-        return true;
-    }
-    for (const auto& name : affected) {
-        reindex.index_names = {name};
-        if (dataset_optimize_indices(dataset_path, reindex, done, why)) {
-            metrics.indexes_reindexed.insert(metrics.indexes_reindexed.end(), done.optimized.begin(),
-                                             done.optimized.end());
+
+    /// The indexes take the compacted fragments back in: all together, or one by one when one of
+    /// them cannot be rebuilt (its coverage then stays narrower; the rows are scanned, never lost).
+    void reindex(std::uint64_t& new_version) {
+        OptimizeIndicesOptions reindex;
+        reindex.index_names = affected_;
+        reindex.only_fragments = take_back_by_index_;
+        OptimizeIndicesResult done;
+        std::string why;
+        if (dataset_optimize_indices(path_, reindex, done, why)) {
+            metrics_.indexes_reindexed = done.optimized;
             new_version = done.version;
-        } else {
-            metrics.indexes_not_reindexed.push_back(name);
+            return;
+        }
+        for (const auto& name : affected_) {
+            reindex.index_names = {name};
+            if (dataset_optimize_indices(path_, reindex, done, why)) {
+                metrics_.indexes_reindexed.insert(metrics_.indexes_reindexed.end(), done.optimized.begin(),
+                                                  done.optimized.end());
+                new_version = done.version;
+            } else {
+                metrics_.indexes_not_reindexed.push_back(name);
+            }
         }
     }
-    return true;
+
+    const std::filesystem::path& path_;
+    const CompactionOptions& options_;
+    const std::uint64_t read_version_;
+    const std::vector<CompactionRewrite>& rewrites_;
+    CompactionMetrics& metrics_;
+    std::string& error_;
+
+    pb::Manifest original_;
+    std::vector<std::uint64_t> rewritten_ids_;
+    std::vector<pb::DataFragment> created_;
+    std::size_t created_count_ = 0;
+    std::vector<std::size_t> created_per_rewrite_;
+    std::uint64_t reserved_version_ = 0;
+    pb::Manifest manifest_;
+    std::vector<std::string> affected_;
+    std::map<std::string, std::set<std::uint64_t>> take_back_by_index_;
+};
+
+}  // namespace
+
+bool dataset_compact_commit(const std::filesystem::path& dataset_path, const CompactionOptions& options,
+                            std::uint64_t read_version, const std::vector<CompactionRewrite>& rewrites,
+                            CompactionMetrics& metrics, std::uint64_t& new_version, std::string& error) {
+    return CompactCommit(dataset_path, options, read_version, rewrites, metrics, error).run(new_version);
 }
 
 bool compact_once(const std::filesystem::path& dataset_path, const CompactionOptions& options,

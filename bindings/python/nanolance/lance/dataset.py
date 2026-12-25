@@ -3786,6 +3786,10 @@ class MergeInsertBuilder:
             if k not in source.column_names:
                 raise ValueError(f"the source has no key column '{k}'")
         missing = [f.name for f in target if f.name not in source.column_names]
+        if not read_old:  # only the keys matter (a delete): the other columns are nulls, whatever matches
+            whole = pa.table({f.name: source.column(f.name) if f.name in source.column_names
+                              else pa.nulls(source.num_rows, f.type) for f in target})
+            return pa.RecordBatchReader.from_batches(whole.schema, whole.to_batches())
         # Each source row's matching dataset row (its position in a scan), by the keys. Null keys
         # match nothing.
         keys = self._ds.to_table(columns=self._on)
