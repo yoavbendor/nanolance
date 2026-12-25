@@ -6,6 +6,8 @@ name: Report a failed scheduled run
 # until someone closes the issue.
 on:
   workflow_call:
+  # A manual run opens (or comments on) the issue, to check this workflow end to end.
+  workflow_dispatch:
 
 permissions:
   issues: write
