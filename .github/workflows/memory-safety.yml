@@ -26,6 +26,10 @@ on:
       - ".github/workflows/memory-safety.yml"
       - "tools/ci_fuzz.sh"
   workflow_dispatch:
+    inputs:
+      fuzz_scale:
+        description: "Multiply every fuzz target's time (1 on a push, 7 nightly)"
+        default: "1"
   # Nightly: the same suite, and every fuzz target for seven times as long (FUZZ_SCALE), on main.
   schedule:
     - cron: "17 2 * * *"
@@ -298,7 +302,7 @@ jobs:
       # The nightly run gives each target seven times as long.
       - name: Fuzz every target
         env:
-          FUZZ_SCALE: ${{ github.event_name == 'schedule' && '7' || '1' }}
+          FUZZ_SCALE: ${{ github.event_name == 'schedule' && '7' || inputs.fuzz_scale || '1' }}
         run: tools/ci_fuzz.sh build-fuzz
 
       - name: Upload crash reproducers
