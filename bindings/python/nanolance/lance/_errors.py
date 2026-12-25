@@ -80,7 +80,7 @@ def translate(message: str) -> Exception:
         return OSError(text)
     if "append" in lower and "schema" in lower:
         return OSError(text)
-    if "merge insert failed" in lower:
+    if "merge insert failed" in lower or "Ambiguous merge inserts are prohibited" in text:
         return OSError(text)
     if "does not honour conditional writes" in lower:
         return OSError(text)  # the object store is unsafe for concurrent commits: an I/O-level failure

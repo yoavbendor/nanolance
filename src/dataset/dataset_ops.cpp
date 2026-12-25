@@ -27,10 +27,12 @@
 #include "table/transaction_file.hpp"
 
 #include <algorithm>
+#include <cstdio>
 #include <cstring>
 #include <map>
 #include <memory>
 #include <set>
+#include <sstream>
 #include <unordered_map>
 #include <unordered_set>
 #include <chrono>
@@ -567,6 +569,86 @@ bool key_of(const ArrowArrayView& batch, const std::vector<int64_t>& columns, in
         }
     }
     return true;
+}
+
+/// How a key value is written in an error, by the schema's format (a date) or the array's
+/// storage type: 'd' / 'D' a date32 / date64 as YYYY-MM-DD, 'B' true or false, 'i' signed integer
+/// (timestamps as their integer), 'u' unsigned, 'f' floating point, 's' text (quoted), 'x' binary (hex); any
+/// other type as "<value>".
+char key_value_kind(const char* format, ArrowType type) {
+    if (std::strcmp(format, "tdD") == 0 || std::strcmp(format, "tdm") == 0) {
+        return format[2] == 'D' ? 'd' : 'D';
+    }
+    static const std::map<ArrowType, char> kinds = {
+        {NANOARROW_TYPE_INT8, 'i'},       {NANOARROW_TYPE_INT16, 'i'},        {NANOARROW_TYPE_INT32, 'i'},
+        {NANOARROW_TYPE_INT64, 'i'},      {NANOARROW_TYPE_DATE32, 'i'},       {NANOARROW_TYPE_DATE64, 'i'},
+        {NANOARROW_TYPE_TIMESTAMP, 'i'},  {NANOARROW_TYPE_BOOL, 'B'},         {NANOARROW_TYPE_UINT8, 'u'},
+        {NANOARROW_TYPE_UINT16, 'u'},     {NANOARROW_TYPE_UINT32, 'u'},       {NANOARROW_TYPE_UINT64, 'u'},
+        {NANOARROW_TYPE_HALF_FLOAT, 'f'}, {NANOARROW_TYPE_FLOAT, 'f'},        {NANOARROW_TYPE_DOUBLE, 'f'},
+        {NANOARROW_TYPE_STRING, 's'},     {NANOARROW_TYPE_LARGE_STRING, 's'}, {NANOARROW_TYPE_STRING_VIEW, 's'},
+        {NANOARROW_TYPE_BINARY, 'x'},     {NANOARROW_TYPE_LARGE_BINARY, 'x'}, {NANOARROW_TYPE_BINARY_VIEW, 'x'},
+        {NANOARROW_TYPE_FIXED_SIZE_BINARY, 'x'},
+    };
+    const auto it = kinds.find(type);
+    return it == kinds.end() ? '?' : it->second;
+}
+
+std::string key_value_text(const char* format, const ArrowArrayView* v, int64_t at) {
+    const char kind = key_value_kind(format, v->storage_type);
+    switch (kind) {
+        case 'i':
+            return std::to_string(ArrowArrayViewGetIntUnsafe(v, at));
+        case 'u':
+            return std::to_string(ArrowArrayViewGetUIntUnsafe(v, at));
+        case 'B':
+            return ArrowArrayViewGetIntUnsafe(v, at) != 0 ? "true" : "false";
+        case 'd':
+        case 'D': {
+            auto days = ArrowArrayViewGetIntUnsafe(v, at);
+            if (kind == 'D') {
+                days /= 86'400'000;  // milliseconds, cut toward zero to days, as Lance prints them
+            }
+            const std::chrono::year_month_day date{std::chrono::sys_days{std::chrono::days{days}}};
+            char text[32];
+            std::snprintf(text, sizeof(text), "%04d-%02u-%02u", static_cast<int>(date.year()),
+                          static_cast<unsigned>(date.month()), static_cast<unsigned>(date.day()));
+            return text;
+        }
+        case 'f': {
+            std::ostringstream text;
+            text << ArrowArrayViewGetDoubleUnsafe(v, at);
+            return text.str();
+        }
+        case 's': {
+            const auto bv = ArrowArrayViewGetBytesUnsafe(v, at);
+            return '"' + std::string(static_cast<const char*>(bv.data.data), static_cast<std::size_t>(bv.size_bytes)) +
+                   '"';
+        }
+        case 'x': {
+            const auto bv = ArrowArrayViewGetBytesUnsafe(v, at);
+            static constexpr char kHex[] = "0123456789abcdef";
+            std::string hex;
+            for (int64_t k = 0; k < bv.size_bytes; ++k) {
+                const auto byte = static_cast<unsigned char>(bv.data.as_char[k]);
+                hex += kHex[byte >> 4U];
+                hex += kHex[byte & 0xFU];
+            }
+            return hex;
+        }
+        default:
+            return "<value>";
+    }
+}
+
+/// A row's key as text, for an error: `name = value` per key column, as Lance names a key.
+std::string key_text(const ArrowSchema& schema, const ArrowArrayView& batch, const std::vector<int64_t>& columns,
+                     int64_t row) {
+    std::string out;
+    for (const auto c : columns) {
+        out += (out.empty() ? "" : ", ") + std::string(schema.children[c]->name) + " = " +
+               key_value_text(schema.children[c]->format, batch.children[c], row + batch.offset);
+    }
+    return out;
 }
 
 struct BatchView {
@@ -1214,59 +1296,91 @@ private:
             for (int64_t i = 0; i < b.length; ++i) {
                 all_targets_.push_back(values[i]);
                 if (key_of(view.view, keys, i, key)) {
-                    target_[key] = values[i];
+                    target_[key].push_back(values[i]);
                 }
             }
         }
         return true;
     }
 
-    /// UPDATE_IF: which matched source rows meet the condition.
+    /// UPDATE_IF: which (source row, matched dataset row) pairs meet the condition. Round r pairs
+    /// each source row with the r-th dataset row of its key; there is always one round, so that a
+    /// missing or invalid condition is refused even when nothing matches.
     bool update_if_conditions() {
-        std::vector<std::vector<std::uint64_t>> targets(source_batches_.size());
-        std::string k;
-        for (std::size_t b = 0; b < source_batches_.size(); ++b) {
-            BatchView view;
-            if (!view.set(source_schema_.s, source_batches_[b]->array, error_)) {
-                return false;
-            }
-            targets[b].assign(static_cast<std::size_t>(source_batches_[b]->array.length), UINT64_MAX);
-            for (int64_t i = 0; i < source_batches_[b]->array.length; ++i) {
-                if (key_of(view.view, source_keys_, i, k)) {
-                    const auto it = target_.find(k);
-                    if (it != target_.end()) {
-                        targets[b][static_cast<std::size_t>(i)] = it->second;
+        std::size_t rounds = 1;
+        for (const auto& [key, addresses] : target_) {
+            rounds = std::max(rounds, addresses.size());
+        }
+        passes_.resize(rounds);
+        for (std::size_t r = 0; r < rounds; ++r) {
+            std::vector<std::vector<std::uint64_t>> targets(source_batches_.size());
+            std::string k;
+            for (std::size_t b = 0; b < source_batches_.size(); ++b) {
+                BatchView view;
+                if (!view.set(source_schema_.s, source_batches_[b]->array, error_)) {
+                    return false;
+                }
+                targets[b].assign(static_cast<std::size_t>(source_batches_[b]->array.length), UINT64_MAX);
+                for (int64_t i = 0; i < source_batches_[b]->array.length; ++i) {
+                    const auto it = key_of(view.view, source_keys_, i, k) ? target_.find(k) : target_.end();
+                    if (it != target_.end() && r < it->second.size()) {
+                        targets[b][static_cast<std::size_t>(i)] = it->second[r];
                     }
                 }
             }
+            if (!update_if_passes(path_, version_, spec_.when_matched_condition, target_schema_.s, source_batches_,
+                                  order_, targets, passes_[r], error_)) {
+                return false;
+            }
         }
-        return update_if_passes(path_, version_, spec_.when_matched_condition, target_schema_.s, source_batches_,
-                                order_, targets, passes_, error_);
+        return true;
     }
 
     void delete_target(std::uint64_t address) {
         deletions_[address >> 32U].push_back(static_cast<std::uint32_t>(address & 0xFFFFFFFFULL));
     }
 
-    /// A source row that matches the dataset row at `address`: whether it is written, and whether that row goes.
-    bool merge_matched(std::size_t sb, std::size_t i, std::uint64_t address, std::uint8_t& keep) {
-        matched_.insert(address);
+    /// A source row whose key the dataset rows at `addresses` have. Each of them it applies to (an
+    /// update, an UPDATE_IF whose condition holds for the pair, a delete) goes; an update writes the
+    /// source row once per dataset row it replaces, as Lance does: the first copy with the batch's
+    /// kept rows (`keep`), the others into `extra`. A dataset row a second source row applies to
+    /// is refused, as Lance refuses an ambiguous merge.
+    bool merge_matched(const BatchView& view, std::size_t sb, std::size_t i,
+                       const std::vector<std::uint64_t>& addresses, std::uint8_t& keep,
+                       std::vector<std::pair<int64_t, std::uint64_t>>& extra) {
+        matched_.insert(addresses.begin(), addresses.end());
         if (spec_.when_matched == WM::Fail) {
             error_ = "Merge insert failed: a source row matches an existing row, and when_matched is fail";
             return false;
         }
-        const bool update_if = spec_.when_matched == WM::UpdateIf && passes_[sb][i] != 0U;
-        if (update_if) {
-            keep = 1U;
+        const bool writes = spec_.when_matched == WM::UpdateAll || spec_.when_matched == WM::UpdateIf;
+        for (std::size_t r = 0; r < addresses.size(); ++r) {
+            const auto address = addresses[r];
+            const bool applies = spec_.when_matched == WM::UpdateIf ? passes_[r][sb][i] != 0U
+                                                                    : writes || spec_.when_matched == WM::Delete;
+            if (!applies) {
+                continue;
+            }
+            if (!applied_.insert(address).second) {
+                error_ = "Invalid user input: Ambiguous merge inserts are prohibited: multiple source rows match the "
+                         "same target row on (" +
+                         key_text(source_schema_.s, view.view, source_keys_, static_cast<int64_t>(i)) +
+                         "). Please ensure each target row is matched by at most one source row.";
+                return false;
+            }
             delete_target(address);
-            ++stats_.updated;
-        } else if (spec_.when_matched == WM::UpdateAll || spec_.when_matched == WM::Delete) {
-            keep = spec_.when_matched == WM::UpdateAll ? 1U : 0U;
-            delete_target(address);
-            ++(spec_.when_matched == WM::UpdateAll ? stats_.updated : stats_.deleted);
-        }
-        if (stable_ && keep != 0U) {
-            kept_targets_.push_back(address);
+            ++(writes ? stats_.updated : stats_.deleted);
+            if (!writes) {
+                continue;
+            }
+            if (keep == 0U) {
+                keep = 1U;
+                if (stable_) {
+                    kept_targets_.push_back(address);
+                }
+            } else {
+                extra.emplace_back(static_cast<int64_t>(i), address);
+            }
         }
         return true;
     }
@@ -1279,13 +1393,14 @@ private:
             return false;
         }
         std::vector<std::uint8_t> keep(static_cast<std::size_t>(shared->array.length), 0U);
+        std::vector<std::pair<int64_t, std::uint64_t>> extra;  // more copies of a row: (row, dataset row replaced)
         std::string key;
         for (int64_t i = 0; i < shared->array.length; ++i) {
             const auto row = static_cast<std::size_t>(i);
             const bool has_key = key_of(view.view, source_keys_, i, key);
             const auto it = has_key ? target_.find(key) : target_.end();
             if (it != target_.end()) {
-                if (!merge_matched(sb, row, it->second, keep[row])) {
+                if (!merge_matched(view, sb, row, it->second, keep[row], extra)) {
                     return false;
                 }
             } else if (spec_.when_not_matched_insert_all) {
@@ -1296,7 +1411,18 @@ private:
                 }
             }
         }
-        return write_kept(shared, keep);
+        if (!write_kept(shared, keep)) {
+            return false;
+        }
+        for (const auto& [row, address] : extra) {
+            if (!write_rows(shared, row, 1)) {
+                return false;
+            }
+            if (stable_) {
+                kept_targets_.push_back(address);
+            }
+        }
+        return true;
     }
 
     /// Runs of kept rows, as slices in the dataset's column order.
@@ -1311,22 +1437,27 @@ private:
             while (j < shared->array.length && keep[static_cast<std::size_t>(j)] != 0U) {
                 ++j;
             }
-            ArrowArray piece = slice_batch(shared, i, j - i, order_);
-            if (!opened_ && (!staged_.open(path_, true, 0, error_) ||
-                             (!spec_.target_dirs.empty() &&
-                              !staged_.set_fragment_targets(spec_.target_dirs, spec_.target_base_ids, error_)))) {
-                piece.release(&piece);
-                return false;
-            }
-            opened_ = true;
-            const bool ok = staged_.write(piece, target_schema_.s, error_);
-            piece.release(&piece);
-            if (!ok) {
+            if (!write_rows(shared, i, j - i)) {
                 return false;
             }
             i = j;
         }
         return true;
+    }
+
+    /// Rows [first, first + count) of a source batch, in the dataset's column order, into the new files.
+    bool write_rows(const std::shared_ptr<SharedBatch>& shared, int64_t first, int64_t count) {
+        ArrowArray piece = slice_batch(shared, first, count, order_);
+        if (!opened_ && (!staged_.open(path_, true, 0, error_) ||
+                         (!spec_.target_dirs.empty() &&
+                          !staged_.set_fragment_targets(spec_.target_dirs, spec_.target_base_ids, error_)))) {
+            piece.release(&piece);
+            return false;
+        }
+        opened_ = true;
+        const bool ok = staged_.write(piece, target_schema_.s, error_);
+        piece.release(&piece);
+        return ok;
     }
 
     /// WHEN NOT MATCHED BY SOURCE DELETE: the dataset rows no source row matched (and, with a
@@ -1411,10 +1542,12 @@ private:
     std::vector<int64_t> order_;  // source column for each dataset column
     std::vector<std::shared_ptr<SharedBatch>> source_batches_;
     std::vector<int64_t> source_keys_;
-    std::unordered_map<std::string, std::uint64_t> target_;  // dataset key -> row address
+    std::unordered_map<std::string, std::vector<std::uint64_t>> target_;  // dataset key -> its rows' addresses
     std::vector<std::uint64_t> all_targets_;
-    std::vector<std::vector<std::uint8_t>> passes_;  // UPDATE_IF: per source row, whether it meets the condition
+    // UPDATE_IF: per round (the r-th dataset row of a key), per source row, whether the pair meets the condition
+    std::vector<std::vector<std::vector<std::uint8_t>>> passes_;
     std::set<std::uint64_t> matched_;
+    std::unordered_set<std::uint64_t> applied_;  // dataset rows a source row updated or deleted
     std::map<std::uint64_t, std::vector<std::uint32_t>> deletions_;
     StagedFiles staged_;
     bool opened_ = false;
