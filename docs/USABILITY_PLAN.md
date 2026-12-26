@@ -445,6 +445,34 @@ Progress:
   budget checks that the declared-total check before them already covers. On the read path, once
   per deletion file: 2.1% fewer instructions than before on the real files (callgrind). Budget
   315 → 313.
+- [x] 2026-12-26 `search_segment` (`src/index/vector/vector_search.cpp`, 236 lines): one vector index
+  segment's best candidates, as a class whose `run` is the query check, the query prepared for the
+  metric (Hamming bytes, cosine normalization and its float16 rounding), the partitions ranked by
+  centroid distance, the shared distance tables (IVF_RQ's rotated query and centroids, IVF_PQ dot's
+  table), then one of three searches: the global top-k heap (Hamming and IVF_RQ, one loop for both),
+  or each partition's best gathered, the first ones in parallel. Same output: 60 indexes built by
+  nanolance and pylance (IVF_FLAT, PQ, SQ, RQ, HNSW_SQ, HNSW_PQ, HNSW_FLAT; l2, cosine, dot and
+  Hamming; float32 and float16 columns; deletions), queried with 18 search settings and 6 filters,
+  prefiltered and not: 11,232 queries, ids, exact distance bits, the plan and errors identical, old
+  against new, on the same index files. Breaking steps: 24 mutations, 20 change results (two by a
+  crash); of the rest, the query-size check is repeated by the caller first, the two keep_best
+  calls cannot change which rows are best, and an unstable partition order matters only for
+  exactly tied centroid distances. Query path: 0.26% fewer instructions in the index search over
+  1,440 queries (callgrind). Budget 313 → 312.
+- [x] 2026-12-26 `encode_column` (`src/file/data_file_writer.cpp`, 244 lines): the writer's choice of
+  one column's encoding, as the option checks (`check_layout_options`, `column_compression_level`),
+  the tag the column is laid out by (`column_packing`), then the first of three layout steps that
+  applies -- by the column's shape (blob, nested pages, all null, an Arrow dictionary), by its
+  fixed-width form (list of lists, element nulls, FullZip, constant), by the writer's run or
+  dictionary tag -- else the fixed or variable writer. The two FullZip decisions became one. Same
+  output: every shape of `test_write_encoding_matrix.py` and 22 more (structs with leaf nulls and
+  leaf options, wide and nullable lists, all-null and constant-with-nulls columns, 200-byte
+  binaries), under the three write modes and 15 per-column option sets, good values and bad: 1,682
+  writes, the bytes of every data file and every refusal identical, old against new. Breaking
+  steps: 25 mutations, 22 change output; of the rest, a zero-row null column is refused before
+  any column is written, the element-nulls flag changes only an encoding description the FullZip
+  decision discards, and a fixed-width value over 32 bytes is never tagged constant. Write path:
+  callgrind counts over every matrix shape within the run-to-run spread (about 3%). Budget 312 → 311.
 
 ## Phase 4: examples that check themselves
 

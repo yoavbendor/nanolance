@@ -40,6 +40,7 @@
 #include <limits>
 #include <memory>
 #include <streambuf>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -4014,34 +4015,21 @@ bool read_column_codec(const LanceField& field, ColumnCodec& codec, std::string&
     return true;
 }
 
-/// Writes one column's pages to `out` and its metadata to `columns`, choosing its encoding.
-/// Step 2 of write_lance_data_file, per column: called by encode_columns.
-bool encode_column(const FileWriteState& state, std::size_t field_index, std::ostream& out,
-                   std::vector<pb::ColumnMetadata>& columns, std::string& error) {
-    const auto& field = *state.physical_fields[field_index];
-    const auto& values = *state.column_source[field_index];
-    // A nested leaf counts its entries by its first layer: the file's rows, or (under fixed_size_list<struct>s, W1k4)
-    // rows x the lists' sizes, as pylance's pages count them.
-    const auto rows = values.layers.empty() ? state.rows : values.layers.front().length;
-    const bool compress = state.compress;
-    int compression_level = state.compression_level;
+/// Whether the column is written as a dictionary: an Arrow dictionary, or tagged dict or dict-rle by the writer.
+bool writes_dictionary(const LanceField& field) {
+    const auto dict_packing = field.metadata.find("nanolance:packing");
+    return !field.dictionary_index_format.empty() ||
+           (dict_packing != field.metadata.end() &&
+            (dict_packing->second == "dict" || dict_packing->second == "dict-rle"));
+}
 
-    // `lance-encoding:compression` on one column (pylance's per-column option): lz4 or zstd compresses that
-    // column's values alone, as the writer-wide `compress` flag does for every string column, and none
-    // stores them uncompressed. Such a column skips FSST, which would otherwise be chosen where it pays.
-    ColumnCodec codec = ColumnCodec::kAbsent;
-    if (!values.needs_nested_pages() && !read_column_codec(field, codec, error)) {
-        return false;
-    }
+/// Refuses an option value the writer cannot honour, by name, before any page is written.
+bool check_layout_options(const LanceField& field, std::string& error) {
     // lance-encoding:dict-values-compression names the dictionary buffer's codec; refused here, by name, so no
     // page is written before the value is known to be one the writer can frame. Only a column written as a
     // dictionary is checked: pylance accepts (and ignores) any value on a column it does not dictionary-encode.
-    const auto dict_packing = field.metadata.find("nanolance:packing");
-    const bool dictionary_column = !field.dictionary_index_format.empty() ||
-                                   (dict_packing != field.metadata.end() &&
-                                    (dict_packing->second == "dict" || dict_packing->second == "dict-rle"));
     if (const auto dv = field.metadata.find("lance-encoding:dict-values-compression");
-        dictionary_column && dv != field.metadata.end() && dv->second != "none" && dv->second != "lz4" &&
+        writes_dictionary(field) && dv != field.metadata.end() && dv->second != "none" && dv->second != "lz4" &&
         dv->second != "zstd") {
         error = "unknown lance-encoding:dict-values-compression '" + dv->second + "' on column '" + field.name +
                 "' (expected lz4, zstd or none)";
@@ -4056,41 +4044,33 @@ bool encode_column(const FileWriteState& state, std::size_t field_index, std::os
                 "lance-encoding:structural-encoding";
         return false;
     }
-    // `lance-encoding:compression-level` sets the zstd level of a zstd column (pylance: a number is the
-    // level, zstd clamps it to its range; anything else keeps the writer's level). lz4 has no level.
-    if (codec == ColumnCodec::kZstd) {
-        const auto level_option = field.metadata.find("lance-encoding:compression-level");
-        if (level_option != field.metadata.end()) {
-            const auto& text = level_option->second;
-            int parsed = 0;
-            const auto [end, ec] = std::from_chars(text.data(), text.data() + text.size(), parsed);
-            if (ec == std::errc{} && end == text.data() + text.size()) {
-                compression_level = parsed;
-            }
-        }
-    }
-    const bool zstd_requested = codec == ColumnCodec::kZstd;
-    const bool compress_column = codec == ColumnCodec::kAbsent ? compress : zstd_requested;
+    return true;
+}
 
-    // Nulls are encodable only on the paths that have been taught the definition-level layer.
-    // Everything else must refuse rather than drop them: ingest no longer rejects a null batch,
-    // so this is the backstop that keeps a column with nulls from being written as if it had
-    // none -- which is exactly the silent [10, null, 30] -> [10, 0, 30] corruption this whole
-    // area is here to prevent.
-    const bool column_has_nulls = values.null_count != 0U;
-    if (column_has_nulls) {
-        if (values.validity.empty()) {
-            error = "column '" + field.name + "' reports " + std::to_string(values.null_count) +
-                    " nulls but carries no validity bitmap";
-            return false;
-        }
+/// `lance-encoding:compression-level` sets the zstd level of a zstd column (pylance: a number is the
+/// level, zstd clamps it to its range; anything else keeps the writer's level). lz4 has no level.
+int column_compression_level(const LanceField& field, ColumnCodec codec, int level) {
+    if (codec != ColumnCodec::kZstd) {
+        return level;
     }
+    const auto level_option = field.metadata.find("lance-encoding:compression-level");
+    if (level_option == field.metadata.end()) {
+        return level;
+    }
+    const auto& text = level_option->second;
+    int parsed = 0;
+    const auto [end, ec] = std::from_chars(text.data(), text.data() + text.size(), parsed);
+    return ec == std::errc{} && end == text.data() + text.size() ? parsed : level;
+}
 
-    // A fixed-width column that names its codec is laid out by that option alone: nanolance's own
-    // structural tags (bitpacking, constant, RLE, byte-stream-split) were chosen for the default layout,
-    // and pylance's option replaces them (`none` is a flat page, lz4/zstd a General-wrapped one).
-    // Measured on pylance 12.0.0: `none` is Flat for every fixed-width type; lz4 and zstd change only a
-    // 64-bit integer column (General{codec, ByteStreamSplit{Flat(64)}}); other types keep their layout.
+/// The writer's structural tag the column is laid out by, or none (`metadata.end()`).
+/// A fixed-width column that names its codec is laid out by that option alone: nanolance's own
+/// structural tags (bitpacking, constant, RLE, byte-stream-split) were chosen for the default layout,
+/// and pylance's option replaces them (`none` is a flat page, lz4/zstd a General-wrapped one).
+/// Measured on pylance 12.0.0: `none` is Flat for every fixed-width type; lz4 and zstd change only a
+/// 64-bit integer column (General{codec, ByteStreamSplit{Flat(64)}}); other types keep their layout.
+decltype(LanceField::metadata)::const_iterator column_packing(const LanceField& field, const ColumnValues& values,
+                                                              ColumnCodec codec) {
     const bool wide_integer = values.kind == ColumnValues::Kind::FixedWidth &&
                               lance_logical_type_is_bitpackable_integer(field.logical_type) &&
                               value_width_bytes(field) == 8U;
@@ -4102,110 +4082,124 @@ bool encode_column(const FileWriteState& state, std::size_t field_index, std::os
     const bool dict_tagged = tag_it != field.metadata.end() && tag_it->second == "dict" &&
                              (values.kind == ColumnValues::Kind::VariableWidth ||
                               values.kind == ColumnValues::Kind::FixedWidth);
-    const auto packing_it =
-        codec_lays_out_values && !dict_tagged ? field.metadata.end() : tag_it;
-    const ColumnEncodeContext ctx{field,           values,      rows,          compression_level,
-                                  compress,        zstd_requested, compress_column, column_has_nulls,
-                                  packing_it,      codec};
+    return codec_lays_out_values && !dict_tagged ? field.metadata.end() : tag_it;
+}
 
+/// A fixed_size_list leaf under a list or struct with rows of 256 bytes or more is FullZip in pylance (Lance's
+/// is_narrow rule), nulls or not, with the struct and list layers in its page.
+bool nested_wide_fixed_size_list(const LanceField& field, const ColumnValues& values) {
+    if (field.parent_id < 0 || values.layers.empty() || values.kind != ColumnValues::Kind::FixedWidth) {
+        return false;
+    }
+    std::string fsl_element;
+    std::uint64_t fsl_items = 0;
+    return lance_fixed_size_list_parts(field.logical_type, fsl_element, fsl_items) && fsl_element != "bool" &&
+           fsl_element.rfind("fixed_size_list", 0) != 0 &&
+           lance_logical_type_value_bytes(fsl_element) * fsl_items >= kFullZipMinFixedRowBytes;
+}
+
+/// A flat column whose every row is null stores no value at all: pylance writes it as a Constant null page
+/// (`Constant{nullable, all-null}`), and nanolance wrote a zeroed value slot per row, 8 bytes a row for an int64.
+bool flat_all_null(const ColumnEncodeContext& ctx) {
+    const auto& field = ctx.field;
+    const auto& values = ctx.values;
+    std::uint64_t fsl_items_unused = 0;
+    std::string fsl_element_unused;
+    return ctx.column_has_nulls && values.null_count == ctx.rows && ctx.rows > 0 && values.layers.empty() &&
+           field.parent_id < 0 && field.dictionary_index_format.empty() && values.item_validity.empty() &&
+           (values.kind == ColumnValues::Kind::FixedWidth || values.kind == ColumnValues::Kind::VariableWidth) &&
+           !lance_fixed_size_list_parts(field.logical_type, fsl_element_unused, fsl_items_unused);
+}
+
+/// The layouts the column's shape decides, whatever its tags: blob v2, nested pages, all null, an Arrow
+/// dictionary. Nothing when none applies.
+std::optional<bool> write_shaped_column(const ColumnEncodeContext& ctx, std::ostream& out,
+                                        std::vector<pb::ColumnMetadata>& columns, std::string& error) {
+    const auto& field = ctx.field;
+    const auto& values = ctx.values;
     if (values.kind == ColumnValues::Kind::BlobV2External) {
         return write_blob_v2_column(ctx, out, columns, error);
     }
-
     // A leaf under a struct with nulls of its own (or a dictionary, or element nulls) is written with the nested
     // pages even where the struct adds no layer: the top-level writer's flat levels are not what Lance reads back
     // under a struct (a pylance read panics on them). A dictionary leaf takes this path always, for pylance's shape
     // (repdef levels, InlineBitpacking indices, a General dictionary) without nulls too.
-    const bool nested_leaf = field.parent_id >= 0 && (column_has_nulls || !values.item_validity.empty() ||
+    const bool nested_leaf = field.parent_id >= 0 && (ctx.column_has_nulls || !values.item_validity.empty() ||
                                                       !field.dictionary_index_format.empty());
-    // A fixed_size_list leaf under a list or struct with rows of 256 bytes or more is FullZip in pylance (Lance's
-    // is_narrow rule), nulls or not, with the struct and list layers in its page.
-    if (std::string fsl_element; field.parent_id >= 0 && !values.layers.empty() &&
-                                 values.kind == ColumnValues::Kind::FixedWidth) {
-        std::uint64_t fsl_items = 0;
-        if (lance_fixed_size_list_parts(field.logical_type, fsl_element, fsl_items) && fsl_element != "bool" &&
-            fsl_element.rfind("fixed_size_list", 0) != 0 &&
-            lance_logical_type_value_bytes(fsl_element) * fsl_items >= kFullZipMinFixedRowBytes) {
-            pb::ColumnMetadata column;
-            if (!write_nested_full_zip_fixed_column(out, field, values, rows, column, error)) {
-                return false;
-            }
-            columns.push_back(std::move(column));
-            return true;
-        }
-    }
-    // A flat column whose every row is null stores no value at all: pylance writes it as a Constant null page
-    // (`Constant{nullable, all-null}`), and nanolance wrote a zeroed value slot per row, 8 bytes a row for an int64.
-    std::uint64_t fsl_items_unused = 0;
-    std::string fsl_element_unused;
-    if (column_has_nulls && values.null_count == rows && rows > 0 && values.layers.empty() && field.parent_id < 0 &&
-        field.dictionary_index_format.empty() && values.item_validity.empty() &&
-        (values.kind == ColumnValues::Kind::FixedWidth || values.kind == ColumnValues::Kind::VariableWidth) &&
-        !lance_fixed_size_list_parts(field.logical_type, fsl_element_unused, fsl_items_unused)) {
-        return write_all_null_column(ctx, columns);
-    }
-    if (values.needs_nested_pages() || nested_leaf) {
+    if (nested_wide_fixed_size_list(field, values)) {
         pb::ColumnMetadata column;
-        if (!write_nested_column(out, field, values, rows, column, error)) {
+        if (!write_nested_full_zip_fixed_column(out, field, values, ctx.rows, column, error)) {
             return false;
         }
         columns.push_back(std::move(column));
         return true;
     }
-
+    if (flat_all_null(ctx)) {
+        return write_all_null_column(ctx, columns);
+    }
+    if (values.needs_nested_pages() || nested_leaf) {
+        pb::ColumnMetadata column;
+        if (!write_nested_column(out, field, values, ctx.rows, column, error)) {
+            return false;
+        }
+        columns.push_back(std::move(column));
+        return true;
+    }
     // Arrow's null type: every row is null and there is no value to store at all. An empty struct
     // (a physical "struct" column) is written the same way, as Lance writes it: the page says
     // nothing a reader needs, the type says every row is a valid empty struct.
     if (field.logical_type == "null" || field.logical_type == "struct") {
         return write_all_null_column(ctx, columns);
     }
-
     // An Arrow dictionary column: Lance's dictionary page -- the indices, at the index type's
     // width, in mini-block chunks, and the dictionary it was given (unused entries and order
     // kept) as the page's third buffer.
     if (!field.dictionary_index_format.empty()) {
         return write_dictionary_column(ctx, out, columns);
     }
+    return std::nullopt;
+}
 
+/// Whether the column is laid out by the writer's `name` tag.
+bool tagged_as(const ColumnEncodeContext& ctx, const char* name) {
+    return ctx.packing_it != ctx.field.metadata.end() && ctx.packing_it->second == name;
+}
+
+/// The fixed-width layouts: a fixed_size_list of fixed_size_list, element nulls, FullZip, a constant.
+/// Nothing when none applies.
+std::optional<bool> write_fixed_layout_column(const ColumnEncodeContext& ctx, std::ostream& out,
+                                              std::vector<pb::ColumnMetadata>& columns, std::string& error) {
+    const auto& field = ctx.field;
+    const auto& values = ctx.values;
     // A fixed_size_list of fixed_size_list (top level only; the mapper refuses it under a struct or list): two levels
     // of validity over the leaves, in mini-block chunks (see write_fixed_size_list_of_fixed_size_list_column).
-    {
-        std::string leaf;
-        std::uint64_t inner = 0;
-        std::uint64_t outer = 0;
-        if (lance_fixed_size_list_of_fixed_size_list_parts(field.logical_type, leaf, inner, outer)) {
-            return write_fixed_size_list_of_fixed_size_list_column(ctx, out, columns, error);
-        }
+    std::string leaf;
+    std::uint64_t inner = 0;
+    std::uint64_t outer = 0;
+    if (lance_fixed_size_list_of_fixed_size_list_parts(field.logical_type, leaf, inner, outer)) {
+        return write_fixed_size_list_of_fixed_size_list_column(ctx, out, columns, error);
     }
     // A fixed_size_list with null elements inside valid rows: Lance's mini-block chunks of two
     // buffers, the elements' validity bits then the values, under FixedSizeList{has_validity}. From 256
     // bytes of values on (or when asked with structural-encoding=fullzip) it is FullZip instead, with the
     // validity bits in each row's slot.
-    if (!values.item_validity.empty()) {
-        bool full_zip_items = false;
-        if (!fixed_column_wants_full_zip(field, true, full_zip_items, error)) {
+    // Otherwise a fixed-width column of 256-byte values, or one asked for with structural-encoding=fullzip, as
+    // FullZip pages (see write_full_zip_fixed_column). A constant column stays Constant even when fullzip is asked
+    // for (measured on pylance 12.0.0).
+    const bool items = !values.item_validity.empty();
+    const bool constant_tagged = tagged_as(ctx, "constant");
+    if (items || (values.kind == ColumnValues::Kind::FixedWidth && !constant_tagged)) {
+        bool full_zip = false;
+        if (!fixed_column_wants_full_zip(field, items, full_zip, error)) {
             return false;
         }
-        if (full_zip_items) {
+        if (full_zip) {
             return write_full_zip_fixed_column(ctx, out, columns, error);
         }
-        return write_fixed_size_list_column(ctx, out, columns, error);
-    }
-
-    // A fixed-width column of 256-byte values, or one asked for with structural-encoding=fullzip, as FullZip
-    // pages (see write_full_zip_fixed_column). A constant column stays Constant even when fullzip is asked for
-    // (measured on pylance 12.0.0). Fixed-width columns with element validity took the path above.
-    const bool constant_tagged = packing_it != field.metadata.end() && packing_it->second == "constant";
-    if (values.kind == ColumnValues::Kind::FixedWidth && !constant_tagged) {
-        bool full_zip_fixed = false;
-        if (!fixed_column_wants_full_zip(field, false, full_zip_fixed, error)) {
-            return false;
-        }
-        if (full_zip_fixed) {
-            return write_full_zip_fixed_column(ctx, out, columns, error);
+        if (items) {
+            return write_fixed_size_list_column(ctx, out, columns, error);
         }
     }
-
     // Constant column (tagged by the writer): ConstantLayout. The single value comes from the
     // field metadata. Fixed-width stores it inline (zero data buffers); variable-width stores it
     // in one data buffer.
@@ -4218,45 +4212,96 @@ bool encode_column(const FileWriteState& state, std::size_t field_index, std::os
     // ones fall through to the flat path -- this used to write the inline value's length as ONE
     // byte, so any value of 128 bytes or more produced a descriptor neither nanolance nor pylance
     // could parse: a corrupt file, from a constant fixed_size_binary(200) column.
-    const bool constant_fits =
-        lance_field_is_variable_width(field.logical_type) ||
-        lance_logical_type_value_bytes(field.logical_type) <= kMaxInlineConstantBytes;
-    if (!column_has_nulls && constant_fits && packing_it != field.metadata.end() &&
-        packing_it->second == "constant") {
+    const bool constant_fits = lance_field_is_variable_width(field.logical_type) ||
+                               lance_logical_type_value_bytes(field.logical_type) <= kMaxInlineConstantBytes;
+    if (!ctx.column_has_nulls && constant_fits && constant_tagged) {
         return write_constant_column(ctx, out, columns, error);
     }
+    return std::nullopt;
+}
 
+/// The writer's run and dictionary tags: RLE, dictionary + RLE, a structural dictionary. Nothing when none applies.
+std::optional<bool> write_run_or_dictionary_column(const ColumnEncodeContext& ctx, std::ostream& out,
+                                                   std::vector<pb::ColumnMetadata>& columns, std::string& error) {
+    const auto& values = ctx.values;
+    const bool fixed = values.kind == ColumnValues::Kind::FixedWidth;
+    const bool variable = values.kind == ColumnValues::Kind::VariableWidth;
     // Run-length encoded fixed-width column (tagged by the writer): one chunk with two buffers
     // (run values + run lengths) -> Rle PageLayout.
     // A nullable column takes it too (W1q2): its definition levels ride in each chunk, and the runs are over the
     // raw values of every slot, null slots included (as Lance's RLE scan does).
-    if (packing_it != field.metadata.end() && packing_it->second == "rle" &&
-        values.kind == ColumnValues::Kind::FixedWidth) {
+    if (fixed && tagged_as(ctx, "rle")) {
         return write_rle_column(ctx, out, columns);
     }
-
     // Dictionary + RLE for a low-cardinality variable-width column: distinct values in buffer[2],
     // per-row u32 indices RLE'd in buffer[1].
-    if (!column_has_nulls && packing_it != field.metadata.end() && packing_it->second == "dict-rle" &&
-        values.kind == ColumnValues::Kind::VariableWidth) {
+    if (!ctx.column_has_nulls && variable && tagged_as(ctx, "dict-rle")) {
         return write_dict_rle_column(ctx, out, columns, error);
     }
-
     // Structural dictionary for scattered low-cardinality strings: flat bitpacked u32 indices in
     // buffer[1], uncompressed dictionary variable block in buffer[2].
-    if (packing_it != field.metadata.end() && packing_it->second == "dict" &&
-        values.kind == ColumnValues::Kind::VariableWidth) {
+    if (variable && tagged_as(ctx, "dict")) {
         return write_dict_column(ctx, out, columns);
     }
     // A 64-bit fixed-width dictionary (W1p): the decision (encoding_choice::fixed_column_dict_beneficial) stored it.
     // A slice drops the plan (column_slice.cpp); without one the column is written flat, which is correct.
-    if (packing_it != field.metadata.end() && packing_it->second == "dict" &&
-        values.kind == ColumnValues::Kind::FixedWidth && values.structural_dict_plan.computed) {
+    if (fixed && values.structural_dict_plan.computed && tagged_as(ctx, "dict")) {
         return write_dict_fixed_column(ctx, out, columns);
     }
+    return std::nullopt;
+}
 
-    const bool is_variable = values.kind == ColumnValues::Kind::VariableWidth;
-    if (!is_variable) {
+/// Writes one column's pages to `out` and its metadata to `columns`, choosing its encoding: the options
+/// checked, then the first layout that applies -- by the column's shape, by its fixed-width form, by the
+/// writer's run or dictionary tag -- else flat (or bit-packed, FSST, zstd: the fixed and variable writers choose).
+/// Step 2 of write_lance_data_file, per column: called by encode_columns.
+bool encode_column(const FileWriteState& state, std::size_t field_index, std::ostream& out,
+                   std::vector<pb::ColumnMetadata>& columns, std::string& error) {
+    const auto& field = *state.physical_fields[field_index];
+    const auto& values = *state.column_source[field_index];
+    // A nested leaf counts its entries by its first layer: the file's rows, or (under fixed_size_list<struct>s, W1k4)
+    // rows x the lists' sizes, as pylance's pages count them.
+    const auto rows = values.layers.empty() ? state.rows : values.layers.front().length;
+
+    // `lance-encoding:compression` on one column (pylance's per-column option): lz4 or zstd compresses that
+    // column's values alone, as the writer-wide `compress` flag does for every string column, and none
+    // stores them uncompressed. Such a column skips FSST, which would otherwise be chosen where it pays.
+    ColumnCodec codec = ColumnCodec::kAbsent;
+    if (!values.needs_nested_pages() && !read_column_codec(field, codec, error)) {
+        return false;
+    }
+    if (!check_layout_options(field, error)) {
+        return false;
+    }
+    const int compression_level = column_compression_level(field, codec, state.compression_level);
+    const bool zstd_requested = codec == ColumnCodec::kZstd;
+    const bool compress_column = codec == ColumnCodec::kAbsent ? state.compress : zstd_requested;
+
+    // Nulls are encodable only on the paths that have been taught the definition-level layer.
+    // Everything else must refuse rather than drop them: ingest no longer rejects a null batch,
+    // so this is the backstop that keeps a column with nulls from being written as if it had
+    // none -- which is exactly the silent [10, null, 30] -> [10, 0, 30] corruption this whole
+    // area is here to prevent.
+    const bool column_has_nulls = values.null_count != 0U;
+    if (column_has_nulls && values.validity.empty()) {
+        error = "column '" + field.name + "' reports " + std::to_string(values.null_count) +
+                " nulls but carries no validity bitmap";
+        return false;
+    }
+    const ColumnEncodeContext ctx{field,          values,          rows,
+                                  compression_level, state.compress, zstd_requested,
+                                  compress_column, column_has_nulls, column_packing(field, values, codec),
+                                  codec};
+    if (const auto written = write_shaped_column(ctx, out, columns, error)) {
+        return *written;
+    }
+    if (const auto written = write_fixed_layout_column(ctx, out, columns, error)) {
+        return *written;
+    }
+    if (const auto written = write_run_or_dictionary_column(ctx, out, columns, error)) {
+        return *written;
+    }
+    if (values.kind != ColumnValues::Kind::VariableWidth) {
         return write_fixed_width_column(ctx, out, columns, error);
     }
     return write_variable_column(ctx, out, columns, error);
