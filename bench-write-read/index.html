@@ -1050,52 +1050,52 @@
 
 
 <h1 id="linux-ci-results-auto-generated-do-not-edit">Linux CI results (auto-generated — do not edit)<a class="headerlink" href="#linux-ci-results-auto-generated-do-not-edit" title="Permanent link">&para;</a></h1>
-<p><em>2026-12-25 19:28:04 UTC · commit <code>5774867</code></em></p>
+<p><em>2026-12-26 06:58:43 UTC · commit <code>bf3455f</code></em></p>
 <h2 id="environment">Environment<a class="headerlink" href="#environment" title="Permanent link">&para;</a></h2>
 <div class="language-text highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>Linux runnervmee2he 7.0.0-1024-azure #25-Ubuntu SMP PREEMPT Wed Dec  2 14:21:04 UTC 2026 x86_64 GNU/Linux
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>Ubuntu clang version 19.1.7 (20ubuntu4)
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>cmake version 4.5.1
 </code></pre></div>
 <h2 id="tests">Tests<a class="headerlink" href="#tests" title="Permanent link">&para;</a></h2>
-<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>smoke                =   9.26 sec*proc (140 tests)
+<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>smoke                =   6.94 sec*proc (140 tests)
 <a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>
-<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a>Total Test time (real) =   9.36 sec
+<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a>Total Test time (real) =   7.09 sec
 </code></pre></div>
 <h2 id="benchmark-parquet-vs-rust-lance-vs-nanolance">Benchmark (parquet vs rust lance vs nanolance)<a class="headerlink" href="#benchmark-parquet-vs-rust-lance-vs-nanolance" title="Permanent link">&para;</a></h2>
 <div class="language-text highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>========== pcap_ref  (200000 rows, 3 cols) ==========
 <a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>engine           write(core) write(proc)    B/row   read ms  read(lance)
-<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>parquet (zstd)         20.45       20.45    4.189      4.49                (1.00x vs pq)
-<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a>rust lance             10.90       10.90    3.472      4.87                (0.83x vs pq)
-<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a>nanolance (cli)         9.61       19.09    3.465      0.69         5.07   (0.83x vs pq)
-<a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a>nanolance (py)          2.43        2.43    3.465      0.68                (0.83x vs pq)
+<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>parquet (zstd)         18.39       18.39    4.189      4.07                (1.00x vs pq)
+<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a>rust lance              9.60        9.60    3.472      4.25                (0.83x vs pq)
+<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a>nanolance (cli)         7.64       14.48    3.465      0.91         4.75   (0.83x vs pq)
+<a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a>nanolance (py)          2.62        2.62    3.465      0.58                (0.83x vs pq)
 <a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a>
 <a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a>========== wide_int  (200000 rows, 4 cols) ==========
 <a id="__codelineno-2-9" name="__codelineno-2-9" href="#__codelineno-2-9"></a>engine           write(core) write(proc)    B/row   read ms  read(lance)
-<a id="__codelineno-2-10" name="__codelineno-2-10" href="#__codelineno-2-10"></a>parquet (zstd)         21.01       21.01    5.211      3.10                (1.00x vs pq)
-<a id="__codelineno-2-11" name="__codelineno-2-11" href="#__codelineno-2-11"></a>rust lance              4.28        4.28    8.485      2.04                (1.63x vs pq)
-<a id="__codelineno-2-12" name="__codelineno-2-12" href="#__codelineno-2-12"></a>nanolance (cli)         4.11        7.00    8.488      1.13         1.92   (1.63x vs pq)
-<a id="__codelineno-2-13" name="__codelineno-2-13" href="#__codelineno-2-13"></a>nanolance (py)          2.93        2.93    8.488      1.13                (1.63x vs pq)
+<a id="__codelineno-2-10" name="__codelineno-2-10" href="#__codelineno-2-10"></a>parquet (zstd)         18.55       18.55    5.211      2.75                (1.00x vs pq)
+<a id="__codelineno-2-11" name="__codelineno-2-11" href="#__codelineno-2-11"></a>rust lance              3.68        3.68    8.485      2.18                (1.63x vs pq)
+<a id="__codelineno-2-12" name="__codelineno-2-12" href="#__codelineno-2-12"></a>nanolance (cli)         3.11        5.30    8.488      0.50         2.29   (1.63x vs pq)
+<a id="__codelineno-2-13" name="__codelineno-2-13" href="#__codelineno-2-13"></a>nanolance (py)          2.41        2.41    8.488      0.62                (1.63x vs pq)
 <a id="__codelineno-2-14" name="__codelineno-2-14" href="#__codelineno-2-14"></a>
 <a id="__codelineno-2-15" name="__codelineno-2-15" href="#__codelineno-2-15"></a>========== high_card  (200000 rows, 2 cols) ==========
 <a id="__codelineno-2-16" name="__codelineno-2-16" href="#__codelineno-2-16"></a>engine           write(core) write(proc)    B/row   read ms  read(lance)
-<a id="__codelineno-2-17" name="__codelineno-2-17" href="#__codelineno-2-17"></a>parquet (zstd)         26.43       26.43   15.482      6.43                (1.00x vs pq)
-<a id="__codelineno-2-18" name="__codelineno-2-18" href="#__codelineno-2-18"></a>rust lance             17.45       17.45   18.916      4.16                (1.22x vs pq)
-<a id="__codelineno-2-19" name="__codelineno-2-19" href="#__codelineno-2-19"></a>nanolance (cli)        23.96       28.75   17.989      5.58         6.92   (1.16x vs pq)
-<a id="__codelineno-2-20" name="__codelineno-2-20" href="#__codelineno-2-20"></a>nanolance (py)         23.74       23.74   17.989      5.62                (1.16x vs pq)
+<a id="__codelineno-2-17" name="__codelineno-2-17" href="#__codelineno-2-17"></a>parquet (zstd)         22.73       22.73   15.482      5.28                (1.00x vs pq)
+<a id="__codelineno-2-18" name="__codelineno-2-18" href="#__codelineno-2-18"></a>rust lance             15.86       15.86   18.857      4.08                (1.22x vs pq)
+<a id="__codelineno-2-19" name="__codelineno-2-19" href="#__codelineno-2-19"></a>nanolance (cli)        17.54       21.29   17.989      4.46         6.42   (1.16x vs pq)
+<a id="__codelineno-2-20" name="__codelineno-2-20" href="#__codelineno-2-20"></a>nanolance (py)         18.78       18.78   17.989      4.37                (1.16x vs pq)
 <a id="__codelineno-2-21" name="__codelineno-2-21" href="#__codelineno-2-21"></a>
 <a id="__codelineno-2-22" name="__codelineno-2-22" href="#__codelineno-2-22"></a>========== float_smooth  (200000 rows, 2 cols) ==========
 <a id="__codelineno-2-23" name="__codelineno-2-23" href="#__codelineno-2-23"></a>engine           write(core) write(proc)    B/row   read ms  read(lance)
-<a id="__codelineno-2-24" name="__codelineno-2-24" href="#__codelineno-2-24"></a>parquet (zstd)         25.86       25.86   14.600      2.67                (1.00x vs pq)
-<a id="__codelineno-2-25" name="__codelineno-2-25" href="#__codelineno-2-25"></a>rust lance              6.66        6.66    8.686      4.03                (0.59x vs pq)
-<a id="__codelineno-2-26" name="__codelineno-2-26" href="#__codelineno-2-26"></a>nanolance (cli)         6.28        9.17    8.609      1.11         3.40   (0.59x vs pq)
-<a id="__codelineno-2-27" name="__codelineno-2-27" href="#__codelineno-2-27"></a>nanolance (py)          4.61        4.61    8.609      0.76                (0.59x vs pq)
+<a id="__codelineno-2-24" name="__codelineno-2-24" href="#__codelineno-2-24"></a>parquet (zstd)         22.39       22.39   14.600      2.34                (1.00x vs pq)
+<a id="__codelineno-2-25" name="__codelineno-2-25" href="#__codelineno-2-25"></a>rust lance              5.69        5.69    8.686      3.84                (0.59x vs pq)
+<a id="__codelineno-2-26" name="__codelineno-2-26" href="#__codelineno-2-26"></a>nanolance (cli)         4.31        6.26    8.609      0.71         2.92   (0.59x vs pq)
+<a id="__codelineno-2-27" name="__codelineno-2-27" href="#__codelineno-2-27"></a>nanolance (py)          3.43        3.43    8.609      0.66                (0.59x vs pq)
 <a id="__codelineno-2-28" name="__codelineno-2-28" href="#__codelineno-2-28"></a>
 <a id="__codelineno-2-29" name="__codelineno-2-29" href="#__codelineno-2-29"></a>========== bool_flags  (200000 rows, 1 cols) ==========
 <a id="__codelineno-2-30" name="__codelineno-2-30" href="#__codelineno-2-30"></a>engine           write(core) write(proc)    B/row   read ms  read(lance)
-<a id="__codelineno-2-31" name="__codelineno-2-31" href="#__codelineno-2-31"></a>parquet (zstd)          2.74        2.74    0.134      1.20                (1.00x vs pq)
-<a id="__codelineno-2-32" name="__codelineno-2-32" href="#__codelineno-2-32"></a>rust lance              1.58        1.58    0.129      1.09                (0.97x vs pq)
-<a id="__codelineno-2-33" name="__codelineno-2-33" href="#__codelineno-2-33"></a>nanolance (cli)         0.81        2.21    0.127      0.09         1.15   (0.95x vs pq)
-<a id="__codelineno-2-34" name="__codelineno-2-34" href="#__codelineno-2-34"></a>nanolance (py)          0.39        0.39    0.127      0.13                (0.95x vs pq)
+<a id="__codelineno-2-31" name="__codelineno-2-31" href="#__codelineno-2-31"></a>parquet (zstd)          2.39        2.39    0.134      1.12                (1.00x vs pq)
+<a id="__codelineno-2-32" name="__codelineno-2-32" href="#__codelineno-2-32"></a>rust lance              1.11        1.11    0.129      1.09                (0.97x vs pq)
+<a id="__codelineno-2-33" name="__codelineno-2-33" href="#__codelineno-2-33"></a>nanolance (cli)         0.49        1.50    0.127      0.03         1.07   (0.95x vs pq)
+<a id="__codelineno-2-34" name="__codelineno-2-34" href="#__codelineno-2-34"></a>nanolance (py)          0.18        0.18    0.127      0.04                (0.95x vs pq)
 <a id="__codelineno-2-35" name="__codelineno-2-35" href="#__codelineno-2-35"></a>
 <a id="__codelineno-2-36" name="__codelineno-2-36" href="#__codelineno-2-36"></a>note: best of 5 writes / 7 reads. parquet, rust lance and nanolance (py) write and read in this Python process, from the Arrow table in memory: compare these three. nanolance (cli) runs arrowipc2lance and nlbench as subprocesses: write(core)=ingest+encode+commit in a fresh process (its first-touch page faults included), write(proc)=its whole wall clock (process start + Arrow IPC parse from stdin + write); read ms=nlbench; read(lance)=rust lance reading the file nanolance wrote.
 </code></pre></div>
@@ -1106,9 +1106,9 @@
 <a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a>I1 cache: 
 <a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a>D1 cache: 
 <a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a>LL cache: 
-<a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a>Timerange: Basic block 0 - 13925543
+<a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a>Timerange: Basic block 0 - 13925702
 <a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a>Trigger: Program termination
-<a id="__codelineno-3-9" name="__codelineno-3-9" href="#__codelineno-3-9"></a>Profiled target:  build/nlbench /tmp/nlb/pcap_ref_nl.lance 1 (PID 10178, part 1)
+<a id="__codelineno-3-9" name="__codelineno-3-9" href="#__codelineno-3-9"></a>Profiled target:  build/nlbench /tmp/nlb/pcap_ref_nl.lance 1 (PID 9440, part 1)
 <a id="__codelineno-3-10" name="__codelineno-3-10" href="#__codelineno-3-10"></a>Events recorded:  Ir
 <a id="__codelineno-3-11" name="__codelineno-3-11" href="#__codelineno-3-11"></a>Events shown:     Ir
 <a id="__codelineno-3-12" name="__codelineno-3-12" href="#__codelineno-3-12"></a>Event sort order: Ir
@@ -1120,7 +1120,7 @@
 <a id="__codelineno-3-18" name="__codelineno-3-18" href="#__codelineno-3-18"></a>--------------------------------------------------------------------------------
 <a id="__codelineno-3-19" name="__codelineno-3-19" href="#__codelineno-3-19"></a>Ir                  
 <a id="__codelineno-3-20" name="__codelineno-3-20" href="#__codelineno-3-20"></a>--------------------------------------------------------------------------------
-<a id="__codelineno-3-21" name="__codelineno-3-21" href="#__codelineno-3-21"></a>21,212,023 (100.0%)  PROGRAM TOTALS
+<a id="__codelineno-3-21" name="__codelineno-3-21" href="#__codelineno-3-21"></a>21,212,613 (100.0%)  PROGRAM TOTALS
 <a id="__codelineno-3-22" name="__codelineno-3-22" href="#__codelineno-3-22"></a>
 <a id="__codelineno-3-23" name="__codelineno-3-23" href="#__codelineno-3-23"></a>--------------------------------------------------------------------------------
 <a id="__codelineno-3-24" name="__codelineno-3-24" href="#__codelineno-3-24"></a>Ir                   file:function
@@ -1135,9 +1135,9 @@
 <a id="__codelineno-3-33" name="__codelineno-3-33" href="#__codelineno-3-33"></a>   237,270 ( 1.12%)  ???:_ZN5nanom8columnar9fastlanes6detail8unpack_wITkNS1_4wordEmLj29EEEvPKT_PS4_ [/home/runner/work/nanolance/nanolance/build/nlbench]
 <a id="__codelineno-3-34" name="__codelineno-3-34" href="#__codelineno-3-34"></a>   226,050 ( 1.07%)  ???:_ZN5nanom8columnar9fastlanes6detail8unpack_wITkNS1_4wordEmLj26EEEvPKT_PS4_ [/home/runner/work/nanolance/nanolance/build/nlbench]
 <a id="__codelineno-3-35" name="__codelineno-3-35" href="#__codelineno-3-35"></a>   200,236 ( 0.94%)  ./elf/./elf/dl-lookup.c:_dl_lookup_symbol_x [/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2]
-<a id="__codelineno-3-36" name="__codelineno-3-36" href="#__codelineno-3-36"></a>   181,703 ( 0.86%)  ./elf/../sysdeps/x86_64/dl-machine.h:_dl_relocate_object_no_relro
+<a id="__codelineno-3-36" name="__codelineno-3-36" href="#__codelineno-3-36"></a>   182,189 ( 0.86%)  ./elf/../sysdeps/x86_64/dl-machine.h:_dl_relocate_object_no_relro
 <a id="__codelineno-3-37" name="__codelineno-3-37" href="#__codelineno-3-37"></a>   146,991 ( 0.69%)  ./elf/./elf/dl-reloc.c:_dl_relocate_object_no_relro [/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2]
-<a id="__codelineno-3-38" name="__codelineno-3-38" href="#__codelineno-3-38"></a>   128,593 ( 0.61%)  ./elf/./elf/do-rel.h:_dl_relocate_object_no_relro
+<a id="__codelineno-3-38" name="__codelineno-3-38" href="#__codelineno-3-38"></a>   128,755 ( 0.61%)  ./elf/./elf/do-rel.h:_dl_relocate_object_no_relro
 <a id="__codelineno-3-39" name="__codelineno-3-39" href="#__codelineno-3-39"></a>   122,614 ( 0.58%)  ./elf/./elf/dl-lookup.c:check_match [/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2]
 <a id="__codelineno-3-40" name="__codelineno-3-40" href="#__codelineno-3-40"></a>   111,155 ( 0.52%)  ???:_ZN5nanom8columnar9fastlanes6detail8unpack_wITkNS1_4wordEmLj25EEEvPKT_PS4_ [/home/runner/work/nanolance/nanolance/build/nlbench]
 <a id="__codelineno-3-41" name="__codelineno-3-41" href="#__codelineno-3-41"></a>    56,922 ( 0.27%)  ./malloc/./malloc/malloc.c:_int_malloc [/usr/lib/x86_64-linux-gnu/libc.so.6]
