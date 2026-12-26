@@ -1,6 +1,6 @@
 # Linux CI results (auto-generated — do not edit)
 
-_2026-12-25 19:28:04 UTC · commit `5774867`_
+_2026-12-26 06:58:43 UTC · commit `bf3455f`_
 
 ## Environment
 ```
@@ -11,9 +11,9 @@ cmake version 4.5.1
 
 ## Tests
 ```
-smoke                =   9.26 sec*proc (140 tests)
+smoke                =   6.94 sec*proc (140 tests)
 
-Total Test time (real) =   9.36 sec
+Total Test time (real) =   7.09 sec
 ```
 
 ## Benchmark (parquet vs rust lance vs nanolance)
@@ -21,38 +21,38 @@ Total Test time (real) =   9.36 sec
 
 ========== pcap_ref  (200000 rows, 3 cols) ==========
 engine           write(core) write(proc)    B/row   read ms  read(lance)
-parquet (zstd)         20.45       20.45    4.189      4.49                (1.00x vs pq)
-rust lance             10.90       10.90    3.472      4.87                (0.83x vs pq)
-nanolance (cli)         9.61       19.09    3.465      0.69         5.07   (0.83x vs pq)
-nanolance (py)          2.43        2.43    3.465      0.68                (0.83x vs pq)
+parquet (zstd)         18.39       18.39    4.189      4.07                (1.00x vs pq)
+rust lance              9.60        9.60    3.472      4.25                (0.83x vs pq)
+nanolance (cli)         7.64       14.48    3.465      0.91         4.75   (0.83x vs pq)
+nanolance (py)          2.62        2.62    3.465      0.58                (0.83x vs pq)
 
 ========== wide_int  (200000 rows, 4 cols) ==========
 engine           write(core) write(proc)    B/row   read ms  read(lance)
-parquet (zstd)         21.01       21.01    5.211      3.10                (1.00x vs pq)
-rust lance              4.28        4.28    8.485      2.04                (1.63x vs pq)
-nanolance (cli)         4.11        7.00    8.488      1.13         1.92   (1.63x vs pq)
-nanolance (py)          2.93        2.93    8.488      1.13                (1.63x vs pq)
+parquet (zstd)         18.55       18.55    5.211      2.75                (1.00x vs pq)
+rust lance              3.68        3.68    8.485      2.18                (1.63x vs pq)
+nanolance (cli)         3.11        5.30    8.488      0.50         2.29   (1.63x vs pq)
+nanolance (py)          2.41        2.41    8.488      0.62                (1.63x vs pq)
 
 ========== high_card  (200000 rows, 2 cols) ==========
 engine           write(core) write(proc)    B/row   read ms  read(lance)
-parquet (zstd)         26.43       26.43   15.482      6.43                (1.00x vs pq)
-rust lance             17.45       17.45   18.916      4.16                (1.22x vs pq)
-nanolance (cli)        23.96       28.75   17.989      5.58         6.92   (1.16x vs pq)
-nanolance (py)         23.74       23.74   17.989      5.62                (1.16x vs pq)
+parquet (zstd)         22.73       22.73   15.482      5.28                (1.00x vs pq)
+rust lance             15.86       15.86   18.857      4.08                (1.22x vs pq)
+nanolance (cli)        17.54       21.29   17.989      4.46         6.42   (1.16x vs pq)
+nanolance (py)         18.78       18.78   17.989      4.37                (1.16x vs pq)
 
 ========== float_smooth  (200000 rows, 2 cols) ==========
 engine           write(core) write(proc)    B/row   read ms  read(lance)
-parquet (zstd)         25.86       25.86   14.600      2.67                (1.00x vs pq)
-rust lance              6.66        6.66    8.686      4.03                (0.59x vs pq)
-nanolance (cli)         6.28        9.17    8.609      1.11         3.40   (0.59x vs pq)
-nanolance (py)          4.61        4.61    8.609      0.76                (0.59x vs pq)
+parquet (zstd)         22.39       22.39   14.600      2.34                (1.00x vs pq)
+rust lance              5.69        5.69    8.686      3.84                (0.59x vs pq)
+nanolance (cli)         4.31        6.26    8.609      0.71         2.92   (0.59x vs pq)
+nanolance (py)          3.43        3.43    8.609      0.66                (0.59x vs pq)
 
 ========== bool_flags  (200000 rows, 1 cols) ==========
 engine           write(core) write(proc)    B/row   read ms  read(lance)
-parquet (zstd)          2.74        2.74    0.134      1.20                (1.00x vs pq)
-rust lance              1.58        1.58    0.129      1.09                (0.97x vs pq)
-nanolance (cli)         0.81        2.21    0.127      0.09         1.15   (0.95x vs pq)
-nanolance (py)          0.39        0.39    0.127      0.13                (0.95x vs pq)
+parquet (zstd)          2.39        2.39    0.134      1.12                (1.00x vs pq)
+rust lance              1.11        1.11    0.129      1.09                (0.97x vs pq)
+nanolance (cli)         0.49        1.50    0.127      0.03         1.07   (0.95x vs pq)
+nanolance (py)          0.18        0.18    0.127      0.04                (0.95x vs pq)
 
 note: best of 5 writes / 7 reads. parquet, rust lance and nanolance (py) write and read in this Python process, from the Arrow table in memory: compare these three. nanolance (cli) runs arrowipc2lance and nlbench as subprocesses: write(core)=ingest+encode+commit in a fresh process (its first-touch page faults included), write(proc)=its whole wall clock (process start + Arrow IPC parse from stdin + write); read ms=nlbench; read(lance)=rust lance reading the file nanolance wrote.
 ```
@@ -65,9 +65,9 @@ Profile data file '/tmp/cg.out' (creator: callgrind-3.26.0)
 I1 cache: 
 D1 cache: 
 LL cache: 
-Timerange: Basic block 0 - 13925543
+Timerange: Basic block 0 - 13925702
 Trigger: Program termination
-Profiled target:  build/nlbench /tmp/nlb/pcap_ref_nl.lance 1 (PID 10178, part 1)
+Profiled target:  build/nlbench /tmp/nlb/pcap_ref_nl.lance 1 (PID 9440, part 1)
 Events recorded:  Ir
 Events shown:     Ir
 Event sort order: Ir
@@ -79,7 +79,7 @@ Auto-annotation:  on
 --------------------------------------------------------------------------------
 Ir                  
 --------------------------------------------------------------------------------
-21,212,023 (100.0%)  PROGRAM TOTALS
+21,212,613 (100.0%)  PROGRAM TOTALS
 
 --------------------------------------------------------------------------------
 Ir                   file:function
@@ -94,9 +94,9 @@ Ir                   file:function
    237,270 ( 1.12%)  ???:_ZN5nanom8columnar9fastlanes6detail8unpack_wITkNS1_4wordEmLj29EEEvPKT_PS4_ [/home/runner/work/nanolance/nanolance/build/nlbench]
    226,050 ( 1.07%)  ???:_ZN5nanom8columnar9fastlanes6detail8unpack_wITkNS1_4wordEmLj26EEEvPKT_PS4_ [/home/runner/work/nanolance/nanolance/build/nlbench]
    200,236 ( 0.94%)  ./elf/./elf/dl-lookup.c:_dl_lookup_symbol_x [/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2]
-   181,703 ( 0.86%)  ./elf/../sysdeps/x86_64/dl-machine.h:_dl_relocate_object_no_relro
+   182,189 ( 0.86%)  ./elf/../sysdeps/x86_64/dl-machine.h:_dl_relocate_object_no_relro
    146,991 ( 0.69%)  ./elf/./elf/dl-reloc.c:_dl_relocate_object_no_relro [/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2]
-   128,593 ( 0.61%)  ./elf/./elf/do-rel.h:_dl_relocate_object_no_relro
+   128,755 ( 0.61%)  ./elf/./elf/do-rel.h:_dl_relocate_object_no_relro
    122,614 ( 0.58%)  ./elf/./elf/dl-lookup.c:check_match [/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2]
    111,155 ( 0.52%)  ???:_ZN5nanom8columnar9fastlanes6detail8unpack_wITkNS1_4wordEmLj25EEEvPKT_PS4_ [/home/runner/work/nanolance/nanolance/build/nlbench]
     56,922 ( 0.27%)  ./malloc/./malloc/malloc.c:_int_malloc [/usr/lib/x86_64-linux-gnu/libc.so.6]
