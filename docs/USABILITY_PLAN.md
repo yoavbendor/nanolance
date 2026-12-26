@@ -459,6 +459,20 @@ Progress:
   calls cannot change which rows are best, and an unstable partition order matters only for
   exactly tied centroid distances. Query path: 0.26% fewer instructions in the index search over
   1,440 queries (callgrind). Budget 313 → 312.
+- [x] 2026-12-26 `encode_column` (`src/file/data_file_writer.cpp`, 244 lines): the writer's choice of
+  one column's encoding, as the option checks (`check_layout_options`, `column_compression_level`),
+  the tag the column is laid out by (`column_packing`), then the first of three layout steps that
+  applies -- by the column's shape (blob, nested pages, all null, an Arrow dictionary), by its
+  fixed-width form (list of lists, element nulls, FullZip, constant), by the writer's run or
+  dictionary tag -- else the fixed or variable writer. The two FullZip decisions became one. Same
+  output: every shape of `test_write_encoding_matrix.py` and 22 more (structs with leaf nulls and
+  leaf options, wide and nullable lists, all-null and constant-with-nulls columns, 200-byte
+  binaries), under the three write modes and 15 per-column option sets, good values and bad: 1,682
+  writes, the bytes of every data file and every refusal identical, old against new. Breaking
+  steps: 25 mutations, 22 change output; of the rest, a zero-row null column is refused before
+  any column is written, the element-nulls flag changes only an encoding description the FullZip
+  decision discards, and a fixed-width value over 32 bytes is never tagged constant. Write path:
+  callgrind counts over every matrix shape within the run-to-run spread (about 3%). Budget 312 → 311.
 
 ## Phase 4: examples that check themselves
 

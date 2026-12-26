@@ -685,10 +685,6 @@
    "lines": 64,
    "cc": 10
   },
-  "src/file/data_file_writer.cpp::encode_column": {
-   "lines": 244,
-   "cc": 68
-  },
   "src/file/data_file_writer.cpp::encode_columns": {
    "lines": 73,
    "cc": 17
