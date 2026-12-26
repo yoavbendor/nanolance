@@ -325,10 +325,6 @@
    "lines": 192,
    "cc": 41
   },
-  "src/encoding/lance_column_decoder.cpp::decode_fixed_width_column": {
-   "lines": 248,
-   "cc": 63
-  },
   "src/encoding/lance_column_decoder.cpp::decode_flat_column_selected": {
    "lines": 49,
    "cc": 16

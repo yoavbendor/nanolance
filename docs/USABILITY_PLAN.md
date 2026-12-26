@@ -473,6 +473,21 @@ Progress:
   any column is written, the element-nulls flag changes only an encoding description the FullZip
   decision discards, and a fixed-width value over 32 bytes is never tagged constant. Write path:
   callgrind counts over every matrix shape within the run-to-run spread (about 3%). Budget 312 → 311.
+- [x] 2026-12-26 `decode_fixed_width_column` (`src/encoding/lance_column_decoder.cpp`, 248 lines): the
+  fixed-width (flat or bit-packed) reader, as a class: each page planned from its own descriptor,
+  whether any page has levels, then per page its chunks, and per chunk its buffers unframed and put
+  in place, its value count, its validity, its values and its list elements' validity. Same output:
+  40 fixed-width shapes (every integer width, floats, float16, decimals, timestamps, binaries,
+  fixed_size_lists with row nulls, element nulls and of bools, lists of lists with both levels of
+  nulls) with no codec, zstd and lz4, written by pylance (storage 2.1 and 2.2) and nanolance; 12
+  columns of 1.2-2 million rows over 2 to 74 pages (bit-packed then flat pages, nulls only on early,
+  late or alternate pages); and 12 copies of each small dataset with one bit flipped in its data
+  file: 3,132 datasets, each read whole, by column, by take and by slice, single-threaded and at 8
+  threads with 1 KiB morsels, 25,056 reads, Arrow output and errors identical, old against new.
+  Breaking steps: 26 mutations, 16 change results; the other 10 are checks only a malformed file
+  reaches, which single bit flips did not (counts, sizes and buffer numbers, a later page of
+  another kind, the declared row total). Read path: 0.06% more instructions reading every clean
+  dataset three times (callgrind, 1.5043G against 1.5035G). Budget 311 → 310.
 
 ## Phase 4: examples that check themselves
 
