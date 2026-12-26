@@ -445,6 +445,20 @@ Progress:
   budget checks that the declared-total check before them already covers. On the read path, once
   per deletion file: 2.1% fewer instructions than before on the real files (callgrind). Budget
   315 → 313.
+- [x] 2026-12-26 `search_segment` (`src/index/vector/vector_search.cpp`, 236 lines): one vector index
+  segment's best candidates, as a class whose `run` is the query check, the query prepared for the
+  metric (Hamming bytes, cosine normalization and its float16 rounding), the partitions ranked by
+  centroid distance, the shared distance tables (IVF_RQ's rotated query and centroids, IVF_PQ dot's
+  table), then one of three searches: the global top-k heap (Hamming and IVF_RQ, one loop for both),
+  or each partition's best gathered, the first ones in parallel. Same output: 60 indexes built by
+  nanolance and pylance (IVF_FLAT, PQ, SQ, RQ, HNSW_SQ, HNSW_PQ, HNSW_FLAT; l2, cosine, dot and
+  Hamming; float32 and float16 columns; deletions), queried with 18 search settings and 6 filters,
+  prefiltered and not: 11,232 queries, ids, exact distance bits, the plan and errors identical, old
+  against new, on the same index files. Breaking steps: 24 mutations, 20 change results (two by a
+  crash); of the rest, the query-size check is repeated by the caller first, the two keep_best
+  calls cannot change which rows are best, and an unstable partition order matters only for
+  exactly tied centroid distances. Query path: 0.26% fewer instructions in the index search over
+  1,440 queries (callgrind). Budget 313 → 312.
 
 ## Phase 4: examples that check themselves
 
