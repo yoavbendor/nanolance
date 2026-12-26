@@ -3563,9 +3563,10 @@ private:
 
     /// The chunk's value buffer unframed, and a fixed_size_list's validity buffers moved out of the way.
     bool prepare_chunk(miniblock::ChunkView& chunk) {
-        // General{ZSTD | LZ4, InlineBitpacking} (pylance's float64 zstd layout): each chunk's bit-packed block
-        // is framed by the codec. Unframe it, then decode the block as usual.
-        if (bitpacked_ && plan_page_->value_scheme != page_layout::BufferScheme::kNone) {
+        // General{ZSTD | LZ4, InlineBitpacking | Flat} (pylance's layout under lance-encoding:compression): each
+        // chunk's bit-packed block or flat values are framed by the codec. Unframe them, then decode as usual -- a
+        // flat chunk's value count then comes from its unframed size.
+        if (plan_page_->value_scheme != page_layout::BufferScheme::kNone) {
             const bool unframed = plan_page_->value_scheme == page_layout::BufferScheme::kLz4
                                       ? lz4_block::decompress_sized(chunk.values, raw_, error_)
                                       : general::zstd_unframe(chunk.values, raw_, error_);

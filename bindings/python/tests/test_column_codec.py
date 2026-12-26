@@ -8,6 +8,7 @@ that now passes unexpectedly.
 
 from __future__ import annotations
 
+import decimal
 import re
 import subprocess
 from pathlib import Path
@@ -138,3 +139,61 @@ def test_nested_columns_ignore_the_option_as_pylance_does(tmp_path):
     path = tmp_path / "list.lance"
     nl_write_dataset(table, str(path))
     assert lance.dataset(str(path)).to_table() == table
+
+
+def _general_flat_column(kind: str) -> pa.Array:
+    rng = np.random.default_rng(3)
+    n = 9_000
+    if kind == "float32":
+        return pa.array(rng.standard_normal(n).astype(np.float32))
+    if kind == "float64":
+        return pa.array(rng.standard_normal(n))
+    if kind == "float64_nulls":
+        return pa.array(rng.standard_normal(n), mask=np.arange(n) % 5 == 0)
+    if kind == "float16":
+        return pa.array(rng.standard_normal(n).astype(np.float16))
+    if kind == "int8_wide":
+        return pa.array(rng.integers(-60, 60, n, dtype=np.int8))
+    if kind == "int8_nulls":
+        return pa.array((np.arange(n) % 1000).astype(np.int8), mask=np.arange(n) % 7 == 0)  # wraps: every byte value
+    if kind == "uint8_nulls":
+        return pa.array((np.arange(n) % 1000).astype(np.uint8), mask=np.arange(n) % 7 == 0)  # wraps: every byte value
+    if kind == "decimal128":
+        return pa.array([decimal.Decimal(int(x)) / 100 for x in rng.integers(-10**9, 10**9, n)], pa.decimal128(18, 2))
+    if kind == "fixed_binary8":
+        return pa.array([bytes([i % 256]) * 8 for i in range(n)], pa.binary(8))
+    raise ValueError(kind)
+
+
+# Fixed-width columns pylance writes as mini-block General{codec, Flat}: each chunk's flat values framed by the
+# codec. nanolance unframed only bit-packed chunks, so these were refused ("fixed-width page byte count
+# mismatch") or cut short ("miniblock page chunks cover 8091 of 9000 rows").
+GENERAL_FLAT_CASES = [
+    ("float32", "zstd", "2.2"), ("float64", "zstd", "2.2"), ("float64_nulls", "zstd", "2.2"),
+    ("float16", "zstd", "2.2"), ("int8_wide", "zstd", "2.2"),
+    ("int8_nulls", "zstd", "2.2"), ("int8_nulls", "lz4", "2.1"), ("uint8_nulls", "zstd", "2.2"),
+    ("uint8_nulls", "lz4", "2.1"), ("decimal128", "zstd", "2.2"), ("decimal128", "lz4", "2.1"),
+    ("fixed_binary8", "lz4", "2.1"),
+]
+
+
+@pytest.mark.parametrize(("kind", "option", "version"), GENERAL_FLAT_CASES)
+def test_nanolance_reads_pylance_codec_framed_flat_values(tmp_path, kind, option, version):
+    lance = require_pylance()
+    from lance.file import LanceFileReader
+
+    arr = _general_flat_column(kind)
+    table = pa.table({"c": arr}, schema=pa.schema([pa.field("c", arr.type, metadata=_opt("compression", option))]))
+    path = tmp_path / "pylance.lance"
+    lance.write_dataset(table, str(path), data_storage_version=version)
+    data = next((path / "data").glob("*.lance"))
+    encoding = re.sub(r"\s+", "", str(LanceFileReader(str(data)).metadata().columns[0].pages[0].encoding))
+    assert re.search(r"value_compression:Some\(CompressiveEncoding\{compression:Some\(General\(General\{"
+                     r"compression:Some\(BufferCompression\{scheme:CompressionAlgorithm(Zstd|Lz4).*?values:Some\("
+                     r"CompressiveEncoding\{compression:Some\(Flat\(", encoding), \
+        f"pylance no longer writes General{{codec, Flat}} for this case: {encoding[:300]}"
+    expected = lance.dataset(str(path)).to_table()
+    assert expected == table
+    assert nl_dataset(str(path)).to_table() == expected
+    for rows in ([0, 1, 1023, 1024, 4500, 8999], [8998, 7, 2048]):
+        assert nl_dataset(str(path)).take(rows) == lance.dataset(str(path)).take(rows)
