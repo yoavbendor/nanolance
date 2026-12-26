@@ -2337,244 +2337,310 @@ template <typename Heap>
     }
 }
 
-/// The best `kk` candidates of one index segment.
-bool search_segment(const IvfIndex& index, const NearestQuery& q, bool f32_column, const RowMask& mask,
-                    std::size_t kk, std::vector<Candidate>& out, std::string& plan, std::string& error,
-                    CacheCount& count) {
-    if (q.key.size() != index.dim) {
-        error = "Query vector size " + std::to_string(q.key.size()) + " does not match index column size " +
-                std::to_string(index.dim);
-        return false;
-    }
-    std::vector<std::uint8_t> bkey;  // Hamming: the query's bytes (dataset_nearest checked them)
-    if (index.metric == VectorMetric::Hamming) {
-        for (const float x : q.key) {
-            bkey.push_back(static_cast<std::uint8_t>(x));
-        }
-    }
-    std::vector<float> key = q.key;
-    if (index.metric == VectorMetric::Cosine) {
-        // Lance's normalize_arrow: a sequential f32 sum of squares (not a lane-wise dot), then x / norm.
-        // The order matters: the norm's last bit moves the RQ distance table across a u8 rounding step.
-        float sum = 0.0F;
-        for (const float x : key) {
-            sum += x * x;
-        }
-        const float norm = std::sqrt(sum);
-        for (auto& x : key) {
-            x /= norm;
-            if (q.f16_column) {  // pylance's normalized query is a float16 vector again (measured to 1e-7)
-                x = ArrowHalfFloatToFloat(float16_bits(x));
-            }
-        }
-    }
-    const std::size_t dim = index.dim;
-    // |key| for the cosine distances: 1 for a normalized float32 query; a float16 one, rounded again after
-    // normalizing, is not quite of length 1 (pylance divides by its true norm).
-    const float key_norm = index.metric == VectorMetric::Cosine && q.f16_column ? std::sqrt(dot(key.data(), key.data(), dim)) : 1.0F;
-    const std::size_t P = index.partitions;
-    std::vector<float> to_centroid(P);
-    if (index.metric == VectorMetric::Hamming) {
-        hamming_to_centroids(index, bkey, to_centroid);
-    } else {
-        for (std::size_t p = 0; p < P; ++p) {
-            const float* c = index.centroids.data() + p * dim;
-            to_centroid[p] = index.metric == VectorMetric::Dot ? 1.0F - dot(key.data(), c, dim) : l2(key.data(), c, dim);
-        }
-    }
-    std::vector<std::size_t> order(P);
-    std::iota(order.begin(), order.end(), std::size_t{0});
-    std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
-        return better(Candidate{to_centroid[a], 0}, Candidate{to_centroid[b], 0});
-    });
-    std::vector<float> sorted(P);
-    for (std::size_t i = 0; i < P; ++i) {
-        sorted[i] = to_centroid[order[i]];
-    }
-    std::size_t first = 0;
-    std::size_t most = 0;
-    probe_counts(index, q, f32_column, sorted, first, most);
-    const std::uint64_t max_results =
-        mask.has_count ? std::min<std::uint64_t>(q.k, mask.count) : static_cast<std::uint64_t>(q.k);
+/// The best `kk` candidates of one index segment: the query prepared for the index's metric, the partitions
+/// ranked by their centroid's distance, then the probed partitions searched -- under one global top-k heap
+/// (Hamming, IVF_RQ), or each partition's best gathered (the first `first` in parallel, then more while
+/// fewer than k rows were found).
+class SegmentSearch {
+public:
+    SegmentSearch(const IvfIndex& index, const NearestQuery& q, bool f32_column, const RowMask& mask, std::size_t kk,
+                  std::vector<Candidate>& out, std::string& plan, std::string& error, CacheCount& count)
+        : index_(index), q_(q), f32_column_(f32_column), mask_(mask), kk_(kk), out_(out), plan_(plan), error_(error),
+          count_(count), dim_(index.dim), P_(index.partitions) {}
 
-    RqQuery rq;  // IVF_RQ: the rotated query and its tables, once for every partition
-    std::vector<float> rq_rotated_centroids;  // IVF_RQ dot: the centroids rotated (Lance's search cache)
-    if (index.storage == Storage::Rq) {
-        rq = rq_prepare(index, key.data(), q.approx_mode);
-        if (index.metric == VectorMetric::Dot) {
-            rq_rotated_centroids.resize(P * dim);
-            for (std::size_t p = 0; p < P; ++p) {
-                rq_rotate(index.centroids.data() + p * dim, dim, index.rq_signs.data(),
-                          rq_rotated_centroids.data() + p * dim);
-            }
-        }
-    }
-    // IVF_RQ: partition p's query factor and error (rq_query_terms).
-    const auto rq_terms = [&](std::size_t p, float& factor, float& error) {
-        rq_query_terms(index, rq, to_centroid[p],
-                       rq_rotated_centroids.empty() ? nullptr : rq_rotated_centroids.data() + p * dim, factor, error);
-    };
-    std::vector<float> dot_table;  // dot: one table for every partition
-    if (index.storage == Storage::Pq && index.metric == VectorMetric::Dot) {
-        pq_table(index, key.data(), dot_table);
-    }
-    // One partition's best `kk` rows the mask and the distance range allow.
-    const auto score = [&](std::size_t p, std::vector<Candidate>& local, std::string& why) {
-        std::shared_ptr<const Partition> part;
-        if (!index.partition(p, part, why, count)) {
+    bool run() {
+        if (q_.key.size() != index_.dim) {
+            error_ = "Query vector size " + std::to_string(q_.key.size()) + " does not match index column size " +
+                     std::to_string(index_.dim);
             return false;
         }
-        const std::size_t n = part->ids.size();
-        std::vector<float> d;
-        if (index.sub == SubIndex::Hnsw) {
-            return hnsw_partition(index, *part, p, q, mask, key, kk, local, why);
+        prepare_query();
+        rank_partitions();
+        prepare_tables();
+        if (index_.metric == VectorMetric::Hamming) {
+            // Lance's global top-k heap over the probed partitions (IVF_FLAT supports it): a row replaces
+            // the heap's worst only when strictly closer, so among equal distances the one met first stays.
+            return heap_search([&](std::size_t, const Partition& part, auto& heap) {
+                hamming_into_heap(part, bkey_, dim_, q_, mask_, kk_, heap);
+            });
         }
-        if (index.storage == Storage::Pq) {
-            std::vector<float> own;
-            if (index.metric != VectorMetric::Dot) {
-                std::vector<float> residual(dim);
-                const float* c = index.centroids.data() + p * dim;
-                for (std::size_t j = 0; j < dim; ++j) {
-                    residual[j] = q.f16_column ? ArrowHalfFloatToFloat(float16_bits(key[j] - c[j])) : key[j] - c[j];
-                }
-                pq_table(index, residual.data(), own);
+        if (index_.storage == Storage::Rq) {
+            // IVF_RQ searches as Lance's FLAT sub-index does under IVF's global top-k heap: every probed
+            // partition in probe order into one heap of kk entries, rows gated against it. The first
+            // `first` partitions always; then more, one at a time, only while fewer than k rows were found.
+            return heap_search([&](std::size_t p, const Partition& part, auto& heap) {
+                float factor = 0.0F;
+                float error = 0.0F;
+                rq_terms(p, factor, error);
+                rq_gate_partition(index_, rq_, part, factor, error, mask_, kk_, heap);
+            });
+        }
+        return search_partitions();
+    }
+
+private:
+    /// The query as the index measures it: its bytes for Hamming, normalized for cosine.
+    void prepare_query() {
+        if (index_.metric == VectorMetric::Hamming) {  // the query's bytes (dataset_nearest checked them)
+            for (const float x : q_.key) {
+                bkey_.push_back(static_cast<std::uint8_t>(x));
             }
-            pq_distances(index, index.metric == VectorMetric::Dot ? dot_table : own, part->codes, n, kk, d);
-        } else if (index.storage == Storage::Sq) {
-            const SqDistance dist(index, *part, key);
+        }
+        key_ = q_.key;
+        if (index_.metric == VectorMetric::Cosine) {
+            // Lance's normalize_arrow: a sequential f32 sum of squares (not a lane-wise dot), then x / norm.
+            // The order matters: the norm's last bit moves the RQ distance table across a u8 rounding step.
+            float sum = 0.0F;
+            for (const float x : key_) {
+                sum += x * x;
+            }
+            const float norm = std::sqrt(sum);
+            for (auto& x : key_) {
+                x /= norm;
+                if (q_.f16_column) {  // pylance's normalized query is a float16 vector again (measured to 1e-7)
+                    x = ArrowHalfFloatToFloat(float16_bits(x));
+                }
+            }
+        }
+        // |key| for the cosine distances: 1 for a normalized float32 query; a float16 one, rounded again
+        // after normalizing, is not quite of length 1 (pylance divides by its true norm).
+        key_norm_ = index_.metric == VectorMetric::Cosine && q_.f16_column ? std::sqrt(dot(key_.data(), key_.data(), dim_))
+                                                                          : 1.0F;
+    }
+
+    /// Every partition's centroid distance, the probe order, and how many partitions to probe.
+    void rank_partitions() {
+        to_centroid_.resize(P_);
+        if (index_.metric == VectorMetric::Hamming) {
+            hamming_to_centroids(index_, bkey_, to_centroid_);
+        } else {
+            for (std::size_t p = 0; p < P_; ++p) {
+                const float* c = index_.centroids.data() + p * dim_;
+                to_centroid_[p] =
+                    index_.metric == VectorMetric::Dot ? 1.0F - dot(key_.data(), c, dim_) : l2(key_.data(), c, dim_);
+            }
+        }
+        order_.resize(P_);
+        std::iota(order_.begin(), order_.end(), std::size_t{0});
+        std::stable_sort(order_.begin(), order_.end(), [&](std::size_t a, std::size_t b) {
+            return better(Candidate{to_centroid_[a], 0}, Candidate{to_centroid_[b], 0});
+        });
+        std::vector<float> sorted(P_);
+        for (std::size_t i = 0; i < P_; ++i) {
+            sorted[i] = to_centroid_[order_[i]];
+        }
+        probe_counts(index_, q_, f32_column_, sorted, first_, most_);
+        max_results_ = mask_.has_count ? std::min<std::uint64_t>(q_.k, mask_.count) : static_cast<std::uint64_t>(q_.k);
+    }
+
+    /// What every partition's distances share: IVF_RQ's rotated query and its tables (and, for dot, the
+    /// centroids rotated -- Lance's search cache); IVF_PQ dot's one distance table.
+    void prepare_tables() {
+        if (index_.storage == Storage::Rq) {
+            rq_ = rq_prepare(index_, key_.data(), q_.approx_mode);
+            if (index_.metric == VectorMetric::Dot) {
+                rq_rotated_centroids_.resize(P_ * dim_);
+                for (std::size_t p = 0; p < P_; ++p) {
+                    rq_rotate(index_.centroids.data() + p * dim_, dim_, index_.rq_signs.data(),
+                              rq_rotated_centroids_.data() + p * dim_);
+                }
+            }
+        }
+        if (index_.storage == Storage::Pq && index_.metric == VectorMetric::Dot) {
+            pq_table(index_, key_.data(), dot_table_);
+        }
+    }
+
+    /// IVF_RQ: partition p's query factor and error (rq_query_terms).
+    void rq_terms(std::size_t p, float& factor, float& error) const {
+        rq_query_terms(index_, rq_, to_centroid_[p],
+                       rq_rotated_centroids_.empty() ? nullptr : rq_rotated_centroids_.data() + p * dim_, factor, error);
+    }
+
+    /// IVF_PQ: the distance of each of the partition's `n` rows, from the query's residual table (or, for
+    /// dot, the one table).
+    void pq_partition_distances(std::size_t p, const Partition& part, std::size_t n, std::vector<float>& d) const {
+        std::vector<float> own;
+        if (index_.metric != VectorMetric::Dot) {
+            std::vector<float> residual(dim_);
+            const float* c = index_.centroids.data() + p * dim_;
+            for (std::size_t j = 0; j < dim_; ++j) {
+                residual[j] = q_.f16_column ? ArrowHalfFloatToFloat(float16_bits(key_[j] - c[j])) : key_[j] - c[j];
+            }
+            pq_table(index_, residual.data(), own);
+        }
+        pq_distances(index_, index_.metric == VectorMetric::Dot ? dot_table_ : own, part.codes, n, kk_, d);
+    }
+
+    /// The distance of each of the partition's rows, by the index's storage.
+    void partition_distances(std::size_t p, const Partition& part, std::vector<float>& d) const {
+        const std::size_t n = part.ids.size();
+        if (index_.storage == Storage::Pq) {
+            pq_partition_distances(p, part, n, d);
+        } else if (index_.storage == Storage::Sq) {
+            const SqDistance dist(index_, part, key_);
             d.resize(n);
             for (std::size_t r = 0; r < n; ++r) {
                 d[r] = dist(static_cast<std::uint32_t>(r));
             }
-        } else if (index.storage == Storage::Rq) {
+        } else if (index_.storage == Storage::Rq) {
             float factor = 0.0F;
             float error = 0.0F;
             rq_terms(p, factor, error);
-            rq_distances(index, rq, *part, factor, d);
+            rq_distances(index_, rq_, part, factor, d);
         } else {
             d.resize(n);
             for (std::size_t r = 0; r < n; ++r) {
-                d[r] = distance(index.metric, part->vectors.data() + r * dim, key.data(), dim, key_norm);
+                d[r] = distance(index_.metric, part.vectors.data() + r * dim_, key_.data(), dim_, key_norm_);
             }
         }
+    }
+
+    /// One partition's best `kk` rows the mask and the distance range allow, added to `local`.
+    bool score(std::size_t p, std::vector<Candidate>& local, std::string& why) const {
+        std::shared_ptr<const Partition> part;
+        if (!index_.partition(p, part, why, count_)) {
+            return false;
+        }
+        if (index_.sub == SubIndex::Hnsw) {
+            return hnsw_partition(index_, *part, p, q_, mask_, key_, kk_, local, why);
+        }
+        std::vector<float> d;
+        partition_distances(p, *part, d);
         // Gathered on the stack, not in `local`: the parallel callers' vectors share cache lines.
         std::vector<Candidate> found;
-        for (std::size_t r = 0; r < n; ++r) {
-            if (in_range(d[r], q) && mask.allows(part->ids[r])) {
+        for (std::size_t r = 0; r < part->ids.size(); ++r) {
+            if (in_range(d[r], q_) && mask_.allows(part->ids[r])) {
                 found.push_back(Candidate{d[r], part->ids[r]});
             }
         }
-        keep_best(found, kk);
+        keep_best(found, kk_);
         local.insert(local.end(), found.begin(), found.end());
         return true;
-    };
-    // The end of every search: the prefilter's rows the search did not reach, the best `kk`, the plan.
-    const auto finish = [&](std::size_t searched, std::uint64_t found) {
-        // Fewer rows pass the prefilter than k, and the search did not reach them all: Lance returns
-        // the rest too, at an infinite distance.
-        if (mask.has_count && mask.count <= q.k && found < mask.count) {
-            std::set<std::uint64_t> have;
-            for (const auto& c : out) {
-                have.insert(c.id);
+    }
+
+    /// The probed partitions in probe order into one heap of kk entries: the first `first` always, then
+    /// more, one at a time, only while fewer than k rows were found. `visit(p, partition, heap)` adds one.
+    template <typename Visit>
+    bool heap_search(Visit visit) {
+        const auto by_dist = [](const Candidate& a, const Candidate& b) { return a.d < b.d; };
+        RustHeap<Candidate, decltype(by_dist)> heap(by_dist);
+        std::size_t searched = 0;
+        for (std::size_t i = 0; i < most_ && (i < first_ || heap.size() < max_results_); ++i, ++searched) {
+            std::shared_ptr<const Partition> part;
+            if (!index_.partition(order_[i], part, error_, count_)) {
+                return false;
             }
-            for (const auto& [frag, rows] : mask.rows) {
-                for (std::size_t r = 0; r < rows.size(); ++r) {
-                    const std::uint64_t id = (static_cast<std::uint64_t>(frag) << 32U) | r;
-                    if (rows[r] != 0U && have.count(id) == 0U && mask.allows(id)) {
-                        out.push_back(Candidate{std::numeric_limits<float>::infinity(), id});
-                    }
+            visit(order_[i], *part, heap);
+        }
+        std::uint64_t added = 0;
+        for (const Candidate& c : std::move(heap).into_sorted()) {
+            out_.push_back(c);
+            ++added;
+        }
+        return finish(searched, added);
+    }
+
+    /// The first `first` partitions, whatever they hold, in parallel; then, while fewer than k rows were
+    /// found, more partitions in order: one at a time (Lance's global top-k path, IVF_FLAT / IVF_PQ), or for
+    /// HNSW `query_parallelism` in flight -- Lance pulls that many before the first finishes, and one more
+    /// each time a finished one leaves it short.
+    bool search_partitions() {
+        std::vector<std::vector<Candidate>> early(std::min(first_, most_));
+        std::vector<std::string> errors(early.size());
+        std::vector<std::uint8_t> ok(early.size(), 1);
+        parallel::for_each(early.size(), [&](std::size_t i) { ok[i] = score(order_[i], early[i], errors[i]) ? 1 : 0; });
+        std::uint64_t found = 0;
+        for (std::size_t i = 0; i < early.size(); ++i) {
+            if (ok[i] == 0U) {
+                error_ = errors[i];
+                return false;
+            }
+            found += early[i].size();
+            out_.insert(out_.end(), early[i].begin(), early[i].end());
+        }
+        std::size_t searched = early.size();
+        // Fewer rows pass the prefilter than k: Lance searches no further (the rest come back in finish).
+        const bool few = mask_.has_count && mask_.count <= q_.k && found < mask_.count;
+        if (!few && found < max_results_ && searched < most_) {
+            const std::size_t remaining = most_ - searched;
+            std::size_t pulled = index_.sub == SubIndex::Hnsw ? std::min(remaining, late_parallelism(q_)) : 1U;
+            for (std::size_t done = 0; done < pulled; ++done) {
+                std::vector<Candidate> local;
+                if (!score(order_[searched + done], local, error_)) {
+                    return false;
+                }
+                found += local.size();
+                out_.insert(out_.end(), local.begin(), local.end());
+                if (found < max_results_ && pulled < remaining) {
+                    ++pulled;
+                }
+            }
+            searched += pulled;
+        }
+        return finish(searched, found);
+    }
+
+    /// Fewer rows pass the prefilter than k, and the search did not reach them all: Lance returns the rest
+    /// too, at an infinite distance.
+    void add_unreached(std::uint64_t found) {
+        if (!(mask_.has_count && mask_.count <= q_.k && found < mask_.count)) {
+            return;
+        }
+        std::set<std::uint64_t> have;
+        for (const auto& c : out_) {
+            have.insert(c.id);
+        }
+        for (const auto& [frag, rows] : mask_.rows) {
+            for (std::size_t r = 0; r < rows.size(); ++r) {
+                const std::uint64_t id = (static_cast<std::uint64_t>(frag) << 32U) | r;
+                if (rows[r] != 0U && have.count(id) == 0U && mask_.allows(id)) {
+                    out_.push_back(Candidate{std::numeric_limits<float>::infinity(), id});
                 }
             }
         }
-        keep_best(out, kk);
-        plan = "ANNIvfPartition: nprobes=" + std::to_string(searched) + " of " + std::to_string(P) +
-               " (minimum " + std::to_string(first) + ") minimum_nprobes=" + std::to_string(q.minimum_nprobes) +
-               " maximum_nprobes=" +
-               (q.maximum_nprobes ? "Some(" + std::to_string(*q.maximum_nprobes) + ")" : std::string("None"));
-        return true;
-    };
+    }
 
-    if (index.metric == VectorMetric::Hamming) {
-        // Lance's global top-k heap over the probed partitions (IVF_FLAT supports it): a row replaces the
-        // heap's worst only when strictly closer, so among equal distances the one met first stays.
-        const auto by_dist = [](const Candidate& a, const Candidate& b) { return a.d < b.d; };
-        RustHeap<Candidate, decltype(by_dist)> heap(by_dist);
-        std::size_t searched = 0;
-        for (std::size_t i = 0; i < most && (i < first || heap.size() < max_results); ++i, ++searched) {
-            std::shared_ptr<const Partition> part;
-            if (!index.partition(order[i], part, error, count)) {
-                return false;
-            }
-            hamming_into_heap(*part, bkey, dim, q, mask, kk, heap);
-        }
-        std::uint64_t added = 0;
-        for (const Candidate& c : std::move(heap).into_sorted()) {
-            out.push_back(c);
-            ++added;
-        }
-        return finish(searched, added);
+    /// The end of every search: the prefilter's rows the search did not reach, the best `kk`, the plan.
+    bool finish(std::size_t searched, std::uint64_t found) {
+        add_unreached(found);
+        keep_best(out_, kk_);
+        plan_ = "ANNIvfPartition: nprobes=" + std::to_string(searched) + " of " + std::to_string(P_) + " (minimum " +
+                std::to_string(first_) + ") minimum_nprobes=" + std::to_string(q_.minimum_nprobes) +
+                " maximum_nprobes=" +
+                (q_.maximum_nprobes ? "Some(" + std::to_string(*q_.maximum_nprobes) + ")" : std::string("None"));
+        return true;
     }
-    if (index.storage == Storage::Rq) {
-        // IVF_RQ searches as Lance's FLAT sub-index does under IVF's global top-k heap: every probed
-        // partition in probe order into one heap of kk entries, rows gated against it. The first
-        // `first` partitions always; then more, one at a time, only while fewer than k rows were found.
-        const auto by_dist = [](const Candidate& a, const Candidate& b) { return a.d < b.d; };
-        RustHeap<Candidate, decltype(by_dist)> heap(by_dist);
-        std::size_t searched = 0;
-        for (std::size_t i = 0; i < most && (i < first || heap.size() < max_results); ++i, ++searched) {
-            std::shared_ptr<const Partition> part;
-            if (!index.partition(order[i], part, error, count)) {
-                return false;
-            }
-            float factor = 0.0F;
-            float error = 0.0F;
-            rq_terms(order[i], factor, error);
-            rq_gate_partition(index, rq, *part, factor, error, mask, kk, heap);
-        }
-        std::uint64_t added = 0;
-        for (const Candidate& c : std::move(heap).into_sorted()) {
-            out.push_back(c);
-            ++added;
-        }
-        return finish(searched, added);
-    }
-    // The first `first` partitions are searched whatever they hold, in parallel.
-    std::vector<std::vector<Candidate>> early(std::min(first, most));
-    std::vector<std::string> errors(early.size());
-    std::vector<std::uint8_t> ok(early.size(), 1);
-    parallel::for_each(early.size(), [&](std::size_t i) { ok[i] = score(order[i], early[i], errors[i]) ? 1 : 0; });
-    std::uint64_t found = 0;
-    for (std::size_t i = 0; i < early.size(); ++i) {
-        if (ok[i] == 0U) {
-            error = errors[i];
-            return false;
-        }
-        found += early[i].size();
-        out.insert(out.end(), early[i].begin(), early[i].end());
-    }
-    // Then, while fewer than k rows were found, more partitions in order: one at a time (Lance's
-    // global top-k path, IVF_FLAT / IVF_PQ), or for HNSW `query_parallelism` in flight -- Lance pulls
-    // that many before the first finishes, and one more each time a finished one leaves it short.
-    std::size_t searched = early.size();
-    // Fewer rows pass the prefilter than k: Lance searches no further (the rest come back below).
-    const bool few = mask.has_count && mask.count <= q.k && found < mask.count;
-    if (!few && found < max_results && searched < most) {
-        const std::size_t remaining = most - searched;
-        std::size_t pulled = index.sub == SubIndex::Hnsw ?std::min(remaining, late_parallelism(q)) : 1U;
-        for (std::size_t done = 0; done < pulled; ++done) {
-            std::vector<Candidate> local;
-            if (!score(order[searched + done], local, error)) {
-                return false;
-            }
-            found += local.size();
-            out.insert(out.end(), local.begin(), local.end());
-            if (found < max_results && pulled < remaining) {
-                ++pulled;
-            }
-        }
-        searched += pulled;
-    }
-    return finish(searched, found);
+
+    const IvfIndex& index_;
+    const NearestQuery& q_;
+    const bool f32_column_;
+    const RowMask& mask_;
+    const std::size_t kk_;
+    std::vector<Candidate>& out_;
+    std::string& plan_;
+    std::string& error_;
+    CacheCount& count_;
+    const std::size_t dim_;
+    const std::size_t P_;
+    std::vector<std::uint8_t> bkey_;  // Hamming: the query's bytes
+    std::vector<float> key_;          // the query, normalized for cosine
+    float key_norm_ = 1.0F;
+    std::vector<float> to_centroid_;  // by partition
+    std::vector<std::size_t> order_;  // partitions, nearest centroid first
+    std::size_t first_ = 0;           // partitions always probed
+    std::size_t most_ = 0;            // partitions probed at most
+    std::uint64_t max_results_ = 0;
+    RqQuery rq_;                               // IVF_RQ: the rotated query and its tables
+    std::vector<float> rq_rotated_centroids_;  // IVF_RQ dot
+    std::vector<float> dot_table_;             // IVF_PQ dot: one table for every partition
+};
+
+/// The best `kk` candidates of one index segment.
+bool search_segment(const IvfIndex& index, const NearestQuery& q, bool f32_column, const RowMask& mask,
+                    std::size_t kk, std::vector<Candidate>& out, std::string& plan, std::string& error,
+                    CacheCount& count) {
+    return SegmentSearch(index, q, f32_column, mask, kk, out, plan, error, count).run();
 }
 
 // ── exact distances ─────────────────────────────────────────────────────────────────────────────
