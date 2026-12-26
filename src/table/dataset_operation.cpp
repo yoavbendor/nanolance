@@ -220,197 +220,279 @@ bool uuid_of(const WireField& f, std::array<std::uint8_t, 16>& out) {
 
 }  // namespace
 
-bool decode_operation(std::uint32_t kind, const Bytes& message, Operation& op, std::string& error) {
-    op.kind = kind;
-    // A kind this decoder does not read is refused whether or not its message has fields (an empty Clone
-    // was taken as decoded, since the refusal below only ran inside the field loop).
-    switch (kind) {
-        case kAppend: case kDelete: case kOverwrite: case kMerge: case kProject: case kCreateIndex:
-        case kRestore: case kReserveFragments: case kUpdate: case kRewrite: case kUpdateBases:
-        case kUpdateConfig: case kDataReplacement: case kDataOverlay:
-            break;
-        default:
-            error = std::string("LanceDataset.commit of ") + operation_name(kind) + " is not supported";
-            return false;
-    }
-    WireReader r(message);
-    WireField f;
-    std::vector<WireField> schema;
-    auto fragment_into = [&](std::vector<pb::DataFragment>& out) {
+namespace {
+
+/// Where an operation's fields go: the operation, its schema fields (decoded once all are read), the error.
+struct Into {
+    Operation& op;
+    std::vector<WireField>& schema;
+    std::string& error;
+
+    bool fragment(const WireField& f, std::vector<pb::DataFragment>& out) const {
         pb::DataFragment frag;
         if (!decode_fragment(f, frag, error)) {
             return false;
         }
         out.push_back(std::move(frag));
         return true;
-    };
-    while (r.next(f)) {
-        switch (kind) {
-            case kAppend:
-                if (f.number == 1 && !fragment_into(op.fragments)) return false;
-                break;
-            case kDelete:
-                if (f.number == 1 && !fragment_into(op.updated_fragments)) return false;
-                if (f.number == 2) append_varints(f, op.removed_ids);
-                break;
-            case kOverwrite:
-            case kMerge:
-                if (f.number == 1 && !fragment_into(op.fragments)) return false;
-                if (f.number == 2) schema.push_back(f);
-                if (f.number == 3) {
-                    op.has_schema_metadata = true;
-                    op.schema_metadata.insert(map_entry(f));
-                }
-                if (kind == kOverwrite && f.number == 4) {
-                    auto [k, v] = map_entry(f);
-                    op.config_upserts[k] = std::string(v.begin(), v.end());
-                }
-                if (kind == kOverwrite && f.number == 5) op.initial_bases.push_back(f.bytes());
-                if (kind == kMerge && f.number == 4) op.preserves_nullability = f.value != 0U;
-                break;
-            case kProject:
-                if (f.number == 1) schema.push_back(f);
-                if (f.number == 2) op.preserves_nullability = f.value != 0U;
-                break;
-            case kCreateIndex:
-                if (f.number == 1 || f.number == 2) {
-                    pb::IndexMetadata index;
-                    if (!pb::decode_index_message(f.data, f.size, index, error)) {
-                        error = "Invalid user input: an index of the transaction could not be decoded";
-                        return false;
-                    }
-                    (f.number == 1 ? op.new_indices : op.removed_indices).push_back(std::move(index));
-                }
-                break;
-            case kRestore:
-                if (f.number == 1) op.restore_version = f.value;
-                break;
-            case kReserveFragments:
-                if (f.number == 1) op.reserve = f.value;
-                break;
-            case kUpdate:
-                if (f.number == 1) append_varints(f, op.removed_ids);
-                if (f.number == 2 && !fragment_into(op.updated_fragments)) return false;
-                if (f.number == 3 && !fragment_into(op.fragments)) return false;
-                if (f.number == 4) append_varints(f, op.fields_modified);
-                if (f.number == 7) op.rewrite_columns = f.value == 1U;
-                if (f.number == 10) {
-                    std::pair<std::uint64_t, OpBytes> entry;
-                    WireReader er(f);
-                    WireField e;
-                    while (er.next(e)) {
-                        if (e.number == 1) entry.first = e.value;
-                        if (e.number == 2) entry.second = e.bytes();
-                    }
-                    op.updated_fragment_offsets.push_back(std::move(entry));
-                }
-                break;
-            case kRewrite: {
-                if (f.number == 1 || f.number == 2) {  // the deprecated single group
-                    if (op.groups.empty()) op.groups.emplace_back();
-                    if (!fragment_into(f.number == 1 ? op.groups.front().old_fragments
-                                                     : op.groups.front().new_fragments)) {
-                        return false;
-                    }
-                } else if (f.number == 3) {
-                    RewriteGroup group;
-                    WireReader gr(f);
-                    WireField g;
-                    while (gr.next(g)) {
-                        pb::DataFragment frag;
-                        if ((g.number == 1 || g.number == 2) && !decode_fragment(g, frag, error)) return false;
-                        if (g.number == 1) group.old_fragments.push_back(std::move(frag));
-                        if (g.number == 2) group.new_fragments.push_back(std::move(frag));
-                    }
-                    op.groups.push_back(std::move(group));
-                } else if (f.number == 4) {
-                    RewrittenIndex ri;
-                    WireReader ir(f);
-                    WireField g;
-                    while (ir.next(g)) {
-                        if (g.number == 1) uuid_of(g, ri.old_id);
-                        if (g.number == 2) uuid_of(g, ri.new_id);
-                        if (g.number == 3) {
-                            WireReader ar(g);
-                            WireField a;
-                            while (ar.next(a)) {
-                                if (a.number == 1) ri.details_type_url = a.text();
-                                if (a.number == 2) ri.details_value = a.bytes();
-                            }
-                        }
-                        if (g.number == 4) ri.index_version = static_cast<std::uint32_t>(g.value);
-                    }
-                    op.rewritten_indices.push_back(std::move(ri));
-                }
-                break;
+    }
+};
+
+/// One field of an operation's message, by the operation's kind. False with the error to stop.
+using FieldDecoder = bool (*)(const WireField& f, Into& in);
+
+bool append_field(const WireField& f, Into& in) {
+    return f.number != 1 || in.fragment(f, in.op.fragments);
+}
+
+bool delete_field(const WireField& f, Into& in) {
+    if (f.number == 1 && !in.fragment(f, in.op.updated_fragments)) return false;
+    if (f.number == 2) append_varints(f, in.op.removed_ids);
+    return true;
+}
+
+/// Overwrite's and Merge's first fields: the fragments, the schema, the schema metadata.
+bool fragments_and_schema(const WireField& f, Into& in) {
+    if (f.number == 1 && !in.fragment(f, in.op.fragments)) return false;
+    if (f.number == 2) in.schema.push_back(f);
+    if (f.number == 3) {
+        in.op.has_schema_metadata = true;
+        in.op.schema_metadata.insert(map_entry(f));
+    }
+    return true;
+}
+
+bool overwrite_field(const WireField& f, Into& in) {
+    if (!fragments_and_schema(f, in)) return false;
+    if (f.number == 4) {
+        auto [k, v] = map_entry(f);
+        in.op.config_upserts[k] = std::string(v.begin(), v.end());
+    }
+    if (f.number == 5) in.op.initial_bases.push_back(f.bytes());
+    return true;
+}
+
+bool merge_field(const WireField& f, Into& in) {
+    if (!fragments_and_schema(f, in)) return false;
+    if (f.number == 4) in.op.preserves_nullability = f.value != 0U;
+    return true;
+}
+
+bool project_field(const WireField& f, Into& in) {
+    if (f.number == 1) in.schema.push_back(f);
+    if (f.number == 2) in.op.preserves_nullability = f.value != 0U;
+    return true;
+}
+
+bool create_index_field(const WireField& f, Into& in) {
+    if (f.number == 1 || f.number == 2) {
+        pb::IndexMetadata index;
+        if (!pb::decode_index_message(f.data, f.size, index, in.error)) {
+            in.error = "Invalid user input: an index of the transaction could not be decoded";
+            return false;
+        }
+        (f.number == 1 ? in.op.new_indices : in.op.removed_indices).push_back(std::move(index));
+    }
+    return true;
+}
+
+bool restore_field(const WireField& f, Into& in) {
+    if (f.number == 1) in.op.restore_version = f.value;
+    return true;
+}
+
+bool reserve_field(const WireField& f, Into& in) {
+    if (f.number == 1) in.op.reserve = f.value;
+    return true;
+}
+
+/// Update's updated_fragment_offsets entry: the fragment and the offsets of the rows it changed.
+std::pair<std::uint64_t, OpBytes> fragment_offsets(const WireField& f) {
+    std::pair<std::uint64_t, OpBytes> entry;
+    WireReader er(f);
+    WireField e;
+    while (er.next(e)) {
+        if (e.number == 1) entry.first = e.value;
+        if (e.number == 2) entry.second = e.bytes();
+    }
+    return entry;
+}
+
+bool update_field(const WireField& f, Into& in) {
+    if (f.number == 1) append_varints(f, in.op.removed_ids);
+    if (f.number == 2 && !in.fragment(f, in.op.updated_fragments)) return false;
+    if (f.number == 3 && !in.fragment(f, in.op.fragments)) return false;
+    if (f.number == 4) append_varints(f, in.op.fields_modified);
+    if (f.number == 7) in.op.rewrite_columns = f.value == 1U;
+    if (f.number == 10) in.op.updated_fragment_offsets.push_back(fragment_offsets(f));
+    return true;
+}
+
+bool rewrite_group(const WireField& f, Into& in) {
+    RewriteGroup group;
+    WireReader gr(f);
+    WireField g;
+    while (gr.next(g)) {
+        pb::DataFragment frag;
+        if ((g.number == 1 || g.number == 2) && !decode_fragment(g, frag, in.error)) return false;
+        if (g.number == 1) group.old_fragments.push_back(std::move(frag));
+        if (g.number == 2) group.new_fragments.push_back(std::move(frag));
+    }
+    in.op.groups.push_back(std::move(group));
+    return true;
+}
+
+RewrittenIndex rewritten_index(const WireField& f) {
+    RewrittenIndex ri;
+    WireReader ir(f);
+    WireField g;
+    while (ir.next(g)) {
+        if (g.number == 1) uuid_of(g, ri.old_id);
+        if (g.number == 2) uuid_of(g, ri.new_id);
+        if (g.number == 3) {
+            WireReader ar(g);
+            WireField a;
+            while (ar.next(a)) {
+                if (a.number == 1) ri.details_type_url = a.text();
+                if (a.number == 2) ri.details_value = a.bytes();
             }
-            case kUpdateBases:
-                if (f.number == 1) op.new_bases.push_back(f.bytes());
-                break;
-            case kUpdateConfig:
-                if (f.number == 6) op.config_updates = decode_update_map(f);
-                if (f.number == 7) op.table_metadata_updates = decode_update_map(f);
-                if (f.number == 8) op.schema_metadata_updates = decode_update_map(f);
-                if (f.number == 9) {
-                    std::int32_t id = 0;
-                    UpdateMap m;
-                    WireReader er(f);
-                    WireField e;
-                    while (er.next(e)) {
-                        if (e.number == 1) id = static_cast<std::int32_t>(e.value);
-                        if (e.number == 2) m = decode_update_map(e);
-                    }
-                    op.field_metadata_updates[id] = std::move(m);
-                }
-                // The deprecated fields (1-4): upserts, deletions and replacements of the same maps.
-                if (f.number == 1) {
-                    if (!op.config_updates) op.config_updates.emplace();
-                    auto [k, v] = map_entry(f);
-                    op.config_updates->entries.emplace_back(k, std::string(v.begin(), v.end()));
-                }
-                if (f.number == 2) {
-                    if (!op.config_updates) op.config_updates.emplace();
-                    op.config_updates->entries.emplace_back(f.text(), std::nullopt);
-                }
-                if (f.number == 3) {
-                    if (!op.schema_metadata_updates) op.schema_metadata_updates = UpdateMap{{}, true};
-                    auto [k, v] = map_entry(f);
-                    op.schema_metadata_updates->entries.emplace_back(k, std::string(v.begin(), v.end()));
-                }
-                break;
-            case kDataReplacement:
-                if (f.number == 1) {
-                    std::uint64_t id = 0;
-                    pb::DataFile file;
-                    bool has_file = false;
-                    WireReader gr(f);
-                    WireField g;
-                    while (gr.next(g)) {
-                        if (g.number == 1) id = g.value;
-                        if (g.number == 2) has_file = pb::decode_data_file(g.bytes(), file);
-                    }
-                    if (!has_file) {
-                        error = "Invalid user input: a DataReplacementGroup has no new file";
-                        return false;
-                    }
-                    op.replacements.emplace_back(id, std::move(file));
-                }
-                break;
-            case kDataOverlay:
-                if (f.number == 1) {
-                    std::pair<std::uint64_t, std::vector<Bytes>> group;
-                    WireReader gr(f);
-                    WireField g;
-                    while (gr.next(g)) {
-                        if (g.number == 1) group.first = g.value;
-                        if (g.number == 2) group.second.push_back(g.bytes());
-                    }
-                    op.overlay_groups.push_back(std::move(group));
-                }
-                break;
-            default:
-                error = std::string("LanceDataset.commit of ") + operation_name(kind) + " is not supported";
-                return false;
+        }
+        if (g.number == 4) ri.index_version = static_cast<std::uint32_t>(g.value);
+    }
+    return ri;
+}
+
+bool rewrite_field(const WireField& f, Into& in) {
+    if (f.number == 1 || f.number == 2) {  // the deprecated single group
+        if (in.op.groups.empty()) in.op.groups.emplace_back();
+        return in.fragment(f, f.number == 1 ? in.op.groups.front().old_fragments : in.op.groups.front().new_fragments);
+    }
+    if (f.number == 3) return rewrite_group(f, in);
+    if (f.number == 4) in.op.rewritten_indices.push_back(rewritten_index(f));
+    return true;
+}
+
+bool update_bases_field(const WireField& f, Into& in) {
+    if (f.number == 1) in.op.new_bases.push_back(f.bytes());
+    return true;
+}
+
+/// UpdateConfig's field_metadata_updates entry: a field id and its UpdateMap.
+void field_metadata_entry(const WireField& f, Operation& op) {
+    std::int32_t id = 0;
+    UpdateMap m;
+    WireReader er(f);
+    WireField e;
+    while (er.next(e)) {
+        if (e.number == 1) id = static_cast<std::int32_t>(e.value);
+        if (e.number == 2) m = decode_update_map(e);
+    }
+    op.field_metadata_updates[id] = std::move(m);
+}
+
+/// UpdateConfig's deprecated fields (1-3): upserts and deletions of the config, replacements of the
+/// schema metadata.
+void deprecated_config_field(const WireField& f, Operation& op) {
+    if (f.number == 1) {
+        if (!op.config_updates) op.config_updates.emplace();
+        auto [k, v] = map_entry(f);
+        op.config_updates->entries.emplace_back(k, std::string(v.begin(), v.end()));
+    }
+    if (f.number == 2) {
+        if (!op.config_updates) op.config_updates.emplace();
+        op.config_updates->entries.emplace_back(f.text(), std::nullopt);
+    }
+    if (f.number == 3) {
+        if (!op.schema_metadata_updates) op.schema_metadata_updates = UpdateMap{{}, true};
+        auto [k, v] = map_entry(f);
+        op.schema_metadata_updates->entries.emplace_back(k, std::string(v.begin(), v.end()));
+    }
+}
+
+bool update_config_field(const WireField& f, Into& in) {
+    if (f.number == 6) in.op.config_updates = decode_update_map(f);
+    if (f.number == 7) in.op.table_metadata_updates = decode_update_map(f);
+    if (f.number == 8) in.op.schema_metadata_updates = decode_update_map(f);
+    if (f.number == 9) field_metadata_entry(f, in.op);
+    deprecated_config_field(f, in.op);
+    return true;
+}
+
+bool data_replacement_field(const WireField& f, Into& in) {
+    if (f.number != 1) return true;
+    std::uint64_t id = 0;
+    pb::DataFile file;
+    bool has_file = false;
+    WireReader gr(f);
+    WireField g;
+    while (gr.next(g)) {
+        if (g.number == 1) id = g.value;
+        if (g.number == 2) has_file = pb::decode_data_file(g.bytes(), file);
+    }
+    if (!has_file) {
+        in.error = "Invalid user input: a DataReplacementGroup has no new file";
+        return false;
+    }
+    in.op.replacements.emplace_back(id, std::move(file));
+    return true;
+}
+
+bool data_overlay_field(const WireField& f, Into& in) {
+    if (f.number != 1) return true;
+    std::pair<std::uint64_t, std::vector<Bytes>> group;
+    WireReader gr(f);
+    WireField g;
+    while (gr.next(g)) {
+        if (g.number == 1) group.first = g.value;
+        if (g.number == 2) group.second.push_back(g.bytes());
+    }
+    in.op.overlay_groups.push_back(std::move(group));
+    return true;
+}
+
+/// The decoder of an operation kind's fields, or null for one this decoder does not read (Clone, 113,
+/// and the field numbers Lance leaves unused).
+FieldDecoder decoder_for(std::uint32_t kind) {
+    static constexpr std::array<FieldDecoder, kLastOperationField - kFirstOperationField + 1> kDecoders = {
+        append_field,        // 100 Append
+        delete_field,        // 101 Delete
+        overwrite_field,     // 102 Overwrite
+        create_index_field,  // 103 CreateIndex
+        rewrite_field,       // 104 Rewrite
+        merge_field,         // 105 Merge
+        restore_field,       // 106 Restore
+        reserve_field,       // 107 ReserveFragments
+        update_field,        // 108 Update
+        project_field,       // 109 Project
+        update_config_field,     // 110 UpdateConfig
+        data_replacement_field,  // 111 DataReplacement
+        nullptr,                 // 112
+        nullptr,                 // 113 Clone
+        update_bases_field,      // 114 UpdateBases
+        data_overlay_field,      // 115 DataOverlay
+    };
+    return kind >= kFirstOperationField && kind <= kLastOperationField ? kDecoders[kind - kFirstOperationField]
+                                                                       : nullptr;
+}
+
+}  // namespace
+
+bool decode_operation(std::uint32_t kind, const Bytes& message, Operation& op, std::string& error) {
+    op.kind = kind;
+    // A kind this decoder does not read is refused whether or not its message has fields (an empty Clone
+    // was taken as decoded, when the refusal only ran inside the field loop).
+    const FieldDecoder decode = decoder_for(kind);
+    if (decode == nullptr) {
+        error = std::string("LanceDataset.commit of ") + operation_name(kind) + " is not supported";
+        return false;
+    }
+    WireReader r(message);
+    WireField f;
+    std::vector<WireField> schema;
+    Into in{op, schema, error};
+    while (r.next(f)) {
+        if (!decode(f, in)) {
+            return false;
         }
     }
     if (r.bad()) {

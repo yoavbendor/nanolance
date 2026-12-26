@@ -10,6 +10,8 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
+#include <optional>
+#include <string>
 #include <limits>
 #include <unordered_map>
 #include <unordered_set>
@@ -32,213 +34,132 @@ bool starts_with(std::string_view value, std::string_view prefix) {
     return value.size() >= prefix.size() && value.substr(0, prefix.size()) == prefix;
 }
 
-ParsedFormat parse_format(const char* format) {
+/// The formats that name their type whole, and Lance's name for each. Lists and maps are logical-only
+/// fields like a struct, whose data lives in the leaf columns under them with repetition levels (see
+/// docs/NESTED_COLUMNS.md); a map is a list of (key, value) entry structs, and Lance names it so.
+/// "e" is Lance's own name for a 16-bit float, read back out of a pylance manifest -- not "float16".
+struct NamedFormat {
+    const char* format;
+    const char* logical_type;
+};
+constexpr NamedFormat kNamedFormats[] = {
+    {"n", "null"},      {"c", "int8"},        {"C", "uint8"},       {"s", "int16"},       {"S", "uint16"},
+    {"i", "int32"},     {"I", "uint32"},      {"l", "int64"},       {"L", "uint64"},      {"f", "float"},
+    {"g", "double"},    {"e", "halffloat"},   {"b", "bool"},        {"u", "utf8"},        {"U", "large_utf8"},
+    {"z", "binary"},    {"Z", "large_binary"}, {"+s", "struct"},    {"+l", "list"},       {"+L", "large_list"},
+    {"+m", "map"},      {"tdD", "date32:day"}, {"tdm", "date64:ms"}, {"tts", "time32:s"}, {"ttm", "time32:ms"},
+    {"ttu", "time64:us"}, {"ttn", "time64:ns"},
+};
+
+ParsedFormat supported_as(std::string logical_type) {
     ParsedFormat out;
+    out.logical_type = std::move(logical_type);
+    out.supported = true;
+    return out;
+}
+
+/// A time unit letter of the timestamp and duration formats, as Lance spells it; null for another.
+const char* time_unit(char letter) {
+    switch (letter) {
+        case 's': return "s";
+        case 'm': return "ms";
+        case 'u': return "us";
+        case 'n': return "ns";
+        default: return nullptr;
+    }
+}
+
+// ── Temporal and decimal types ───────────────────────────────────────────────────────────────────
+//
+// All of these are plain fixed-width integers on the wire, so no encoder work is involved: the only
+// reason they were rejected is that nothing mapped their Arrow format strings. The Lance logical-type
+// names are not invented -- each was read back out of a manifest written by pylance 12.0.0, so a column
+// nanolance writes is described exactly as stock Lance describes its own. They carry every parameter
+// (unit, timezone, precision, scale), which is why they are used verbatim as the internal logical type
+// too: no lossy translation table to keep in step.
+//
+// Arrow C format reference: timestamp "ts{s,m,u,n}:<tz>", duration "tD{s,m,u,n}", date "tdD"/"tdm",
+// time "tts"/"ttm"/"ttu"/"ttn", decimal "d:<precision>,<scale>[,<bits>]".
+
+/// "ts{s,m,u,n}:<tz>"; nullopt when the format is not one.
+std::optional<ParsedFormat> timestamp_format(const char* format) {
+    const char* unit = starts_with(format, "ts") && std::strlen(format) >= 4U && format[3] == ':' ? time_unit(format[2])
+                                                                                                 : nullptr;
+    if (unit == nullptr) {
+        return std::nullopt;
+    }
+    const std::string tz(format + 4);
+    // Lance only understands IANA zone NAMES ("UTC", "Europe/Berlin"). Given an offset form like
+    // "+05:30" its schema layer raises "Unsupported timestamp type" -- and pylance surfaces that as a
+    // Rust panic, on read AND on write, so it cannot produce such a file either. Refuse here rather
+    // than emit one no reference reader will open.
+    if (!tz.empty() && (tz[0] == '+' || tz[0] == '-')) {
+        ParsedFormat out;
+        out.rejection = "timestamp timezone '" + tz +
+                        "' is a UTC offset; Lance supports only IANA zone names (e.g. \"UTC\", "
+                        "\"Europe/Berlin\") and panics on offsets. Convert the column to a named zone "
+                        "or to a naive timestamp first.";
+        return out;
+    }
+    // Lance spells "no timezone" as "-", never as an empty field.
+    return supported_as(std::string("timestamp:") + unit + ":" + (tz.empty() ? "-" : tz));
+}
+
+/// "tD{s,m,u,n}", an int64 on the wire, which Lance spells "duration:<unit>"; nullopt for another.
+std::optional<ParsedFormat> duration_format(const char* format) {
+    const char* unit = starts_with(format, "tD") && std::strlen(format) == 3U ? time_unit(format[2]) : nullptr;
+    if (unit == nullptr) {
+        return std::nullopt;
+    }
+    return supported_as(std::string("duration:") + unit);
+}
+
+/// "d:precision,scale" is 128-bit; "d:precision,scale,bits" names the width explicitly. An unsupported
+/// width or a malformed spec is refused rather than guessed.
+ParsedFormat decimal_format(const char* format) {
+    const std::string spec(format + 2);
+    const auto comma = spec.find(',');
+    if (comma == std::string::npos) {
+        return {};
+    }
+    const auto precision = spec.substr(0, comma);
+    auto rest = spec.substr(comma + 1U);
+    std::string bits = "128";
+    const auto second = rest.find(',');
+    if (second != std::string::npos) {
+        bits = rest.substr(second + 1U);
+        rest = rest.substr(0, second);
+    }
+    if (precision.empty() || rest.empty() || (bits != "128" && bits != "256")) {
+        return {};
+    }
+    return supported_as("decimal:" + bits + ":" + precision + ":" + rest);
+}
+
+ParsedFormat parse_format(const char* format) {
     if (format == nullptr) {
-        return out;
+        return {};
     }
-    if (std::strcmp(format, "n") == 0) {
-        out.logical_type = "null";
-        out.supported = true;
-        return out;
-    }
-    if (std::strcmp(format, "c") == 0) {
-        out.logical_type = "int8";
-        out.supported = true;
-        return out;
-    }
-    if (std::strcmp(format, "C") == 0) {
-        out.logical_type = "uint8";
-        out.supported = true;
-        return out;
-    }
-    if (std::strcmp(format, "s") == 0) {
-        out.logical_type = "int16";
-        out.supported = true;
-        return out;
-    }
-    if (std::strcmp(format, "S") == 0) {
-        out.logical_type = "uint16";
-        out.supported = true;
-        return out;
-    }
-    if (std::strcmp(format, "i") == 0) {
-        out.logical_type = "int32";
-        out.supported = true;
-        return out;
-    }
-    if (std::strcmp(format, "I") == 0) {
-        out.logical_type = "uint32";
-        out.supported = true;
-        return out;
-    }
-    if (std::strcmp(format, "l") == 0) {
-        out.logical_type = "int64";
-        out.supported = true;
-        return out;
-    }
-    if (std::strcmp(format, "L") == 0) {
-        out.logical_type = "uint64";
-        out.supported = true;
-        return out;
-    }
-    if (std::strcmp(format, "f") == 0) {
-        out.logical_type = "float";
-        out.supported = true;
-        return out;
-    }
-    if (std::strcmp(format, "g") == 0) {
-        out.logical_type = "double";
-        out.supported = true;
-        return out;
-    }
-    // Lance's own name for a 16-bit float, read back out of a pylance manifest -- not "float16".
-    if (std::strcmp(format, "e") == 0) {
-        out.logical_type = "halffloat";
-        out.supported = true;
-        return out;
-    }
-    if (std::strcmp(format, "b") == 0) {
-        out.logical_type = "bool";
-        out.supported = true;
-        return out;
-    }
-    if (std::strcmp(format, "u") == 0) {
-        out.logical_type = "utf8";
-        out.supported = true;
-        return out;
-    }
-    if (std::strcmp(format, "U") == 0) {
-        out.logical_type = "large_utf8";
-        out.supported = true;
-        return out;
-    }
-    if (std::strcmp(format, "z") == 0) {
-        out.logical_type = "binary";
-        out.supported = true;
-        return out;
-    }
-    if (std::strcmp(format, "Z") == 0) {
-        out.logical_type = "large_binary";
-        out.supported = true;
-        return out;
-    }
-    if (std::strcmp(format, "+s") == 0) {
-        out.logical_type = "struct";
-        out.supported = true;
-        return out;
-    }
-    // Lists and maps: logical-only fields like a struct, whose data lives in the leaf columns under
-    // them with repetition levels (see docs/NESTED_COLUMNS.md). A map is a list of (key, value)
-    // entry structs, and Lance names it so.
-    if (std::strcmp(format, "+l") == 0 || std::strcmp(format, "+L") == 0 || std::strcmp(format, "+m") == 0) {
-        out.logical_type = format[1] == 'm' ? "map" : format[1] == 'L' ? "large_list" : "list";
-        out.supported = true;
-        return out;
-    }
-    // ── Temporal and decimal types ───────────────────────────────────────────────────────────────
-    //
-    // All of these are plain fixed-width integers on the wire, so no encoder work is involved: the
-    // only reason they were rejected is that nothing mapped their Arrow format strings. The Lance
-    // logical-type names below are not invented -- each was read back out of a manifest written by
-    // pylance 12.0.0, so a column nanolance writes is described exactly as stock Lance describes its
-    // own. They carry every parameter (unit, timezone, precision, scale), which is why they are used
-    // verbatim as the internal logical type too: no lossy translation table to keep in step.
-    //
-    // Arrow C format reference: timestamp "ts{s,m,u,n}:<tz>", date "tdD"/"tdm",
-    // time "tts"/"ttm"/"ttu"/"ttn", decimal "d:<precision>,<scale>[,<bits>]".
-    if (starts_with(format, "ts") && std::strlen(format) >= 4U && format[3] == ':') {
-        const char* unit = nullptr;
-        switch (format[2]) {
-            case 's': unit = "s"; break;
-            case 'm': unit = "ms"; break;
-            case 'u': unit = "us"; break;
-            case 'n': unit = "ns"; break;
-            default: break;
-        }
-        if (unit != nullptr) {
-            const std::string tz(format + 4);
-            // Lance only understands IANA zone NAMES ("UTC", "Europe/Berlin"). Given an offset form
-            // like "+05:30" its schema layer raises "Unsupported timestamp type" -- and pylance
-            // surfaces that as a Rust panic, on read AND on write, so it cannot produce such a file
-            // either. Refuse here rather than emit one no reference reader will open.
-            if (!tz.empty() && (tz[0] == '+' || tz[0] == '-')) {
-                out.rejection =
-                    "timestamp timezone '" + tz +
-                    "' is a UTC offset; Lance supports only IANA zone names (e.g. \"UTC\", "
-                    "\"Europe/Berlin\") and panics on offsets. Convert the column to a named zone "
-                    "or to a naive timestamp first.";
-                return out;
-            }
-            // Lance spells "no timezone" as "-", never as an empty field.
-            out.logical_type = std::string("timestamp:") + unit + ":" + (tz.empty() ? "-" : tz);
-            out.supported = true;
-            return out;
+    for (const auto& named : kNamedFormats) {
+        if (std::strcmp(format, named.format) == 0) {
+            return supported_as(named.logical_type);
         }
     }
-    // duration: "tD{s,m,u,n}", an int64 on the wire. Lance spells it "duration:<unit>".
-    if (starts_with(format, "tD") && std::strlen(format) == 3U) {
-        const char* unit = format[2] == 's'   ? "s"
-                           : format[2] == 'm' ? "ms"
-                           : format[2] == 'u' ? "us"
-                           : format[2] == 'n' ? "ns"
-                                              : nullptr;
-        if (unit != nullptr) {
-            out.logical_type = std::string("duration:") + unit;
-            out.supported = true;
-            return out;
-        }
+    if (auto timestamp = timestamp_format(format)) {
+        return *timestamp;
     }
-    if (std::strcmp(format, "tdD") == 0) {
-        out.logical_type = "date32:day";
-        out.supported = true;
-        return out;
-    }
-    if (std::strcmp(format, "tdm") == 0) {
-        out.logical_type = "date64:ms";
-        out.supported = true;
-        return out;
-    }
-    if (std::strcmp(format, "tts") == 0 || std::strcmp(format, "ttm") == 0) {
-        out.logical_type = std::string("time32:") + (format[2] == 's' ? "s" : "ms");
-        out.supported = true;
-        return out;
-    }
-    if (std::strcmp(format, "ttu") == 0 || std::strcmp(format, "ttn") == 0) {
-        out.logical_type = std::string("time64:") + (format[2] == 'u' ? "us" : "ns");
-        out.supported = true;
-        return out;
+    if (auto duration = duration_format(format)) {
+        return *duration;
     }
     if (starts_with(format, "d:")) {
-        // "d:precision,scale" is 128-bit; "d:precision,scale,bits" names the width explicitly.
-        const std::string spec(format + 2);
-        const auto comma = spec.find(',');
-        if (comma != std::string::npos) {
-            const auto precision = spec.substr(0, comma);
-            auto rest = spec.substr(comma + 1U);
-            std::string bits = "128";
-            const auto second = rest.find(',');
-            if (second != std::string::npos) {
-                bits = rest.substr(second + 1U);
-                rest = rest.substr(0, second);
-            }
-            if (!precision.empty() && !rest.empty() && (bits == "128" || bits == "256")) {
-                out.logical_type = "decimal:" + bits + ":" + precision + ":" + rest;
-                out.supported = true;
-                return out;
-            }
-        }
-        return out;  // unsupported decimal width, or a malformed spec: refuse rather than guess
+        return decimal_format(format);
     }
-
     if (starts_with(format, "w:")) {
         // Carry the byte width through (Lance's own logical type is "fixed_size_binary:<N>"), so it can
         // be recovered from the manifest on read.
-        out.logical_type = std::string("fixed_size_binary:") + (format + 2);
-        out.supported = true;
-        return out;
+        return supported_as(std::string("fixed_size_binary:") + (format + 2));
     }
-    return out;
+    return {};
 }
 
 bool is_nullable(const ArrowSchema& schema) {

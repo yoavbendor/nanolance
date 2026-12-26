@@ -149,10 +149,6 @@
    "lines": 67,
    "cc": 29
   },
-  "src/arrow/schema_mapper.cpp::parse_format": {
-   "lines": 208,
-   "cc": 60
-  },
   "src/base/float_text.hpp::to_text": {
    "lines": 59,
    "cc": 23
@@ -789,10 +785,6 @@
    "lines": 51,
    "cc": 22
   },
-  "src/index/fts/fts_index_build.cpp::create_inverted_index": {
-   "lines": 216,
-   "cc": 65
-  },
   "src/index/fts/fts_index_build.cpp::void": {
    "lines": 73,
    "cc": 18
@@ -1169,10 +1161,6 @@
    "lines": 27,
    "cc": 19
   },
-  "src/table/dataset_operation.cpp::decode_operation": {
-   "lines": 200,
-   "cc": 113
-  },
   "src/table/dataset_refs.cpp::check_valid_branch": {
    "lines": 42,
    "cc": 17
@@ -1224,14 +1212,6 @@
   "src/table/deletion_vector.cpp::materialize_ipc_buffer": {
    "lines": 69,
    "cc": 15
-  },
-  "src/table/deletion_vector.cpp::parse_arrow_ipc_uint32_column": {
-   "lines": 215,
-   "cc": 47
-  },
-  "src/table/deletion_vector.cpp::parse_roaring_bitmap": {
-   "lines": 212,
-   "cc": 37
   },
   "src/table/deletion_vector.cpp::write_deletion_file": {
    "lines": 102,

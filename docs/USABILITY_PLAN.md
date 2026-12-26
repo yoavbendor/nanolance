@@ -399,6 +399,52 @@ Progress:
   against new. Breaking steps: 37 mutations, 35 change results (one by a crash); of the two left,
   one cannot change anything and one needs a new data file holding a tombstoned field. Off the read
   path. Budget 319 → 318.
+- [x] 2026-12-25 `create_inverted_index` (`src/index/fts/fts_index_build.cpp`, 216 lines): an INVERTED
+  index build, as a class whose `run` is pylance's stages in order -- the format checks, loading the
+  version and the column (and refusing a taken name), reading the documents (an old segment's by
+  address, then the scan), tokenizing (one progress event per fragment), writing the partition's
+  files and the metadata, then the manifest entry, handed back for a segment or committed. Same
+  output: 168 builds (20 analyzer settings over string, large string, list, struct-nested,
+  non-text, missing and list-element-path columns; row and list-element documents; settings the
+  Python layer refuses first, sent to the native call; given, taken and replaced names; deletions;
+  an old version; an emptied table; uncommitted segments over chosen, unordered and no fragments
+  and with a given uuid; optimize merging new rows into a segment, with deletions and with
+  retrain; each with and without stable row ids), with the error, the progress events, every index
+  entry and file and full-text answers with scores identical, old against new. Breaking steps: 35
+  mutations, 32 change results (three by a crash); the other three cannot be reached from a public
+  call (an old segment's rows under stable row ids, a scan of no fragments, a segment's own
+  manifest, which is the latest). Off the read path. Budget 318 → 317.
+- [x] 2026-12-25 `decode_operation` (`src/table/dataset_operation.cpp`, 200 lines, complexity 113): a
+  transaction's operation read back, as one small decoder per operation kind chosen from a table
+  (kinds without one, Clone among them, are refused before any field is read), sharing Overwrite's
+  and Merge's first fields. Same output: a program decodes every transaction file of the three
+  datasets above (95 operations) as its own kind and as each of the 18 numbers around them, 5,700
+  byte-level mutations of them, and 320,000 generated messages (random fields of every wire type
+  holding real fragments, indices, data files, schema fields and base paths, or nested random
+  messages): 327,230 cases, the result, the error and a dump of every part of the operation
+  identical, old against new. Breaking steps: 45 mutations, every one changes results. Off the read
+  path. Budget 317 → 316.
+- [x] 2026-12-25 `parse_format` (`src/arrow/schema_mapper.cpp`, 208 lines): an Arrow C format string's
+  Lance logical type, as a table of the formats that name their type whole (27 of them) and one
+  function each for timestamp (with the UTC-offset refusal), duration and decimal formats. Same
+  output: every string of up to 4 characters over the 39 characters Arrow formats use, and
+  structured timestamp, duration, decimal and fixed-width forms -- 2,374,517 inputs, the type, the
+  support flag and the refusal identical, old against new. Breaking steps: 14 mutations, every one
+  changes results. Called once per field, not per row. Budget 316 → 315.
+- [x] 2026-12-25 `parse_arrow_ipc_uint32_column` (215 lines) and `parse_roaring_bitmap` (212 lines)
+  (`src/table/deletion_vector.cpp`): the two deletion-file formats. The Arrow IPC parser is now its
+  steps -- skipping to the first message, reading a message header, then the record batch's rows,
+  compression and values buffer; the roaring parser a reader class with one method per part
+  (header, descriptors, offsets, the declared-total budget, then run, bitmap and array containers).
+  Same output: 134 deletion files (both writers' Arrow and roaring files from 12 delete shapes on
+  small and large fragments, the tx datasets' files, the fuzz corpus, and crafted roaring bitmaps
+  with every container type, run and no-run cookies, and 3 to 40 containers), every truncation of
+  those up to 4 KiB and 400 byte changes of each, through both parsers under five value caps:
+  1,077,390 cases, the result, the error and the values identical, old against new. Breaking steps:
+  33 mutations, 31 change results (one by a hang, three by a crash); the two left are per-container
+  budget checks that the declared-total check before them already covers. On the read path, once
+  per deletion file: 2.1% fewer instructions than before on the real files (callgrind). Budget
+  315 → 313.
 
 ## Phase 4: examples that check themselves
 

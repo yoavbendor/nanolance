@@ -231,6 +231,216 @@ bool materialize_ipc_buffer(const std::vector<std::uint8_t>& body, std::size_t o
     return true;
 }
 
+/// The magic is followed by zero padding to the writer's alignment -- pyarrow and arrow-rs pad to 64, not
+/// the 8 the format minimally requires -- so the first message is not at a fixed offset. Skip forward
+/// over ZEROS only (never arbitrary bytes) to the first continuation marker.
+bool skip_to_first_message(const std::vector<std::uint8_t>& bytes, std::size_t& pos, std::string& error) {
+    while (pos + 8U <= bytes.size()) {
+        std::uint32_t peek = 0;
+        if (!read_u32(bytes, pos, peek) || peek == kIpcContinuation) {
+            break;
+        }
+        if (peek != 0U) {
+            error = "unexpected bytes between the Arrow IPC magic and its first message";
+            return false;
+        }
+        pos += 8U;
+    }
+    return true;
+}
+
+/// An encapsulated IPC message: its flatbuffer, the header type, and where its body lies.
+struct IpcMessage {
+    std::size_t message = 0;
+    std::uint8_t header_type = 0;
+    std::int64_t body_length = 0;
+    std::size_t padded_metadata = 0;  // where the body starts
+};
+
+enum class IpcStep { kError, kEnd, kMessage };
+
+/// The message at `pos`: kEnd at the footer or the end-of-stream marker, kError with `error`.
+IpcStep read_ipc_message(const std::vector<std::uint8_t>& bytes, std::size_t pos, IpcMessage& m, std::string& error) {
+    std::uint32_t continuation = 0;
+    if (!read_u32(bytes, pos, continuation)) {
+        error = "truncated Arrow IPC message";
+        return IpcStep::kError;
+    }
+    if (continuation != kIpcContinuation) {
+        return IpcStep::kEnd;  // the footer, or end of the message stream
+    }
+    std::uint32_t metadata_len = 0;
+    if (!read_u32(bytes, pos + 4U, metadata_len)) {
+        error = "truncated Arrow IPC message header";
+        return IpcStep::kError;
+    }
+    if (metadata_len == 0U) {
+        return IpcStep::kEnd;  // end-of-stream marker
+    }
+    const std::size_t metadata_at = pos + 8U;
+    if (metadata_len > bytes.size() - metadata_at) {
+        error = "Arrow IPC message header runs past the file";
+        return IpcStep::kError;
+    }
+    if (!flatbuffer_indirect(bytes, metadata_at, m.message)) {
+        error = "malformed Arrow IPC message";
+        return IpcStep::kError;
+    }
+    // Message: version(0), header_type(1), header(2), bodyLength(3).
+    std::size_t header_type_at = 0;
+    if (!flatbuffer_field(bytes, m.message, 1U, header_type_at) ||
+        !flatbuffer_byte(bytes, header_type_at, 0U, m.header_type)) {
+        error = "malformed Arrow IPC message header";
+        return IpcStep::kError;
+    }
+    std::size_t body_length_at = 0;
+    if (!flatbuffer_field(bytes, m.message, 3U, body_length_at) ||
+        (body_length_at != 0U && !read_i64(bytes, body_length_at, m.body_length))) {
+        error = "malformed Arrow IPC body length";
+        return IpcStep::kError;
+    }
+    if (m.body_length < 0) {
+        error = "negative Arrow IPC body length";
+        return IpcStep::kError;
+    }
+    m.padded_metadata = (metadata_at + metadata_len + kArrowIpcAlignment - 1U) & ~(kArrowIpcAlignment - 1U);
+    if (m.padded_metadata > bytes.size() ||
+        static_cast<std::uint64_t>(m.body_length) > bytes.size() - m.padded_metadata) {
+        error = "Arrow IPC message body runs past the file";
+        return IpcStep::kError;
+    }
+    return IpcStep::kMessage;
+}
+
+/// The record batch's compression: none, or ZSTD (the one codec Lance writes here).
+bool record_batch_compression(const std::vector<std::uint8_t>& bytes, std::size_t record_batch, bool& compressed,
+                              std::string& error) {
+    std::size_t compression_at = 0;
+    if (!flatbuffer_field(bytes, record_batch, 3U, compression_at)) {
+        error = "malformed Arrow IPC compression";
+        return false;
+    }
+    compressed = compression_at != 0U;
+    if (!compressed) {
+        return true;
+    }
+    std::size_t compression = 0;
+    if (!flatbuffer_indirect(bytes, compression_at, compression)) {
+        error = "malformed Arrow IPC compression";
+        return false;
+    }
+    std::size_t codec_at = 0;
+    std::uint8_t codec_byte = 0;
+    if (!flatbuffer_field(bytes, compression, 0U, codec_at) || !flatbuffer_byte(bytes, codec_at, 0U, codec_byte)) {
+        error = "malformed Arrow IPC compression codec";
+        return false;
+    }
+    if (static_cast<std::int8_t>(codec_byte) != kCompressionZstd) {
+        error = "deletion file uses an Arrow IPC compression codec nanolance does not read";
+        return false;
+    }
+    return true;
+}
+
+/// The values buffer's {offset, length} in the body: buffer 1 of the batch (0 is the validity slot).
+bool values_buffer(const std::vector<std::uint8_t>& bytes, std::size_t record_batch, std::int64_t& offset,
+                   std::int64_t& length, std::string& error) {
+    std::size_t buffers_at = 0;
+    if (!flatbuffer_field(bytes, record_batch, 2U, buffers_at) || buffers_at == 0U) {
+        error = "Arrow IPC record batch has no buffers";
+        return false;
+    }
+    std::size_t buffers = 0;
+    if (!flatbuffer_indirect(bytes, buffers_at, buffers)) {
+        error = "malformed Arrow IPC buffer vector";
+        return false;
+    }
+    std::uint32_t buffer_count = 0;
+    if (!read_u32(bytes, buffers, buffer_count) || buffer_count < 2U) {
+        // validity + values for one column; Lance writes the column non-null, but Arrow still reserves
+        // the validity slot.
+        error = "Arrow IPC record batch does not look like one uint32 column";
+        return false;
+    }
+    // Buffer is an inline struct {int64 offset, int64 length}; the values buffer is index 1.
+    const std::size_t values_entry = buffers + 4U + 16U;
+    if (!read_i64(bytes, values_entry, offset) || !read_i64(bytes, values_entry + 8U, length) || offset < 0 ||
+        length < 0) {
+        error = "malformed Arrow IPC values buffer descriptor";
+        return false;
+    }
+    return true;
+}
+
+/// The record batch's table and its row count (an absent length is the flatbuffer default, 0: how a
+/// zero-row batch is written).
+bool record_batch_rows(const std::vector<std::uint8_t>& bytes, const IpcMessage& m, std::size_t& record_batch,
+                       std::int64_t& rows, std::string& error) {
+    std::size_t header_at = 0;
+    if (!flatbuffer_field(bytes, m.message, 2U, header_at) || header_at == 0U ||
+        !flatbuffer_indirect(bytes, header_at, record_batch)) {
+        error = "malformed Arrow IPC record batch";
+        return false;
+    }
+    // RecordBatch: length(0), nodes(1), buffers(2), compression(3).
+    std::size_t length_at = 0;
+    if (!flatbuffer_field(bytes, record_batch, 0U, length_at) ||
+        (length_at != 0U && !read_i64(bytes, length_at, rows)) || rows < 0) {
+        error = "malformed Arrow IPC record batch length";
+        return false;
+    }
+    return true;
+}
+
+/// The one uint32 column of the record batch `m`, into `out_values`.
+bool read_ipc_record_batch(const std::vector<std::uint8_t>& bytes, const IpcMessage& m,
+                           std::vector<std::uint32_t>& out_values, std::string& error, std::uint64_t max_values) {
+    std::size_t record_batch = 0;
+    std::int64_t rows = 0;
+    bool compressed = false;
+    std::int64_t values_offset = 0;
+    std::int64_t values_length = 0;
+    if (!record_batch_rows(bytes, m, record_batch, rows, error) ||
+        !record_batch_compression(bytes, record_batch, compressed, error) ||
+        !values_buffer(bytes, record_batch, values_offset, values_length, error)) {
+        return false;
+    }
+    const std::vector<std::uint8_t> body(
+        bytes.begin() + static_cast<std::ptrdiff_t>(m.padded_metadata),
+        bytes.begin() + static_cast<std::ptrdiff_t>(m.padded_metadata + static_cast<std::size_t>(m.body_length)));
+    std::vector<std::uint8_t> values;
+    // Four bytes per uint32 offset: the cap on values IS the cap on this buffer.
+    const std::uint64_t value_budget =
+        max_values != 0U ? max_values : default_read_limits().max_uncompressed_bytes / sizeof(std::uint32_t);
+    std::uint64_t budget_bytes = 0;
+    if (!checked_mul(value_budget, sizeof(std::uint32_t), budget_bytes)) {
+        error = "deletion file value budget overflows";
+        return false;
+    }
+    if (!materialize_ipc_buffer(body, static_cast<std::size_t>(values_offset), static_cast<std::size_t>(values_length),
+                                compressed, budget_bytes, values, error)) {
+        return false;
+    }
+    // `rows` is an int64 straight off the wire. It is already known non-negative, but `rows * 4`
+    // OVERFLOWS uint64 once rows exceeds 2^62 -- the product wraps to something small, the comparison
+    // below passes, and the resize then throws std::length_error out of a function whose contract is to
+    // return false. An uncaught exception from a malformed file is a crash, not a refusal.
+    // fuzz_deletion_vector found this after the allocation limits above stopped hiding it.
+    std::uint64_t needed_bytes = 0;
+    if (!checked_mul(static_cast<std::uint64_t>(rows), 4U, needed_bytes) || values.size() < needed_bytes ||
+        !fits_size_t(static_cast<std::uint64_t>(rows))) {
+        error = "Arrow IPC values buffer is shorter than its row count";
+        return false;
+    }
+    out_values.resize(static_cast<std::size_t>(rows));
+    for (std::int64_t i = 0; i < rows; ++i) {
+        std::uint32_t v = 0;
+        std::memcpy(&v, values.data() + static_cast<std::size_t>(i) * 4U, sizeof(v));
+        out_values[static_cast<std::size_t>(i)] = v;
+    }
+    return true;
+}
+
 }  // namespace
 
 bool parse_arrow_ipc_uint32_column(const std::vector<std::uint8_t>& bytes,
@@ -246,424 +456,285 @@ bool parse_arrow_ipc_uint32_column(const std::vector<std::uint8_t>& bytes,
         error = "deletion file is not an Arrow IPC file";
         return false;
     }
-
-    // The magic is followed by zero padding to the writer's alignment -- pyarrow and arrow-rs pad to
-    // 64, not the 8 the format minimally requires -- so the first message is not at a fixed offset.
-    // Skip forward over ZEROS only (never arbitrary bytes) to the first continuation marker.
     std::size_t pos = sizeof(kMagic);
+    if (!skip_to_first_message(bytes, pos, error)) {
+        return false;
+    }
     while (pos + 8U <= bytes.size()) {
-        std::uint32_t peek = 0;
-        if (!read_u32(bytes, pos, peek) || peek == kIpcContinuation) {
+        IpcMessage m;
+        const auto step = read_ipc_message(bytes, pos, m, error);
+        if (step == IpcStep::kError) {
+            return false;
+        }
+        if (step == IpcStep::kEnd) {
             break;
         }
-        if (peek != 0U) {
-            error = "unexpected bytes between the Arrow IPC magic and its first message";
-            return false;
-        }
-        pos += 8U;
-    }
-
-    while (pos + 8U <= bytes.size()) {
-        std::uint32_t continuation = 0;
-        if (!read_u32(bytes, pos, continuation)) {
-            error = "truncated Arrow IPC message";
-            return false;
-        }
-        if (continuation != kIpcContinuation) {
-            break;  // the footer, or end of the message stream
-        }
-        std::uint32_t metadata_len = 0;
-        if (!read_u32(bytes, pos + 4U, metadata_len)) {
-            error = "truncated Arrow IPC message header";
-            return false;
-        }
-        if (metadata_len == 0U) {
-            break;  // end-of-stream marker
-        }
-        const std::size_t metadata_at = pos + 8U;
-        if (metadata_len > bytes.size() - metadata_at) {
-            error = "Arrow IPC message header runs past the file";
-            return false;
-        }
-
-        std::size_t message = 0;
-        if (!flatbuffer_indirect(bytes, metadata_at, message)) {
-            error = "malformed Arrow IPC message";
-            return false;
-        }
-        // Message: version(0), header_type(1), header(2), bodyLength(3).
-        std::size_t header_type_at = 0;
-        if (!flatbuffer_field(bytes, message, 1U, header_type_at)) {
-            error = "malformed Arrow IPC message header";
-            return false;
-        }
-        std::uint8_t header_type = 0;
-        if (!flatbuffer_byte(bytes, header_type_at, 0U, header_type)) {
-            error = "malformed Arrow IPC message header";
-            return false;
-        }
-
-        std::size_t body_length_at = 0;
-        std::int64_t body_length = 0;
-        if (!flatbuffer_field(bytes, message, 3U, body_length_at)) {
-            error = "malformed Arrow IPC body length";
-            return false;
-        }
-        if (body_length_at != 0U && !read_i64(bytes, body_length_at, body_length)) {
-            error = "malformed Arrow IPC body length";
-            return false;
-        }
-        if (body_length < 0) {
-            error = "negative Arrow IPC body length";
-            return false;
-        }
-
-        const std::size_t padded_metadata =
-            (metadata_at + metadata_len + kArrowIpcAlignment - 1U) & ~(kArrowIpcAlignment - 1U);
-        if (padded_metadata > bytes.size() ||
-            static_cast<std::uint64_t>(body_length) > bytes.size() - padded_metadata) {
-            error = "Arrow IPC message body runs past the file";
-            return false;
-        }
-
         // MessageHeader: 1 = Schema, 3 = RecordBatch. Anything else (dictionaries, tensors) is not
         // something Lance writes here.
-        if (header_type == 3U) {
-            std::size_t record_batch = 0;
-            std::size_t header_at = 0;
-            if (!flatbuffer_field(bytes, message, 2U, header_at) || header_at == 0U ||
-                !flatbuffer_indirect(bytes, header_at, record_batch)) {
-                error = "malformed Arrow IPC record batch";
-                return false;
-            }
-
-            // RecordBatch: length(0), nodes(1), buffers(2), compression(3).
-            std::size_t length_at = 0;
-            std::int64_t rows = 0;
-            // An absent length is the flatbuffer default, 0: how a zero-row batch is written.
-            if (!flatbuffer_field(bytes, record_batch, 0U, length_at) ||
-                (length_at != 0U && !read_i64(bytes, length_at, rows)) || rows < 0) {
-                error = "malformed Arrow IPC record batch length";
-                return false;
-            }
-
-            bool compressed = false;
-            std::size_t compression_at = 0;
-            if (!flatbuffer_field(bytes, record_batch, 3U, compression_at)) {
-                error = "malformed Arrow IPC compression";
-                return false;
-            }
-            if (compression_at != 0U) {
-                std::size_t compression = 0;
-                if (!flatbuffer_indirect(bytes, compression_at, compression)) {
-                    error = "malformed Arrow IPC compression";
-                    return false;
-                }
-                std::size_t codec_at = 0;
-                if (!flatbuffer_field(bytes, compression, 0U, codec_at)) {
-                    error = "malformed Arrow IPC compression codec";
-                    return false;
-                }
-                std::uint8_t codec_byte = 0;
-                if (!flatbuffer_byte(bytes, codec_at, 0U, codec_byte)) {
-                    error = "malformed Arrow IPC compression codec";
-                    return false;
-                }
-                const auto codec = static_cast<std::int8_t>(codec_byte);
-                if (codec != kCompressionZstd) {
-                    error = "deletion file uses an Arrow IPC compression codec nanolance does not read";
-                    return false;
-                }
-                compressed = true;
-            }
-
-            std::size_t buffers_at = 0;
-            if (!flatbuffer_field(bytes, record_batch, 2U, buffers_at) || buffers_at == 0U) {
-                error = "Arrow IPC record batch has no buffers";
-                return false;
-            }
-            std::size_t buffers = 0;
-            if (!flatbuffer_indirect(bytes, buffers_at, buffers)) {
-                error = "malformed Arrow IPC buffer vector";
-                return false;
-            }
-            std::uint32_t buffer_count = 0;
-            if (!read_u32(bytes, buffers, buffer_count) || buffer_count < 2U) {
-                // validity + values for one column; Lance writes the column non-null, but Arrow still
-                // reserves the validity slot.
-                error = "Arrow IPC record batch does not look like one uint32 column";
-                return false;
-            }
-
-            // Buffer is an inline struct {int64 offset, int64 length}; the values buffer is index 1.
-            const std::size_t values_entry = buffers + 4U + 16U;
-            std::int64_t values_offset = 0;
-            std::int64_t values_length = 0;
-            if (!read_i64(bytes, values_entry, values_offset) ||
-                !read_i64(bytes, values_entry + 8U, values_length) || values_offset < 0 || values_length < 0) {
-                error = "malformed Arrow IPC values buffer descriptor";
-                return false;
-            }
-
-            const std::vector<std::uint8_t> body(
-                bytes.begin() + static_cast<std::ptrdiff_t>(padded_metadata),
-                bytes.begin() + static_cast<std::ptrdiff_t>(padded_metadata + static_cast<std::size_t>(body_length)));
-            std::vector<std::uint8_t> values;
-            // Four bytes per uint32 offset: the cap on values IS the cap on this buffer.
-            const std::uint64_t value_budget =
-                max_values != 0U ? max_values
-                                 : default_read_limits().max_uncompressed_bytes / sizeof(std::uint32_t);
-            std::uint64_t budget_bytes = 0;
-            if (!checked_mul(value_budget, sizeof(std::uint32_t), budget_bytes)) {
-                error = "deletion file value budget overflows";
-                return false;
-            }
-            if (!materialize_ipc_buffer(body, static_cast<std::size_t>(values_offset),
-                                        static_cast<std::size_t>(values_length), compressed,
-                                        budget_bytes, values, error)) {
-                return false;
-            }
-            // `rows` is an int64 straight off the wire. It is already known non-negative, but
-            // `rows * 4` OVERFLOWS uint64 once rows exceeds 2^62 -- the product wraps to something
-            // small, the comparison below passes, and the resize then throws std::length_error out of
-            // a function whose contract is to return false. An uncaught exception from a malformed
-            // file is a crash, not a refusal. fuzz_deletion_vector found this after the allocation
-            // limits above stopped hiding it.
-            std::uint64_t needed_bytes = 0;
-            if (!checked_mul(static_cast<std::uint64_t>(rows), 4U, needed_bytes) ||
-                values.size() < needed_bytes || !fits_size_t(static_cast<std::uint64_t>(rows))) {
-                error = "Arrow IPC values buffer is shorter than its row count";
-                return false;
-            }
-            out_values.resize(static_cast<std::size_t>(rows));
-            for (std::int64_t i = 0; i < rows; ++i) {
-                std::uint32_t v = 0;
-                std::memcpy(&v, values.data() + static_cast<std::size_t>(i) * 4U, sizeof(v));
-                out_values[static_cast<std::size_t>(i)] = v;
-            }
-            return true;
+        if (m.header_type == 3U) {
+            return read_ipc_record_batch(bytes, m, out_values, error, max_values);
         }
-
-        pos = padded_metadata + static_cast<std::size_t>(body_length);
+        pos = m.padded_metadata + static_cast<std::size_t>(m.body_length);
     }
-
     error = "Arrow IPC file holds no record batch";
     return false;
 }
+
+namespace {
+
+/// A portable roaring bitmap (the deletion file of a large delete), read container by container.
+class RoaringReader {
+public:
+    RoaringReader(const std::vector<std::uint8_t>& bytes, std::vector<std::uint32_t>& out, std::string& error,
+                  std::uint64_t max_values)
+        : bytes_(bytes), out_(out), error_(error),
+          // This format amplifies violently: a run container is FOUR bytes on disk and can emit 65,536
+          // values, and there can be 65,536 containers -- about 640 KiB of input for 16 GiB of output.
+          // The `num_deleted_rows` cross-check at the end of read_deletion_vector catches a bad file,
+          // but only after the allocation it was supposed to prevent; a budget is only a budget if it
+          // is checked before each expansion. Found by fuzz_deletion_vector, which reached 614 MiB of
+          // RSS on inputs under 8 KiB.
+          budget_(max_values != 0U ? max_values
+                                   : default_read_limits().max_uncompressed_bytes / sizeof(std::uint32_t)) {}
+
+    bool run() {
+        if (!read_header() || !read_descriptors() || !skip_offsets() || !check_declared_total()) {
+            return false;
+        }
+        for (std::uint32_t i = 0; i < container_count_; ++i) {
+            if (!read_container(i)) {
+                return false;
+            }
+        }
+        // Containers are stored in key order and values within them are sorted, so this is already
+        // sorted -- but the file is untrusted, and the caller relies on the ordering.
+        std::sort(out_.begin(), out_.end());
+        out_.erase(std::unique(out_.begin(), out_.end()), out_.end());
+        return true;
+    }
+
+private:
+    // Portable roaring serialization. Two cookies exist: SERIAL_COOKIE carries the container count in
+    // its high half and is followed by a run-container bitmap; SERIAL_COOKIE_NO_RUNCONTAINER is
+    // followed by a u32 count and never has run containers.
+    static constexpr std::uint32_t kCookieWithRuns = 12347U;
+    static constexpr std::uint32_t kCookieNoRuns = 12346U;
+    static constexpr std::uint32_t kNoOffsetThreshold = 4U;
+    static constexpr std::size_t kBitmapContainerBytes = 8192U;
+    static constexpr const char* kOverBudget = "deletion bitmap expands past the read budget";
+
+    struct Descriptor {
+        std::uint16_t key = 0;
+        std::uint32_t cardinality = 0;
+    };
+
+    bool fail(std::string message) {
+        error_ = std::move(message);
+        return false;
+    }
+
+    bool within_budget(std::uint64_t extra) const {
+        return static_cast<std::uint64_t>(out_.size()) + extra <= budget_;
+    }
+
+    /// The cookie, the container count and (for the run cookie) the run-container flags.
+    bool read_header() {
+        std::uint32_t cookie = 0;
+        if (!read_u32(bytes_, 0, cookie)) {
+            return fail("deletion bitmap is truncated");
+        }
+        pos_ = 4U;
+        has_runs_ = (cookie & 0xFFFFU) == kCookieWithRuns;
+        if (has_runs_) {
+            container_count_ = ((cookie >> 16U) & 0xFFFFU) + 1U;
+            const std::size_t flag_bytes = (container_count_ + 7U) / 8U;
+            if (pos_ + flag_bytes > bytes_.size()) {
+                return fail("deletion bitmap run header is truncated");
+            }
+            run_flags_.assign(bytes_.begin() + static_cast<std::ptrdiff_t>(pos_),
+                              bytes_.begin() + static_cast<std::ptrdiff_t>(pos_ + flag_bytes));
+            pos_ += flag_bytes;
+        } else if (cookie == kCookieNoRuns) {
+            if (!read_u32(bytes_, pos_, container_count_)) {
+                return fail("deletion bitmap is truncated");
+            }
+            pos_ += 4U;
+        } else {
+            return fail("deletion bitmap has an unrecognized cookie");
+        }
+        // A fragment cannot have more deleted rows than u32 can address, so the container count is
+        // bounded by 65536 (one per high-16 key) regardless of what the header claims.
+        if (container_count_ > 65536U) {
+            return fail("deletion bitmap declares an implausible container count");
+        }
+        return true;
+    }
+
+    bool read_descriptors() {
+        descriptors_.resize(container_count_);
+        for (std::uint32_t i = 0; i < container_count_; ++i) {
+            std::uint16_t key = 0;
+            std::uint16_t cardinality_minus_one = 0;
+            if (!read_u16(bytes_, pos_, key) || !read_u16(bytes_, pos_ + 2U, cardinality_minus_one)) {
+                return fail("deletion bitmap descriptor header is truncated");
+            }
+            descriptors_[i].key = key;
+            descriptors_[i].cardinality = static_cast<std::uint32_t>(cardinality_minus_one) + 1U;
+            pos_ += 4U;
+        }
+        return true;
+    }
+
+    /// The offset header is present for the no-run cookie always, and for the run cookie only once
+    /// there are enough containers to be worth indexing. Containers follow in order either way, so it
+    /// is skipped rather than used.
+    bool skip_offsets() {
+        if (!has_runs_ || container_count_ >= kNoOffsetThreshold) {
+            const std::size_t offset_bytes = static_cast<std::size_t>(container_count_) * 4U;
+            if (offset_bytes > bytes_.size() - std::min(pos_, bytes_.size())) {
+                return fail("deletion bitmap offset header is truncated");
+            }
+            pos_ += offset_bytes;
+        }
+        return true;
+    }
+
+    /// The descriptive header already states every container's cardinality, so the total is known
+    /// before a single value is materialized -- check it once, here, instead of discovering it by
+    /// growing into it. Each container costs four header bytes, so this total is backed by real input
+    /// rather than by a number the file made up.
+    bool check_declared_total() {
+        std::uint64_t declared_total = 0;
+        for (const auto& descriptor : descriptors_) {
+            declared_total += descriptor.cardinality;
+        }
+        if (declared_total > budget_) {
+            return fail(kOverBudget);
+        }
+        // Reserve a working amount, NOT the declared total. `declared_total` is a number the file
+        // chose; passing the budget check above proves it is allowed, not that it is real, and
+        // reserving it hands a small file a huge allocation directly -- fuzz_deletion_vector caught
+        // exactly that as a 4 GiB malloc from an input of a few kilobytes, introduced by an earlier
+        // version of this very check. Growth past this point is paid for one container at a time, and
+        // every container is measured against the budget before it expands.
+        constexpr std::uint64_t kReserveCap = 1U << 20U;  // 1M offsets = 4 MiB, past any real deletion file
+        out_.reserve(static_cast<std::size_t>(std::min(declared_total, kReserveCap)));
+        return true;
+    }
+
+    bool read_container(std::uint32_t i) {
+        const std::uint32_t base = static_cast<std::uint32_t>(descriptors_[i].key) << 16U;
+        const bool is_run = has_runs_ && (run_flags_[i / 8U] & static_cast<std::uint8_t>(1U << (i % 8U))) != 0U;
+        if (is_run) {
+            return read_run_container(base, descriptors_[i].cardinality);
+        }
+        if (descriptors_[i].cardinality > 4096U) {
+            return read_bitmap_container(base, descriptors_[i].cardinality);
+        }
+        return read_array_container(base, descriptors_[i].cardinality);
+    }
+
+    bool read_run_container(std::uint32_t base, std::uint32_t cardinality) {
+        std::uint16_t run_count = 0;
+        if (!read_u16(bytes_, pos_, run_count)) {
+            return fail("deletion bitmap run container is truncated");
+        }
+        pos_ += 2U;
+        const std::size_t container_start = out_.size();
+        for (std::uint16_t r = 0; r < run_count; ++r) {
+            std::uint16_t start = 0;
+            std::uint16_t length_minus_one = 0;
+            if (!read_u16(bytes_, pos_, start) || !read_u16(bytes_, pos_ + 2U, length_minus_one)) {
+                return fail("deletion bitmap run container is truncated");
+            }
+            pos_ += 4U;
+            if (!within_budget(static_cast<std::uint64_t>(length_minus_one) + 1U)) {
+                return fail(kOverBudget);
+            }
+            for (std::uint32_t v = start; v <= static_cast<std::uint32_t>(start) + length_minus_one; ++v) {
+                out_.push_back(base | v);
+            }
+        }
+        // Same invariant the bitmap container is held to: a container must produce exactly the number
+        // of values its own header declared. Without this a run container could claim a cardinality of
+        // 1 in the header -- passing the up-front budget -- and then expand 65,536 values per run.
+        const std::uint64_t produced = out_.size() - container_start;
+        if (produced != cardinality) {
+            return fail("deletion bitmap run container holds " + std::to_string(produced) +
+                        " values but its header declares " + std::to_string(cardinality));
+        }
+        return true;
+    }
+
+    /// A bitmap container: a fixed 8192-byte bitset, one bit per value in the 16-bit key space.
+    bool read_bitmap_container(std::uint32_t base, std::uint32_t cardinality) {
+        if (pos_ + kBitmapContainerBytes > bytes_.size()) {
+            return fail("deletion bitmap container is truncated");
+        }
+        // Count the bits before expanding them. The descriptive header already states this container's
+        // cardinality, and for a bitmap container that IS its popcount, so a disagreement means the
+        // file is inconsistent with itself -- worth refusing on its own, and it is what makes the
+        // budget check below exact rather than a guess at the container's 65,536-value maximum (which
+        // would reject an honest file whose budget is its real, much smaller, deleted-row count).
+        std::uint32_t set_bits = 0;
+        for (std::size_t b = 0; b < kBitmapContainerBytes; ++b) {
+            set_bits += static_cast<std::uint32_t>(std::popcount(bytes_[pos_ + b]));
+        }
+        if (set_bits != cardinality) {
+            return fail("deletion bitmap container holds " + std::to_string(set_bits) +
+                        " values but its header declares " + std::to_string(cardinality));
+        }
+        if (!within_budget(set_bits)) {
+            return fail(kOverBudget);
+        }
+        for (std::uint32_t bit = 0; bit < 65536U; ++bit) {
+            if ((bytes_[pos_ + (bit / 8U)] & static_cast<std::uint8_t>(1U << (bit % 8U))) != 0U) {
+                out_.push_back(base | bit);
+            }
+        }
+        pos_ += kBitmapContainerBytes;
+        return true;
+    }
+
+    /// An array container: the values themselves, as sorted u16.
+    bool read_array_container(std::uint32_t base, std::uint32_t cardinality) {
+        const std::size_t needed = static_cast<std::size_t>(cardinality) * 2U;
+        if (pos_ + needed > bytes_.size()) {
+            return fail("deletion bitmap array container is truncated");
+        }
+        if (!within_budget(cardinality)) {
+            return fail(kOverBudget);
+        }
+        for (std::uint32_t v = 0; v < cardinality; ++v) {
+            std::uint16_t value = 0;
+            if (!read_u16(bytes_, pos_ + static_cast<std::size_t>(v) * 2U, value)) {
+                return fail("deletion bitmap array container is truncated");
+            }
+            out_.push_back(base | value);
+        }
+        pos_ += needed;
+        return true;
+    }
+
+    const std::vector<std::uint8_t>& bytes_;
+    std::vector<std::uint32_t>& out_;
+    std::string& error_;
+    const std::uint64_t budget_;
+    std::size_t pos_ = 0;
+    std::uint32_t container_count_ = 0;
+    bool has_runs_ = false;
+    std::vector<std::uint8_t> run_flags_;
+    std::vector<Descriptor> descriptors_;
+};
+
+}  // namespace
 
 bool parse_roaring_bitmap(const std::vector<std::uint8_t>& bytes,
                           std::vector<std::uint32_t>& out_sorted_values, std::string& error,
                           std::uint64_t max_values) {
     out_sorted_values.clear();
     error.clear();
-
-    // Portable roaring serialization. Two cookies exist: SERIAL_COOKIE carries the container count in
-    // its high half and is followed by a run-container bitmap; SERIAL_COOKIE_NO_RUNCONTAINER is
-    // followed by a u32 count and never has run containers.
-    constexpr std::uint32_t kCookieWithRuns = 12347U;
-    constexpr std::uint32_t kCookieNoRuns = 12346U;
-    constexpr std::uint32_t kNoOffsetThreshold = 4U;
-    constexpr std::size_t kBitmapContainerBytes = 8192U;
-
-    std::uint32_t cookie = 0;
-    if (!read_u32(bytes, 0, cookie)) {
-        error = "deletion bitmap is truncated";
-        return false;
-    }
-    std::size_t pos = 4U;
-    std::uint32_t container_count = 0;
-    std::vector<std::uint8_t> run_flags;
-    const bool has_runs = (cookie & 0xFFFFU) == kCookieWithRuns;
-    if (has_runs) {
-        container_count = ((cookie >> 16U) & 0xFFFFU) + 1U;
-        const std::size_t flag_bytes = (container_count + 7U) / 8U;
-        if (pos + flag_bytes > bytes.size()) {
-            error = "deletion bitmap run header is truncated";
-            return false;
-        }
-        run_flags.assign(bytes.begin() + static_cast<std::ptrdiff_t>(pos),
-                         bytes.begin() + static_cast<std::ptrdiff_t>(pos + flag_bytes));
-        pos += flag_bytes;
-    } else if (cookie == kCookieNoRuns) {
-        if (!read_u32(bytes, pos, container_count)) {
-            error = "deletion bitmap is truncated";
-            return false;
-        }
-        pos += 4U;
-    } else {
-        error = "deletion bitmap has an unrecognized cookie";
-        return false;
-    }
-
-    // A fragment cannot have more deleted rows than u32 can address, so the container count is
-    // bounded by 65536 (one per high-16 key) regardless of what the header claims.
-    if (container_count > 65536U) {
-        error = "deletion bitmap declares an implausible container count";
-        return false;
-    }
-
-    struct Descriptor {
-        std::uint16_t key = 0;
-        std::uint32_t cardinality = 0;
-    };
-    std::vector<Descriptor> descriptors(container_count);
-    for (std::uint32_t i = 0; i < container_count; ++i) {
-        std::uint16_t key = 0;
-        std::uint16_t cardinality_minus_one = 0;
-        if (!read_u16(bytes, pos, key) || !read_u16(bytes, pos + 2U, cardinality_minus_one)) {
-            error = "deletion bitmap descriptor header is truncated";
-            return false;
-        }
-        descriptors[i].key = key;
-        descriptors[i].cardinality = static_cast<std::uint32_t>(cardinality_minus_one) + 1U;
-        pos += 4U;
-    }
-
-    // The offset header is present for the no-run cookie always, and for the run cookie only once
-    // there are enough containers to be worth indexing. Containers follow in order either way, so it
-    // is skipped rather than used.
-    if (!has_runs || container_count >= kNoOffsetThreshold) {
-        const std::size_t offset_bytes = static_cast<std::size_t>(container_count) * 4U;
-        if (offset_bytes > bytes.size() - std::min(pos, bytes.size())) {
-            error = "deletion bitmap offset header is truncated";
-            return false;
-        }
-        pos += offset_bytes;
-    }
-
-    // This format amplifies violently: a run container is FOUR bytes on disk and can emit 65,536
-    // values, and there can be 65,536 containers -- about 640 KiB of input for 16 GiB of output. The
-    // `num_deleted_rows` cross-check at the end of read_deletion_vector catches a bad file, but only
-    // after the allocation it was supposed to prevent; a budget is only a budget if it is checked
-    // before each expansion. Found by fuzz_deletion_vector, which reached 614 MiB of RSS on inputs
-    // under 8 KiB.
-    const std::uint64_t budget =
-        max_values != 0U ? max_values
-                         : default_read_limits().max_uncompressed_bytes / sizeof(std::uint32_t);
-    const auto within_budget = [&](std::uint64_t extra) {
-        return static_cast<std::uint64_t>(out_sorted_values.size()) + extra <= budget;
-    };
-    const char* const kOverBudget = "deletion bitmap expands past the read budget";
-
-    // The descriptive header already states every container's cardinality, so the total is known
-    // before a single value is materialized -- check it once, here, instead of discovering it by
-    // growing into it. Each container costs four header bytes, so this total is backed by real input
-    // rather than by a number the file made up.
-    std::uint64_t declared_total = 0;
-    for (const auto& descriptor : descriptors) {
-        declared_total += descriptor.cardinality;
-    }
-    if (declared_total > budget) {
-        error = kOverBudget;
-        return false;
-    }
-    // Reserve a working amount, NOT the declared total. `declared_total` is a number the file chose;
-    // passing the budget check above proves it is allowed, not that it is real, and reserving it
-    // hands a small file a huge allocation directly -- fuzz_deletion_vector caught exactly that as a
-    // 4 GiB malloc from an input of a few kilobytes, introduced by an earlier version of this very
-    // check. Growth past this point is paid for one container at a time, and every container is
-    // measured against the budget before it expands.
-    constexpr std::uint64_t kReserveCap = 1U << 20U;  // 1M offsets = 4 MiB, past any real deletion file
-    out_sorted_values.reserve(static_cast<std::size_t>(std::min(declared_total, kReserveCap)));
-
-    for (std::uint32_t i = 0; i < container_count; ++i) {
-        const std::uint32_t base = static_cast<std::uint32_t>(descriptors[i].key) << 16U;
-        const bool is_run =
-            has_runs && (run_flags[i / 8U] & static_cast<std::uint8_t>(1U << (i % 8U))) != 0U;
-        if (is_run) {
-            std::uint16_t run_count = 0;
-            if (!read_u16(bytes, pos, run_count)) {
-                error = "deletion bitmap run container is truncated";
-                return false;
-            }
-            pos += 2U;
-            const std::size_t container_start = out_sorted_values.size();
-            for (std::uint16_t r = 0; r < run_count; ++r) {
-                std::uint16_t start = 0;
-                std::uint16_t length_minus_one = 0;
-                if (!read_u16(bytes, pos, start) || !read_u16(bytes, pos + 2U, length_minus_one)) {
-                    error = "deletion bitmap run container is truncated";
-                    return false;
-                }
-                pos += 4U;
-                if (!within_budget(static_cast<std::uint64_t>(length_minus_one) + 1U)) {
-                    error = kOverBudget;
-                    return false;
-                }
-                for (std::uint32_t v = start; v <= static_cast<std::uint32_t>(start) + length_minus_one; ++v) {
-                    out_sorted_values.push_back(base | v);
-                }
-            }
-            // Same invariant the bitmap container is held to: a container must produce exactly the
-            // number of values its own header declared. Without this a run container could claim a
-            // cardinality of 1 in the header -- passing the up-front budget -- and then expand 65,536
-            // values per run.
-            const std::uint64_t produced = out_sorted_values.size() - container_start;
-            if (produced != descriptors[i].cardinality) {
-                error = "deletion bitmap run container holds " + std::to_string(produced) +
-                        " values but its header declares " + std::to_string(descriptors[i].cardinality);
-                return false;
-            }
-        } else if (descriptors[i].cardinality > 4096U) {
-            // Bitmap container: a fixed 8192-byte bitset, one bit per value in the 16-bit key space.
-            if (pos + kBitmapContainerBytes > bytes.size()) {
-                error = "deletion bitmap container is truncated";
-                return false;
-            }
-            // Count the bits before expanding them. The descriptive header already states this
-            // container's cardinality, and for a bitmap container that IS its popcount, so a
-            // disagreement means the file is inconsistent with itself -- worth refusing on its own,
-            // and it is what makes the budget check below exact rather than a guess at the
-            // container's 65,536-value maximum (which would reject an honest file whose budget is
-            // its real, much smaller, deleted-row count).
-            std::uint32_t set_bits = 0;
-            for (std::size_t b = 0; b < kBitmapContainerBytes; ++b) {
-                set_bits += static_cast<std::uint32_t>(std::popcount(bytes[pos + b]));
-            }
-            if (set_bits != descriptors[i].cardinality) {
-                error = "deletion bitmap container holds " + std::to_string(set_bits) +
-                        " values but its header declares " + std::to_string(descriptors[i].cardinality);
-                return false;
-            }
-            if (!within_budget(set_bits)) {
-                error = kOverBudget;
-                return false;
-            }
-            for (std::uint32_t bit = 0; bit < 65536U; ++bit) {
-                if ((bytes[pos + (bit / 8U)] & static_cast<std::uint8_t>(1U << (bit % 8U))) != 0U) {
-                    out_sorted_values.push_back(base | bit);
-                }
-            }
-            pos += kBitmapContainerBytes;
-        } else {
-            // Array container: the values themselves, as sorted u16.
-            const std::size_t needed = static_cast<std::size_t>(descriptors[i].cardinality) * 2U;
-            if (pos + needed > bytes.size()) {
-                error = "deletion bitmap array container is truncated";
-                return false;
-            }
-            if (!within_budget(descriptors[i].cardinality)) {
-                error = kOverBudget;
-                return false;
-            }
-            for (std::uint32_t v = 0; v < descriptors[i].cardinality; ++v) {
-                std::uint16_t value = 0;
-                if (!read_u16(bytes, pos + static_cast<std::size_t>(v) * 2U, value)) {
-                    error = "deletion bitmap array container is truncated";
-                    return false;
-                }
-                out_sorted_values.push_back(base | value);
-            }
-            pos += needed;
-        }
-    }
-
-    // Containers are stored in key order and values within them are sorted, so this is already
-    // sorted -- but the file is untrusted, and the caller relies on the ordering.
-    std::sort(out_sorted_values.begin(), out_sorted_values.end());
-    out_sorted_values.erase(std::unique(out_sorted_values.begin(), out_sorted_values.end()),
-                            out_sorted_values.end());
-    return true;
+    return RoaringReader(bytes, out_sorted_values, error, max_values).run();
 }
 
 bool read_deletion_vector(const std::filesystem::path& deletions_dir, std::uint64_t fragment_id,
