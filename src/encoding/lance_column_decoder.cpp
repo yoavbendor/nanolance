@@ -3421,257 +3421,338 @@ bool decode_variable_column(const EncodingsIo& io, const pb::Field& on_disk_fiel
     return true;
 }
 
-/// Decodes a fixed-width column, flat or bit-packed (the path every other plan falls back to).
-/// One branch of decode_column_impl, which has already bounded the row count.
-bool decode_fixed_width_column(const EncodingsIo& io, const pb::Field& on_disk_field,
-                               const pb::ColumnMetadata& column_metadata, ColumnValues& out, std::string& error,
-                               const ColumnEncodingPlan& encoding_plan, std::uint64_t declared_rows) {
-    out.kind = ColumnValues::Kind::FixedWidth;
-    std::string internal_type = on_disk_field.logical_type;
-    if (internal_type == "string") {
-        internal_type = "utf8";
+/// Decodes a fixed-width column, flat or bit-packed (the path every other plan falls back to): each page
+/// planned from its own descriptor, its mini-block chunks unframed and their buffers put in place, then per
+/// chunk its definition levels, its values and (for a fixed_size_list) its elements' validity.
+class FixedWidthDecode {
+public:
+    FixedWidthDecode(const EncodingsIo& io, const pb::Field& on_disk_field, const pb::ColumnMetadata& column_metadata,
+                     ColumnValues& out, std::string& error, const ColumnEncodingPlan& encoding_plan,
+                     std::uint64_t declared_rows)
+        : io_(io), field_(on_disk_field), column_(column_metadata), out_(out), error_(error), plan_(encoding_plan),
+          declared_rows_(declared_rows) {}
+
+    bool run() {
+        out_.kind = ColumnValues::Kind::FixedWidth;
+        std::string internal_type = field_.logical_type;
+        if (internal_type == "string") {
+            internal_type = "utf8";
+        }
+        bytes_per_value_ = lance_logical_type_value_bytes(internal_type);
+        // Reserve the whole column upfront: bitpack::decode_block() (and the plain-copy branch below) grow
+        // out.fixed one FastLanes chunk (<=1024 values) at a time via insert(), so without this a column of
+        // many chunks reallocates and re-copies everything already written on almost every chunk.
+        std::uint64_t reserve_bytes = 0;
+        if (checked_mul(declared_rows_, static_cast<std::uint64_t>(bytes_per_value_), reserve_bytes) &&
+            fits_size_t(reserve_bytes)) {
+            reserve_capped(out_.fixed, reserve_bytes);
+        }
+        if (!find_levels()) {
+            return false;
+        }
+        for (std::size_t page_index = 0; page_index < column_.pages.size(); ++page_index) {
+            if (!decode_page(page_index)) {
+                return false;
+            }
+        }
+        if (any_levels_ && validity_rows_ != declared_rows_) {
+            error_ = "definition levels cover " + std::to_string(validity_rows_) + " rows but the column has " +
+                     std::to_string(declared_rows_);
+            return false;
+        }
+        return true;
     }
-    const auto bytes_per_value = lance_logical_type_value_bytes(internal_type);
-    // Reserve the whole column upfront: bitpack::decode_block() (and the plain-copy branch below) grow
-    // out.fixed one FastLanes chunk (<=1024 values) at a time via insert(), so without this a column of
-    // many chunks reallocates and re-copies everything already written on almost every chunk.
-    std::uint64_t reserve_bytes = 0;
-    if (checked_mul(declared_rows, static_cast<std::uint64_t>(bytes_per_value), reserve_bytes) &&
-        fits_size_t(reserve_bytes)) {
-        reserve_capped(out.fixed, reserve_bytes);
-    }
-    std::vector<std::uint8_t> control;
-    std::vector<std::uint8_t> payload;
-    Scratch<std::vector<miniblock::ChunkView>> chunks_scratch;
-    auto& chunks = chunks_scratch.get();
-    // Every page carries its own descriptor, and Rust Lance chooses per page: a float64 column
-    // bit-packs its full pages and writes the short last one Flat, and a page with no nulls in it
-    // carries no definition levels even when other pages do. Decoding every page with the first
-    // page's plan read Flat bytes as bit-packed ones ("invalid bit width") and refused level-less
-    // pages. So each later page is planned from its own descriptor (it must still be Flat or
-    // bit-packed), and a page without levels counts as all valid -- backfilled, if an earlier
-    // level-less page came before the first null.
-    const auto plan_page = [&](std::size_t page_index, ColumnEncodingPlan& later) -> const ColumnEncodingPlan* {
-        const auto& page = column_metadata.pages[page_index];
+
+private:
+    /// Every page carries its own descriptor, and Rust Lance chooses per page: a float64 column
+    /// bit-packs its full pages and writes the short last one Flat, and a page with no nulls in it
+    /// carries no definition levels even when other pages do. Decoding every page with the first
+    /// page's plan read Flat bytes as bit-packed ones ("invalid bit width") and refused level-less
+    /// pages. So each later page is planned from its own descriptor (it must still be Flat or
+    /// bit-packed), and a page without levels counts as all valid -- backfilled, if an earlier
+    /// level-less page came before the first null.
+    const ColumnEncodingPlan* plan_page(std::size_t page_index, ColumnEncodingPlan& later) {
+        const auto& page = column_.pages[page_index];
         if (page_index == 0U || page.encoding.empty()) {
-            return &encoding_plan;
+            return &plan_;
         }
         pb::ColumnMetadata one_page;
         one_page.pages.push_back(page);
         later = ColumnEncodingPlan{};
         if (!classify_from_descriptor(one_page, later)) {
-            return &encoding_plan;
+            return &plan_;
         }
         if (later.kind != ColumnEncodingKind::kFlat && later.kind != ColumnEncodingKind::kBitpack) {
-            error = "column '" + on_disk_field.name + "' page " + std::to_string(page_index) +
-                    " is neither flat nor bit-packed like the column's first page" +
-                    (later.unsupported_reason.empty() ? "" : ": " + later.unsupported_reason);
+            error_ = "column '" + field_.name + "' page " + std::to_string(page_index) +
+                     " is neither flat nor bit-packed like the column's first page" +
+                     (later.unsupported_reason.empty() ? "" : ": " + later.unsupported_reason);
             return nullptr;
         }
-        later.item_view = encoding_plan.item_view;
+        later.item_view = plan_.item_view;
         return &later;
-    };
-    bool any_levels = false;
-    {
+    }
+
+    /// Whether any page carries definition levels (then every page's rows get validity bits).
+    bool find_levels() {
         ColumnEncodingPlan scratch;
-        for (std::size_t i = 0; i < column_metadata.pages.size() && !any_levels; ++i) {
+        for (std::size_t i = 0; i < column_.pages.size() && !any_levels_; ++i) {
             const auto* plan = plan_page(i, scratch);
             if (plan == nullptr) {
                 return false;
             }
-            any_levels = plan->repdef != nullptr;
+            any_levels_ = plan->repdef != nullptr;
         }
+        return true;
     }
-    std::uint64_t validity_rows = 0;
-    std::uint64_t page_rows_before = 0;
-    std::vector<std::uint8_t> raw;  // one unframed chunk of a General-wrapped bit-packed value buffer
-    ColumnEncodingPlan later_page;
-    for (std::size_t page_index = 0; page_index < column_metadata.pages.size(); ++page_index) {
-        const auto& page = column_metadata.pages[page_index];
-        const auto* plan = plan_page(page_index, later_page);
-        if (plan == nullptr) {
+
+    /// fixed_size_list<bool>: a chunk's bits do not say how many rows it holds, so its row count comes from
+    /// the page's control words (a power of two for every chunk but the last).
+    bool count_bool_list_rows(const pb::ColumnPage& page) {
+        std::vector<std::uint64_t> rows_of;
+        if (!miniblock::decode_chunk_items(control_, plan_page_->chunk_shape.large_buffer_sizes, page.length, rows_of,
+                                           error_)) {
             return false;
         }
-        const bool bitpacked = plan->kind == ColumnEncodingKind::kBitpack;
-        const bool nullable = plan->repdef != nullptr;
-        if (!read_page_buffers(io, page, false, control, payload, error)) {
+        if (rows_of.size() != chunks_.size()) {
+            error_ = "fixed_size_list<bool> page has " + std::to_string(chunks_.size()) + " chunks and " +
+                     std::to_string(rows_of.size()) + " control words";
             return false;
         }
-        if (!miniblock::split_payload(payload, plan->chunk_shape, chunks, error) ||
-            !apply_item_view(*plan, chunks, error)) {
+        for (std::size_t i = 0; i < chunks_.size(); ++i) {
+            chunks_[i].items = rows_of[i];
+        }
+        return true;
+    }
+
+    bool decode_page(std::size_t page_index) {
+        const auto& page = column_.pages[page_index];
+        plan_page_ = plan_page(page_index, later_page_);
+        if (plan_page_ == nullptr) {
             return false;
         }
-        // fixed_size_list<bool>: a chunk's bits do not say how many rows it holds, so its row count comes from
-        // the page's control words (a power of two for every chunk but the last).
-        if (plan->fsl_bool && !nullable) {
-            std::vector<std::uint64_t> rows_of;
-            if (!miniblock::decode_chunk_items(control, plan->chunk_shape.large_buffer_sizes, page.length, rows_of,
-                                               error)) {
-                return false;
-            }
-            if (rows_of.size() != chunks.size()) {
-                error = "fixed_size_list<bool> page has " + std::to_string(chunks.size()) + " chunks and " +
-                        std::to_string(rows_of.size()) + " control words";
-                return false;
-            }
-            for (std::size_t i = 0; i < chunks.size(); ++i) {
-                chunks[i].items = rows_of[i];
-            }
+        bitpacked_ = plan_page_->kind == ColumnEncodingKind::kBitpack;
+        nullable_ = plan_page_->repdef != nullptr;
+        if (!read_page_buffers(io_, page, false, control_, payload_, error_)) {
+            return false;
         }
-        // How many values a chunk holds depends on how it is encoded, and the header only states it
-        // when the chunk carries definition levels:
-        //   * with definition levels, the header's count is authoritative;
-        //   * bit-packed chunks are one FastLanes block each (1024 values), the last one short;
-        //   * flat chunks are sized by bytes -- the writer fills them to a byte budget, not to a
-        //     value count, so a flat int64 chunk holds whatever fits.
+        if (!miniblock::split_payload(payload_, plan_page_->chunk_shape, chunks_, error_) ||
+            !apply_item_view(*plan_page_, chunks_, error_)) {
+            return false;
+        }
+        if (plan_page_->fsl_bool && !nullable_ && !count_bool_list_rows(page)) {
+            return false;
+        }
         std::uint64_t remaining = page.length;
-        for (auto& chunk : chunks) {
-            // General{ZSTD | LZ4, InlineBitpacking} (pylance's float64 zstd layout): each chunk's bit-packed block
-            // is framed by the codec. Unframe it, then decode the block as usual.
-            if (bitpacked && plan->value_scheme != page_layout::BufferScheme::kNone) {
-                const bool unframed = plan->value_scheme == page_layout::BufferScheme::kLz4
-                                          ? lz4_block::decompress_sized(chunk.values, raw, error)
-                                          : general::zstd_unframe(chunk.values, raw, error);
-                if (!unframed) {
-                    return false;
-                }
-                std::swap(chunk.values, raw);
-            }
-            if (encoding_plan.fsl_outer_items != 0U) {
-                // [outer validity][leaf validity][values] (W1a), each validity optional. Reordered to
-                // values = the last buffer, extra_buffers = {leaf validity, outer validity}, empty when absent.
-                const std::size_t outer_bits = encoding_plan.fsl_outer_validity ? 1U : 0U;
-                const std::size_t leaf_bits = encoding_plan.fsl_item_validity ? 1U : 0U;
-                if (chunk.extra_buffers.size() + 1U != 1U + outer_bits + leaf_bits) {
-                    error = "nested fixed_size_list chunk has the wrong number of buffers";
-                    return false;
-                }
-                std::vector<std::vector<std::uint8_t>> all;
-                all.push_back(std::move(chunk.values));
-                for (auto& buffer : chunk.extra_buffers) {
-                    all.push_back(std::move(buffer));
-                }
-                chunk.values = std::move(all.back());
-                chunk.extra_buffers.assign(2U, std::vector<std::uint8_t>{});
-                if (outer_bits != 0U) {
-                    chunk.extra_buffers[1] = std::move(all[0]);
-                }
-                if (leaf_bits != 0U) {
-                    chunk.extra_buffers[0] = std::move(all[outer_bits]);
-                }
-            } else if (encoding_plan.fsl_item_validity) {
-                // [element validity bits][values]: move the values into place and keep the bits.
-                if (chunk.extra_buffers.size() != 1U) {
-                    error = "fixed_size_list chunk with element validity does not carry two buffers";
-                    return false;
-                }
-                std::swap(chunk.values, chunk.extra_buffers[0]);
-            }
+        for (auto& chunk : chunks_) {
             std::uint32_t chunk_values = 0;
-            if (chunk.items != 0U) {
-                chunk_values = static_cast<std::uint32_t>(std::min<std::uint64_t>(chunk.items, UINT32_MAX));
-            } else if (nullable) {
-                chunk_values = chunk.repdef_values;
-            } else if (bitpacked) {
-                chunk_values = static_cast<std::uint32_t>(std::min<std::uint64_t>(remaining, 1024U));
-            } else {
-                if (bytes_per_value == 0U || chunk.values.size() % bytes_per_value != 0U) {
-                    error = "fixed-width page byte count mismatch";
-                    return false;
-                }
-                chunk_values = static_cast<std::uint32_t>(chunk.values.size() / bytes_per_value);
-            }
-            if (chunk_values == 0U || chunk_values > remaining) {
-                error = "miniblock chunk covers " + std::to_string(chunk_values) +
-                        " values with " + std::to_string(remaining) + " left in the page";
+            if (!prepare_chunk(chunk) || !count_chunk_values(chunk, remaining, chunk_values) ||
+                !append_chunk_validity(chunk, chunk_values) || !append_chunk_values(chunk, chunk_values) ||
+                !append_chunk_elements(chunk, page_rows_before_ + page.length - remaining, chunk_values)) {
                 return false;
-            }
-            if (nullable) {
-                if (chunk.repdef.empty() && !zero_width_levels(*plan->repdef)) {
-                    error = "column declares definition levels but a chunk carries none";
-                    return false;
-                }
-                if (!append_definition_levels(chunk.repdef, *plan->repdef, chunk.repdef_values,
-                                              validity_rows, out.validity, out.null_count, error)) {
-                    return false;
-                }
-                validity_rows += chunk.repdef_values;
-            } else if (any_levels) {
-                // A page with no nulls in a column that has some: its rows are all valid.
-                const auto end = validity_rows + chunk_values;
-                out.validity.resize(static_cast<std::size_t>((end + 7U) / 8U), 0U);
-                for (auto row = validity_rows; row < end; ++row) {
-                    out.validity[static_cast<std::size_t>(row >> 3U)] |= static_cast<std::uint8_t>(1U << (row & 7U));
-                }
-                validity_rows = end;
-            }
-            if (bitpacked) {
-                if (!bitpack::decode_block(chunk.values, chunk_values, bytes_per_value, out.fixed,
-                                                    error)) {
-                    return false;
-                }
-            } else if (plan->fsl_bool) {
-                const auto bits = static_cast<std::uint64_t>(chunk_values) * encoding_plan.fsl_items;
-                if (chunk.values.size() != static_cast<std::size_t>((bits + 7U) / 8U)) {
-                    error = "fixed_size_list<bool> chunk is " + std::to_string(chunk.values.size()) + " bytes for " +
-                            std::to_string(bits) + " elements";
-                    return false;
-                }
-                const auto base = out.fixed.size();
-                out.fixed.resize(base + static_cast<std::size_t>(bits));
-                boolpack::unpack_lsb_first(chunk.values.data(), static_cast<std::size_t>(bits), out.fixed.data() + base);
-            } else {
-                if (chunk.values.size() != static_cast<std::size_t>(chunk_values) * bytes_per_value) {
-                    error = "fixed-width page byte count mismatch";
-                    return false;
-                }
-                out.fixed.insert(out.fixed.end(), chunk.values.begin(), chunk.values.end());
-            }
-            if (encoding_plan.fsl_items != 0U) {
-                out.items_per_row = encoding_plan.fsl_items;
-                const auto first_item = (page_rows_before + page.length - remaining) * encoding_plan.fsl_items;
-                const auto items = static_cast<std::uint64_t>(chunk_values) * encoding_plan.fsl_items;
-                if (encoding_plan.fsl_item_validity) {
-                    const auto& bits = chunk.extra_buffers[0];
-                    if (bits.size() != static_cast<std::size_t>((items + 7U) / 8U)) {
-                        error = "fixed_size_list element validity is " + std::to_string(bits.size()) +
-                                " bytes for " + std::to_string(items) + " elements";
-                        return false;
-                    }
-                    append_item_validity(out, bits.data(), items, first_item);
-                } else {
-                    append_item_validity(out, nullptr, items, first_item);
-                }
-            }
-            if (encoding_plan.fsl_outer_items != 0U) {
-                // The outer list's element validity, one bit per inner list (W1a).
-                out.outer_items_per_row = encoding_plan.fsl_outer_items;
-                const auto first_outer = (page_rows_before + page.length - remaining) * encoding_plan.fsl_outer_items;
-                const auto outer = static_cast<std::uint64_t>(chunk_values) * encoding_plan.fsl_outer_items;
-                const auto& bits = chunk.extra_buffers[1];
-                if (encoding_plan.fsl_outer_validity && bits.size() < static_cast<std::size_t>((outer + 7U) / 8U)) {
-                    error = "nested fixed_size_list outer validity is " + std::to_string(bits.size()) + " bytes for " +
-                            std::to_string(outer) + " elements";
-                    return false;
-                }
-                append_element_bits(out.outer_item_validity, out.outer_item_null_count,
-                                     encoding_plan.fsl_outer_validity ? bits.data() : nullptr, outer, first_outer);
             }
             remaining -= chunk_values;
         }
         if (remaining != 0U) {
-            error = "miniblock page chunks cover " + std::to_string(page.length - remaining) +
-                    " of " + std::to_string(page.length) + " rows";
+            error_ = "miniblock page chunks cover " + std::to_string(page.length - remaining) + " of " +
+                     std::to_string(page.length) + " rows";
             return false;
         }
-        page_rows_before += page.length;
+        page_rows_before_ += page.length;
+        return true;
     }
-    if (any_levels && validity_rows != declared_rows) {
-        error = "definition levels cover " + std::to_string(validity_rows) + " rows but the column has " +
-                std::to_string(declared_rows);
-        return false;
+
+    /// The chunk's value buffer unframed, and a fixed_size_list's validity buffers moved out of the way.
+    bool prepare_chunk(miniblock::ChunkView& chunk) {
+        // General{ZSTD | LZ4, InlineBitpacking | Flat} (pylance's layout under lance-encoding:compression): each
+        // chunk's bit-packed block or flat values are framed by the codec. Unframe them, then decode as usual -- a
+        // flat chunk's value count then comes from its unframed size.
+        if (plan_page_->value_scheme != page_layout::BufferScheme::kNone) {
+            const bool unframed = plan_page_->value_scheme == page_layout::BufferScheme::kLz4
+                                      ? lz4_block::decompress_sized(chunk.values, raw_, error_)
+                                      : general::zstd_unframe(chunk.values, raw_, error_);
+            if (!unframed) {
+                return false;
+            }
+            std::swap(chunk.values, raw_);
+        }
+        if (plan_.fsl_outer_items != 0U) {
+            return reorder_nested_list_buffers(chunk);
+        }
+        if (plan_.fsl_item_validity) {
+            // [element validity bits][values]: move the values into place and keep the bits.
+            if (chunk.extra_buffers.size() != 1U) {
+                error_ = "fixed_size_list chunk with element validity does not carry two buffers";
+                return false;
+            }
+            std::swap(chunk.values, chunk.extra_buffers[0]);
+        }
+        return true;
     }
-    return true;
+
+    /// [outer validity][leaf validity][values] (W1a), each validity optional. Reordered to
+    /// values = the last buffer, extra_buffers = {leaf validity, outer validity}, empty when absent.
+    bool reorder_nested_list_buffers(miniblock::ChunkView& chunk) {
+        const std::size_t outer_bits = plan_.fsl_outer_validity ? 1U : 0U;
+        const std::size_t leaf_bits = plan_.fsl_item_validity ? 1U : 0U;
+        if (chunk.extra_buffers.size() + 1U != 1U + outer_bits + leaf_bits) {
+            error_ = "nested fixed_size_list chunk has the wrong number of buffers";
+            return false;
+        }
+        std::vector<std::vector<std::uint8_t>> all;
+        all.push_back(std::move(chunk.values));
+        for (auto& buffer : chunk.extra_buffers) {
+            all.push_back(std::move(buffer));
+        }
+        chunk.values = std::move(all.back());
+        chunk.extra_buffers.assign(2U, std::vector<std::uint8_t>{});
+        if (outer_bits != 0U) {
+            chunk.extra_buffers[1] = std::move(all[0]);
+        }
+        if (leaf_bits != 0U) {
+            chunk.extra_buffers[0] = std::move(all[outer_bits]);
+        }
+        return true;
+    }
+
+    /// How many values a chunk holds depends on how it is encoded, and the header only states it
+    /// when the chunk carries definition levels:
+    ///   * with definition levels, the header's count is authoritative;
+    ///   * bit-packed chunks are one FastLanes block each (1024 values), the last one short;
+    ///   * flat chunks are sized by bytes -- the writer fills them to a byte budget, not to a
+    ///     value count, so a flat int64 chunk holds whatever fits.
+    bool count_chunk_values(const miniblock::ChunkView& chunk, std::uint64_t remaining, std::uint32_t& chunk_values) {
+        if (chunk.items != 0U) {
+            chunk_values = static_cast<std::uint32_t>(std::min<std::uint64_t>(chunk.items, UINT32_MAX));
+        } else if (nullable_) {
+            chunk_values = chunk.repdef_values;
+        } else if (bitpacked_) {
+            chunk_values = static_cast<std::uint32_t>(std::min<std::uint64_t>(remaining, 1024U));
+        } else {
+            if (bytes_per_value_ == 0U || chunk.values.size() % bytes_per_value_ != 0U) {
+                error_ = "fixed-width page byte count mismatch";
+                return false;
+            }
+            chunk_values = static_cast<std::uint32_t>(chunk.values.size() / bytes_per_value_);
+        }
+        if (chunk_values == 0U || chunk_values > remaining) {
+            error_ = "miniblock chunk covers " + std::to_string(chunk_values) + " values with " +
+                     std::to_string(remaining) + " left in the page";
+            return false;
+        }
+        return true;
+    }
+
+    /// The chunk's definition levels; a page with no nulls in a column that has some: its rows are all valid.
+    bool append_chunk_validity(const miniblock::ChunkView& chunk, std::uint32_t chunk_values) {
+        if (nullable_) {
+            if (chunk.repdef.empty() && !zero_width_levels(*plan_page_->repdef)) {
+                error_ = "column declares definition levels but a chunk carries none";
+                return false;
+            }
+            if (!append_definition_levels(chunk.repdef, *plan_page_->repdef, chunk.repdef_values, validity_rows_,
+                                          out_.validity, out_.null_count, error_)) {
+                return false;
+            }
+            validity_rows_ += chunk.repdef_values;
+        } else if (any_levels_) {
+            const auto end = validity_rows_ + chunk_values;
+            out_.validity.resize(static_cast<std::size_t>((end + 7U) / 8U), 0U);
+            for (auto row = validity_rows_; row < end; ++row) {
+                out_.validity[static_cast<std::size_t>(row >> 3U)] |= static_cast<std::uint8_t>(1U << (row & 7U));
+            }
+            validity_rows_ = end;
+        }
+        return true;
+    }
+
+    /// The chunk's values: a bit-packed block, a fixed_size_list<bool>'s bits, or flat bytes.
+    bool append_chunk_values(const miniblock::ChunkView& chunk, std::uint32_t chunk_values) {
+        if (bitpacked_) {
+            return bitpack::decode_block(chunk.values, chunk_values, bytes_per_value_, out_.fixed, error_);
+        }
+        if (plan_page_->fsl_bool) {
+            const auto bits = static_cast<std::uint64_t>(chunk_values) * plan_.fsl_items;
+            if (chunk.values.size() != static_cast<std::size_t>((bits + 7U) / 8U)) {
+                error_ = "fixed_size_list<bool> chunk is " + std::to_string(chunk.values.size()) + " bytes for " +
+                         std::to_string(bits) + " elements";
+                return false;
+            }
+            const auto base = out_.fixed.size();
+            out_.fixed.resize(base + static_cast<std::size_t>(bits));
+            boolpack::unpack_lsb_first(chunk.values.data(), static_cast<std::size_t>(bits), out_.fixed.data() + base);
+            return true;
+        }
+        if (chunk.values.size() != static_cast<std::size_t>(chunk_values) * bytes_per_value_) {
+            error_ = "fixed-width page byte count mismatch";
+            return false;
+        }
+        out_.fixed.insert(out_.fixed.end(), chunk.values.begin(), chunk.values.end());
+        return true;
+    }
+
+    /// A fixed_size_list's element validity, and a nested one's outer validity (one bit per inner list,
+    /// W1a), for the chunk's rows from `first_row` on.
+    bool append_chunk_elements(const miniblock::ChunkView& chunk, std::uint64_t first_row, std::uint32_t chunk_values) {
+        if (plan_.fsl_items != 0U) {
+            out_.items_per_row = plan_.fsl_items;
+            const auto first_item = first_row * plan_.fsl_items;
+            const auto items = static_cast<std::uint64_t>(chunk_values) * plan_.fsl_items;
+            if (plan_.fsl_item_validity) {
+                const auto& bits = chunk.extra_buffers[0];
+                if (bits.size() != static_cast<std::size_t>((items + 7U) / 8U)) {
+                    error_ = "fixed_size_list element validity is " + std::to_string(bits.size()) + " bytes for " +
+                             std::to_string(items) + " elements";
+                    return false;
+                }
+                append_item_validity(out_, bits.data(), items, first_item);
+            } else {
+                append_item_validity(out_, nullptr, items, first_item);
+            }
+        }
+        if (plan_.fsl_outer_items != 0U) {
+            out_.outer_items_per_row = plan_.fsl_outer_items;
+            const auto first_outer = first_row * plan_.fsl_outer_items;
+            const auto outer = static_cast<std::uint64_t>(chunk_values) * plan_.fsl_outer_items;
+            const auto& bits = chunk.extra_buffers[1];
+            if (plan_.fsl_outer_validity && bits.size() < static_cast<std::size_t>((outer + 7U) / 8U)) {
+                error_ = "nested fixed_size_list outer validity is " + std::to_string(bits.size()) + " bytes for " +
+                         std::to_string(outer) + " elements";
+                return false;
+            }
+            append_element_bits(out_.outer_item_validity, out_.outer_item_null_count,
+                                plan_.fsl_outer_validity ? bits.data() : nullptr, outer, first_outer);
+        }
+        return true;
+    }
+
+    const EncodingsIo& io_;
+    const pb::Field& field_;
+    const pb::ColumnMetadata& column_;
+    ColumnValues& out_;
+    std::string& error_;
+    const ColumnEncodingPlan& plan_;  // the column's (its first page's) plan
+    const std::uint64_t declared_rows_;
+    std::size_t bytes_per_value_ = 0;
+    std::vector<std::uint8_t> control_;
+    std::vector<std::uint8_t> payload_;
+    Scratch<std::vector<miniblock::ChunkView>> chunks_scratch_;
+    std::vector<miniblock::ChunkView>& chunks_ = chunks_scratch_.get();
+    std::vector<std::uint8_t> raw_;  // one unframed chunk of a General-wrapped bit-packed value buffer
+    ColumnEncodingPlan later_page_;
+    const ColumnEncodingPlan* plan_page_ = nullptr;  // the page being decoded: plan_ or later_page_
+    bool bitpacked_ = false;
+    bool nullable_ = false;
+    bool any_levels_ = false;
+    std::uint64_t validity_rows_ = 0;
+    std::uint64_t page_rows_before_ = 0;
+};
+
+/// Decodes a fixed-width column, flat or bit-packed (the path every other plan falls back to).
+/// One branch of decode_column_impl, which has already bounded the row count.
+bool decode_fixed_width_column(const EncodingsIo& io, const pb::Field& on_disk_field,
+                               const pb::ColumnMetadata& column_metadata, ColumnValues& out, std::string& error,
+                               const ColumnEncodingPlan& encoding_plan, std::uint64_t declared_rows) {
+    return FixedWidthDecode(io, on_disk_field, column_metadata, out, error, encoding_plan, declared_rows).run();
 }
 
 /// The whole decoder for one physical column. `item_view` is set only for a list column's second
