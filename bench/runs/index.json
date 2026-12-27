@@ -1,5 +1,18 @@
 [
  {
+  "id": "20261227-110322-5ec2b1d",
+  "date": "2026-12-27 11:03 UTC",
+  "branch": "main",
+  "commit": "5ec2b1d",
+  "gate": "pass",
+  "record": "runs/20261227-110322-5ec2b1d.json",
+  "run_url": "https://github.com/yoavbendor/nanolance/actions/runs/52096568720",
+  "matrix_read_cpp_mt": 4.324816667538792,
+  "scalar_query": 4.526479345884026,
+  "vector_search": 4.107734136967265,
+  "fts_search": 24.28962527765332
+ },
+ {
   "id": "20261227-044238-11512d8",
   "date": "2026-12-27 04:42 UTC",
   "branch": "main",
