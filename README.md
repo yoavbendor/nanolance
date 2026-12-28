@@ -233,22 +233,22 @@ every benchmark run. The table below is the latest run's summary.
 
 <!-- bench-summary:start -->
 
-Latest run: 2026-12-27 11:03 UTC on `main` (`5ec2b1d`), [full results](https://yoavbendor.github.io/nanolance/bench/).
+Latest run: 2026-12-28 12:45 UTC on `main` (`d1c1d91`), [full results](https://yoavbendor.github.io/nanolance/bench/).
 
 | Benchmark | Reference | nanolance speed | Faster in |
 |---|---|---:|---:|
-| Read, C++ library, all cores | pylance | 4.32× | 27 of 27 |
-| Read, C++ library, 1 core | pylance | 4.18× | 27 of 27 |
-| Write, C++ library, all cores | pylance | 2.41× | 27 of 27 |
-| Write, C++ library, 1 core | pylance | 1.93× | 26 of 27 |
-| Read, Python binding, all cores | pylance | 3.87× | 27 of 27 |
-| Write, Python binding, all cores | pylance | 2.29× | 26 of 27 |
-| Scalar indexes, build | Rust Lance | 1.86× | 5 of 5 |
-| Scalar indexes, query | Rust Lance | 4.53× | 14 of 14 |
-| Vector indexes, build | Rust Lance | 1.26× | 2 of 3 |
-| Vector indexes, search | Rust Lance | 4.11× | 12 of 12 |
-| Full-text index, build | Rust Lance | 1.36× | 1 of 1 |
-| Full-text index, search | Rust Lance | 24.29× | 7 of 7 |
+| Read, C++ library, all cores | pylance | 2.98× | 26 of 27 |
+| Read, C++ library, 1 core | pylance | 4.02× | 27 of 27 |
+| Write, C++ library, all cores | pylance | 2.09× | 27 of 27 |
+| Write, C++ library, 1 core | pylance | 1.94× | 26 of 27 |
+| Read, Python binding, all cores | pylance | 2.78× | 27 of 27 |
+| Write, Python binding, all cores | pylance | 1.98× | 26 of 27 |
+| Scalar indexes, build | Rust Lance | 1.84× | 5 of 5 |
+| Scalar indexes, query | Rust Lance | 3.47× | 14 of 14 |
+| Vector indexes, build | Rust Lance | 1.16× | 1 of 3 |
+| Vector indexes, search | Rust Lance | 3.57× | 12 of 12 |
+| Full-text index, build | Rust Lance | 1.56× | 1 of 1 |
+| Full-text index, search | Rust Lance | 11.69× | 7 of 7 |
 
 <!-- bench-summary:end -->
 
