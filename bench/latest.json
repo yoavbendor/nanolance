@@ -1,44 +1,44 @@
 {
  "run": {
-  "id": "20261228-124558-d1c1d91",
-  "date": "2026-12-28 12:45 UTC",
+  "id": "20261229-115908-e081193",
+  "date": "2026-12-29 11:59 UTC",
   "branch": "main",
-  "commit": "d1c1d91",
-  "cpu": "AMD EPYC 7763 64-Core Processor",
+  "commit": "e081193",
+  "cpu": "INTEL(R) XEON(R) PLATINUM 8573C",
   "cores": 4,
-  "run_url": "https://github.com/yoavbendor/nanolance/actions/runs/52294308456",
-  "summary_line": "2026-12-28 12:45 UTC \u00b7 AMD EPYC 7763 64-Core Processor \u00b7 4 cores \u00b7 branch main \u00b7 commit d1c1d91"
+  "run_url": "https://github.com/yoavbendor/nanolance/actions/runs/52512292484",
+  "summary_line": "2026-12-29 11:59 UTC \u00b7 INTEL(R) XEON(R) PLATINUM 8573C \u00b7 4 cores \u00b7 branch main \u00b7 commit e081193"
  },
  "gate": "pass",
  "summary": {
   "matrix": {
    "read_cpp_mt": {
-    "speed": 2.982364970417896,
-    "wins": 26,
+    "speed": 3.8094606284658816,
+    "wins": 27,
     "of": 27
    },
    "read_cpp_1c": {
-    "speed": 4.022199049794208,
+    "speed": 3.9541577256098694,
     "wins": 27,
     "of": 27
    },
    "write_cpp_mt": {
-    "speed": 2.0945511251342586,
+    "speed": 2.243244938613487,
     "wins": 27,
     "of": 27
    },
    "write_cpp_1c": {
-    "speed": 1.9401503925044572,
+    "speed": 1.9144315497995885,
     "wins": 26,
     "of": 27
    },
    "read_py_mt": {
-    "speed": 2.7823811612481495,
+    "speed": 3.4610396544992312,
     "wins": 27,
     "of": 27
    },
    "write_py_mt": {
-    "speed": 1.9767325848426367,
+    "speed": 2.0769832848181786,
     "wins": 26,
     "of": 27
    },
@@ -46,50 +46,50 @@
   },
   "index": {
    "scalar_build": {
-    "speed": 1.8418872693965207,
+    "speed": 1.8037518547670512,
     "wins": 5,
     "of": 5
    },
    "scalar_query": {
-    "speed": 3.4714562281042616,
+    "speed": 4.380498911758994,
     "wins": 14,
     "of": 14
    },
    "vector_build": {
-    "speed": 1.1609776858586869,
+    "speed": 1.1583008768915608,
     "wins": 1,
     "of": 3
    },
    "vector_search": {
-    "speed": 3.5702199529632592,
+    "speed": 3.836531362980093,
     "wins": 12,
     "of": 12
    },
    "vector_recall": {
     "IVF_FLAT": {
      "rust": 1.0,
-     "nanolance": 1.0
+     "nanolance": 0.99975
     },
     "IVF_PQ": {
-     "rust": 0.508,
-     "nanolance": 0.4784
+     "rust": 0.47639999999999993,
+     "nanolance": 0.4896
     },
     "IVF_HNSW_SQ": {
-     "rust": 0.9772000000000001,
-     "nanolance": 0.9768000000000001
+     "rust": 0.9768000000000001,
+     "nanolance": 0.9764000000000002
     },
     "IVF_RQ": {
      "rust": null,
-     "nanolance": 0.9356666666666666
+     "nanolance": 0.9386666666666666
     }
    },
    "fts_build": {
-    "speed": 1.5589329943388062,
+    "speed": 1.4097688520211689,
     "wins": 1,
     "of": 1
    },
    "fts_search": {
-    "speed": 11.694322338513706,
+    "speed": 20.856514887647123,
     "wins": 7,
     "of": 7
    }
@@ -97,15 +97,15 @@
  },
  "matrix": {
   "environment": {
-   "date": "2026-12-28 12:26 UTC",
-   "cpu": "AMD EPYC 7763 64-Core Processor",
+   "date": "2026-12-29 11:39 UTC",
+   "cpu": "INTEL(R) XEON(R) PLATINUM 8573C",
    "cores": 4,
    "memory_gb": 16,
    "os": "Linux 7.0.0-1024-azure",
    "python": "3.14.4",
    "pylance": "12.0.0",
    "pyarrow": "27.0.0",
-   "nanolance_commit": "d1c1d91",
+   "nanolance_commit": "e081193",
    "build": "Release"
   },
   "footprint": {
@@ -132,34 +132,34 @@
     "rows": 200000,
     "arrow_bytes": 1600000,
     "write_ms": {
-     "nanolance-cpp": 1.07022,
-     "nanolance-cpp-mt": 1.03524,
-     "nanolance-cpp-budget": 1.0579,
-     "rust-native": 3.0647,
-     "rust-native-1c": 2.9192,
-     "nanolance-py": 1.2871570000072552,
-     "rust-lance": 3.512909000022546,
-     "parquet": 15.067655999985163,
-     "rust-lance-1c": 3.2529130000114037
+     "nanolance-cpp": 1.05898,
+     "nanolance-cpp-mt": 0.990339,
+     "nanolance-cpp-budget": 0.908562,
+     "rust-native": 2.8154,
+     "rust-native-1c": 2.3627,
+     "nanolance-py": 1.2325650000093447,
+     "rust-lance": 3.218178999986776,
+     "parquet": 17.36997299997256,
+     "rust-lance-1c": 2.9885310000281606
     },
     "read_ms": {
-     "nanolance-py <- nanolance": 0.37690399997813984,
-     "rust-lance <- nanolance": 1.7060600000036175,
-     "nanolance-cpp <- nanolance": 0.319808,
-     "nanolance-cpp-retain <- nanolance": 0.309448,
-     "nanolance-cpp-mt <- nanolance": 0.308738,
-     "rust-native <- nanolance": 1.592,
-     "rust-native-1c <- nanolance": 1.9956,
-     "rust-lance-1c <- nanolance": 2.323574000001827,
-     "nanolance-py <- rust-lance": 0.3712339999992764,
-     "rust-lance <- rust-lance": 1.5528829999880145,
-     "nanolance-cpp <- rust-lance": 0.34743,
-     "nanolance-cpp-retain <- rust-lance": 0.319988,
-     "nanolance-cpp-mt <- rust-lance": 0.316351,
-     "rust-native <- rust-lance": 1.4261,
-     "rust-native-1c <- rust-lance": 1.7605,
-     "rust-lance-1c <- rust-lance": 2.1919680000053177,
-     "parquet <- parquet": 3.5418319999962478
+     "nanolance-py <- nanolance": 0.41136400000141293,
+     "rust-lance <- nanolance": 2.0975840000119206,
+     "nanolance-cpp <- nanolance": 0.379186,
+     "nanolance-cpp-retain <- nanolance": 0.355529,
+     "nanolance-cpp-mt <- nanolance": 0.326177,
+     "rust-native <- nanolance": 1.9751,
+     "rust-native-1c <- nanolance": 1.8284,
+     "rust-lance-1c <- nanolance": 2.088974999992388,
+     "nanolance-py <- rust-lance": 0.3883540000515495,
+     "rust-lance <- rust-lance": 1.8762989999459023,
+     "nanolance-cpp <- rust-lance": 0.360128,
+     "nanolance-cpp-retain <- rust-lance": 0.346834,
+     "nanolance-cpp-mt <- rust-lance": 0.409934,
+     "rust-native <- rust-lance": 1.8375,
+     "rust-native-1c <- rust-lance": 1.5741,
+     "rust-lance-1c <- rust-lance": 2.1177190000116752,
+     "parquet <- parquet": 3.3359610000616158
     },
     "size": {
      "rust-native": 529120,
@@ -168,19 +168,19 @@
      "parquet": 465635
     },
     "peak_mb": {
-     "nanolance-cpp write": 3.67188,
-     "nanolance-cpp-mt write": 3.70312,
-     "nanolance-cpp-budget write": 3.73438,
-     "rust-native write": 17.1,
-     "rust-native-1c write": 17.13,
-     "nanolance-cpp read <- nanolance": 4.76562,
-     "nanolance-cpp-mt read <- nanolance": 4.80469,
-     "rust-native read <- nanolance": 37.43,
-     "rust-native-1c read <- nanolance": 38.62,
-     "nanolance-cpp read <- rust-lance": 4.91406,
-     "nanolance-cpp-mt read <- rust-lance": 4.84375,
-     "rust-native read <- rust-lance": 37.71,
-     "rust-native-1c read <- rust-lance": 38.21
+     "nanolance-cpp write": 3.71094,
+     "nanolance-cpp-mt write": 3.71875,
+     "nanolance-cpp-budget write": 3.78125,
+     "rust-native write": 17.34,
+     "rust-native-1c write": 17.22,
+     "nanolance-cpp read <- nanolance": 4.875,
+     "nanolance-cpp-mt read <- nanolance": 4.77734,
+     "rust-native read <- nanolance": 39.28,
+     "rust-native-1c read <- nanolance": 37.74,
+     "nanolance-cpp read <- rust-lance": 4.91016,
+     "nanolance-cpp-mt read <- rust-lance": 4.78906,
+     "rust-native read <- rust-lance": 37.77,
+     "rust-native-1c read <- rust-lance": 38.64
     },
     "errors": {},
     "category": "numeric",
@@ -190,34 +190,34 @@
     "rows": 200000,
     "arrow_bytes": 800000,
     "write_ms": {
-     "nanolance-cpp": 0.774018,
-     "nanolance-cpp-mt": 0.796059,
-     "nanolance-cpp-budget": 0.764189,
-     "rust-native": 2.6426,
-     "rust-native-1c": 2.6648,
-     "nanolance-py": 1.3357670000004873,
-     "rust-lance": 3.135982999992848,
-     "parquet": 3.390147999994042,
-     "rust-lance-1c": 2.8186189999814815
+     "nanolance-cpp": 0.638584,
+     "nanolance-cpp-mt": 0.709421,
+     "nanolance-cpp-budget": 0.649934,
+     "rust-native": 2.4027,
+     "rust-native-1c": 2.0341,
+     "nanolance-py": 1.0987069999828236,
+     "rust-lance": 2.851490000011836,
+     "parquet": 3.867735000085304,
+     "rust-lance-1c": 2.325312000039048
     },
     "read_ms": {
-     "nanolance-py <- nanolance": 0.21035299999994095,
-     "rust-lance <- nanolance": 1.4630059999944933,
-     "nanolance-cpp <- nanolance": 0.17072,
-     "nanolance-cpp-retain <- nanolance": 0.155601,
-     "nanolance-cpp-mt <- nanolance": 0.150481,
-     "rust-native <- nanolance": 1.2746,
-     "rust-native-1c <- nanolance": 1.2874,
-     "rust-lance-1c <- nanolance": 1.3280730000246876,
-     "nanolance-py <- rust-lance": 0.19066599998041056,
-     "rust-lance <- rust-lance": 1.488937000004853,
-     "nanolance-cpp <- rust-lance": 0.149189,
-     "nanolance-cpp-retain <- rust-lance": 0.136696,
-     "nanolance-cpp-mt <- rust-lance": 0.146554,
-     "rust-native <- rust-lance": 1.5148,
-     "rust-native-1c <- rust-lance": 1.2812,
-     "rust-lance-1c <- rust-lance": 1.3093590000039512,
-     "parquet <- parquet": 0.6904910000002928
+     "nanolance-py <- nanolance": 0.19746299994949368,
+     "rust-lance <- nanolance": 1.7507690000684306,
+     "nanolance-cpp <- nanolance": 0.14635,
+     "nanolance-cpp-retain <- nanolance": 0.13304,
+     "nanolance-cpp-mt <- nanolance": 0.138741,
+     "rust-native <- nanolance": 1.6604,
+     "rust-native-1c <- nanolance": 1.2723,
+     "rust-lance-1c <- nanolance": 1.3644389999853956,
+     "nanolance-py <- rust-lance": 0.1780860000053508,
+     "rust-lance <- rust-lance": 1.7359299999952782,
+     "nanolance-cpp <- rust-lance": 0.185825,
+     "nanolance-cpp-retain <- rust-lance": 0.15509,
+     "nanolance-cpp-mt <- rust-lance": 0.145663,
+     "rust-native <- rust-lance": 1.6275,
+     "rust-native-1c <- rust-lance": 1.2198,
+     "rust-lance-1c <- rust-lance": 1.3224040000068271,
+     "parquet <- parquet": 0.9029679999912332
     },
     "size": {
      "rust-native": 255072,
@@ -226,19 +226,19 @@
      "parquet": 253352
     },
     "peak_mb": {
-     "nanolance-cpp write": 3.32031,
-     "nanolance-cpp-mt write": 3.16406,
-     "nanolance-cpp-budget write": 3.22266,
-     "rust-native write": 16.14,
-     "rust-native-1c write": 16.86,
-     "nanolance-cpp read <- nanolance": 3.48828,
-     "nanolance-cpp-mt read <- nanolance": 3.57031,
-     "rust-native read <- nanolance": 37.24,
-     "rust-native-1c read <- nanolance": 37.77,
-     "nanolance-cpp read <- rust-lance": 3.51562,
-     "nanolance-cpp-mt read <- rust-lance": 3.51953,
-     "rust-native read <- rust-lance": 37.11,
-     "rust-native-1c read <- rust-lance": 37.12
+     "nanolance-cpp write": 3.09375,
+     "nanolance-cpp-mt write": 3,
+     "nanolance-cpp-budget write": 3.15625,
+     "rust-native write": 16.65,
+     "rust-native-1c write": 16.81,
+     "nanolance-cpp read <- nanolance": 3.48438,
+     "nanolance-cpp-mt read <- nanolance": 3.64844,
+     "rust-native read <- nanolance": 36.76,
+     "rust-native-1c read <- nanolance": 36.86,
+     "nanolance-cpp read <- rust-lance": 3.52734,
+     "nanolance-cpp-mt read <- rust-lance": 3.66016,
+     "rust-native read <- rust-lance": 37.62,
+     "rust-native-1c read <- rust-lance": 37.83
     },
     "errors": {},
     "category": "numeric",
@@ -248,34 +248,34 @@
     "rows": 200000,
     "arrow_bytes": 200000,
     "write_ms": {
-     "nanolance-cpp": 0.687706,
-     "nanolance-cpp-mt": 0.675943,
-     "nanolance-cpp-budget": 0.681775,
-     "rust-native": 2.6004,
-     "rust-native-1c": 2.7159,
-     "nanolance-py": 0.7226609999975153,
-     "rust-lance": 3.054771999984496,
-     "parquet": 2.6862949999895136,
-     "rust-lance-1c": 2.7334410000037224
+     "nanolance-cpp": 0.464587,
+     "nanolance-cpp-mt": 0.453949,
+     "nanolance-cpp-budget": 0.435587,
+     "rust-native": 2.6492,
+     "rust-native-1c": 1.9031,
+     "nanolance-py": 0.44952600001124665,
+     "rust-lance": 2.7847360000805566,
+     "parquet": 2.8125289999252345,
+     "rust-lance-1c": 2.15182800002367
     },
     "read_ms": {
-     "nanolance-py <- nanolance": 0.13366000001724387,
-     "rust-lance <- nanolance": 1.2070770000036646,
-     "nanolance-cpp <- nanolance": 0.091862,
-     "nanolance-cpp-retain <- nanolance": 0.118711,
-     "nanolance-cpp-mt <- nanolance": 0.104545,
-     "rust-native <- nanolance": 1.2097,
-     "rust-native-1c <- nanolance": 0.8545,
-     "rust-lance-1c <- nanolance": 1.1210659999960626,
-     "nanolance-py <- rust-lance": 0.13146599999913633,
-     "rust-lance <- rust-lance": 1.1376289999986966,
-     "nanolance-cpp <- rust-lance": 0.191649,
-     "nanolance-cpp-retain <- rust-lance": 0.086371,
-     "nanolance-cpp-mt <- rust-lance": 0.201937,
-     "rust-native <- rust-lance": 1.2293,
-     "rust-native-1c <- rust-lance": 0.9287,
-     "rust-lance-1c <- rust-lance": 1.129031000004943,
-     "parquet <- parquet": 0.8000959999776569
+     "nanolance-py <- nanolance": 0.09387799991600332,
+     "rust-lance <- nanolance": 1.5903789999356377,
+     "nanolance-cpp <- nanolance": 0.068938,
+     "nanolance-cpp-retain <- nanolance": 0.06578,
+     "nanolance-cpp-mt <- nanolance": 0.05568,
+     "rust-native <- nanolance": 1.3383,
+     "rust-native-1c <- nanolance": 0.7545,
+     "rust-lance-1c <- nanolance": 1.1203420000356346,
+     "nanolance-py <- rust-lance": 0.08913700003176928,
+     "rust-lance <- rust-lance": 1.6095830000040223,
+     "nanolance-cpp <- rust-lance": 0.152872,
+     "nanolance-cpp-retain <- rust-lance": 0.058253,
+     "nanolance-cpp-mt <- rust-lance": 0.178922,
+     "rust-native <- rust-lance": 1.3894,
+     "rust-native-1c <- rust-lance": 0.7914,
+     "rust-lance-1c <- rust-lance": 1.103114999978061,
+     "parquet <- parquet": 1.0117169999830367
     },
     "size": {
      "rust-native": 200928,
@@ -284,19 +284,19 @@
      "parquet": 68795
     },
     "peak_mb": {
-     "nanolance-cpp write": 2,
-     "nanolance-cpp-mt write": 2.13281,
-     "nanolance-cpp-budget write": 2.03906,
-     "rust-native write": 16.42,
-     "rust-native-1c write": 16.3,
-     "nanolance-cpp read <- nanolance": 2.625,
-     "nanolance-cpp-mt read <- nanolance": 2.55859,
-     "rust-native read <- nanolance": 36.68,
-     "rust-native-1c read <- nanolance": 36.17,
-     "nanolance-cpp read <- rust-lance": 2.625,
-     "nanolance-cpp-mt read <- rust-lance": 2.66797,
-     "rust-native read <- rust-lance": 37.13,
-     "rust-native-1c read <- rust-lance": 36.57
+     "nanolance-cpp write": 2.25,
+     "nanolance-cpp-mt write": 2.11328,
+     "nanolance-cpp-budget write": 2.24609,
+     "rust-native write": 16.28,
+     "rust-native-1c write": 16.73,
+     "nanolance-cpp read <- nanolance": 2.62891,
+     "nanolance-cpp-mt read <- nanolance": 2.78125,
+     "rust-native read <- nanolance": 36.94,
+     "rust-native-1c read <- nanolance": 36.82,
+     "nanolance-cpp read <- rust-lance": 2.51562,
+     "nanolance-cpp-mt read <- rust-lance": 2.68359,
+     "rust-native read <- rust-lance": 37.79,
+     "rust-native-1c read <- rust-lance": 36.72
     },
     "errors": {},
     "category": "numeric",
@@ -306,34 +306,34 @@
     "rows": 200000,
     "arrow_bytes": 1600000,
     "write_ms": {
-     "nanolance-cpp": 1.31274,
-     "nanolance-cpp-mt": 1.3776,
-     "nanolance-cpp-budget": 1.35824,
-     "rust-native": 3.4584,
-     "rust-native-1c": 3.1901,
-     "nanolance-py": 1.732679000014059,
-     "rust-lance": 3.890734999998813,
-     "parquet": 11.866435999991154,
-     "rust-lance-1c": 3.65063600000326
+     "nanolance-cpp": 1.20953,
+     "nanolance-cpp-mt": 1.22983,
+     "nanolance-cpp-budget": 1.28332,
+     "rust-native": 3.2569,
+     "rust-native-1c": 3.0983,
+     "nanolance-py": 1.4771849999988262,
+     "rust-lance": 3.763776000027974,
+     "parquet": 13.225392999970609,
+     "rust-lance-1c": 3.445188999990023
     },
     "read_ms": {
-     "nanolance-py <- nanolance": 0.3952479999895786,
-     "rust-lance <- nanolance": 1.5384259999962069,
-     "nanolance-cpp <- nanolance": 0.363209,
-     "nanolance-cpp-retain <- nanolance": 0.329346,
-     "nanolance-cpp-mt <- nanolance": 0.338934,
-     "rust-native <- nanolance": 2.0193,
-     "rust-native-1c <- nanolance": 2.2781,
-     "rust-lance-1c <- nanolance": 2.344162000014194,
-     "nanolance-py <- rust-lance": 0.3927139999859719,
-     "rust-lance <- rust-lance": 2.1832140000128675,
-     "nanolance-cpp <- rust-lance": 0.324186,
-     "nanolance-cpp-retain <- rust-lance": 0.342872,
-     "nanolance-cpp-mt <- rust-lance": 0.337872,
-     "rust-native <- rust-lance": 1.4822,
-     "rust-native-1c <- rust-lance": 1.1671,
-     "rust-lance-1c <- rust-lance": 2.371433000007528,
-     "parquet <- parquet": 1.1798359999772856
+     "nanolance-py <- nanolance": 0.38518299993484106,
+     "rust-lance <- nanolance": 1.9032390000575106,
+     "nanolance-cpp <- nanolance": 0.318486,
+     "nanolance-cpp-retain <- nanolance": 0.315087,
+     "nanolance-cpp-mt <- nanolance": 0.415056,
+     "rust-native <- nanolance": 1.8062,
+     "rust-native-1c <- nanolance": 2.1185,
+     "rust-lance-1c <- nanolance": 2.108096000029036,
+     "nanolance-py <- rust-lance": 0.5247839999356074,
+     "rust-lance <- rust-lance": 2.331090000097902,
+     "nanolance-cpp <- rust-lance": 0.488914,
+     "nanolance-cpp-retain <- rust-lance": 0.456592,
+     "nanolance-cpp-mt <- rust-lance": 0.447173,
+     "rust-native <- rust-lance": 2.1328,
+     "rust-native-1c <- rust-lance": 1.2089,
+     "rust-lance-1c <- rust-lance": 2.2835080000049857,
+     "parquet <- parquet": 1.4901480000162337
     },
     "size": {
      "rust-native": 1604960,
@@ -342,19 +342,19 @@
      "parquet": 1858030
     },
     "peak_mb": {
-     "nanolance-cpp write": 4.05469,
-     "nanolance-cpp-mt write": 3.63672,
-     "nanolance-cpp-budget write": 3.75,
-     "rust-native write": 17.2,
-     "rust-native-1c write": 17.23,
-     "nanolance-cpp read <- nanolance": 4.60156,
-     "nanolance-cpp-mt read <- nanolance": 4.57812,
-     "rust-native read <- nanolance": 38.21,
-     "rust-native-1c read <- nanolance": 37.3,
-     "nanolance-cpp read <- rust-lance": 6.83203,
-     "nanolance-cpp-mt read <- rust-lance": 6.58984,
-     "rust-native read <- rust-lance": 38.98,
-     "rust-native-1c read <- rust-lance": 38.96
+     "nanolance-cpp write": 3.57422,
+     "nanolance-cpp-mt write": 3.44531,
+     "nanolance-cpp-budget write": 3.74609,
+     "rust-native write": 16.79,
+     "rust-native-1c write": 17.08,
+     "nanolance-cpp read <- nanolance": 4.51172,
+     "nanolance-cpp-mt read <- nanolance": 4.48047,
+     "rust-native read <- nanolance": 38.09,
+     "rust-native-1c read <- nanolance": 37.67,
+     "nanolance-cpp read <- rust-lance": 6.87109,
+     "nanolance-cpp-mt read <- rust-lance": 6.70703,
+     "rust-native read <- rust-lance": 39.2,
+     "rust-native-1c read <- rust-lance": 39.6
     },
     "errors": {},
     "category": "numeric",
@@ -364,34 +364,34 @@
     "rows": 200000,
     "arrow_bytes": 1600000,
     "write_ms": {
-     "nanolance-cpp": 1.42281,
-     "nanolance-cpp-mt": 1.51789,
-     "nanolance-cpp-budget": 1.51461,
-     "rust-native": 3.9779,
-     "rust-native-1c": 3.2627,
-     "nanolance-py": 1.8198730000165142,
-     "rust-lance": 4.053069000008236,
-     "parquet": 14.117846000004874,
-     "rust-lance-1c": 3.7849260000086815
+     "nanolance-cpp": 1.39001,
+     "nanolance-cpp-mt": 1.35753,
+     "nanolance-cpp-budget": 1.33945,
+     "rust-native": 3.8144,
+     "rust-native-1c": 3.9411,
+     "nanolance-py": 1.5934949999518722,
+     "rust-lance": 4.226575000075172,
+     "parquet": 16.10345500000676,
+     "rust-lance-1c": 3.4720830000196656
     },
     "read_ms": {
-     "nanolance-py <- nanolance": 0.5463710000128685,
-     "rust-lance <- nanolance": 1.7116020000003118,
-     "nanolance-cpp <- nanolance": 0.47068,
-     "nanolance-cpp-retain <- nanolance": 0.469618,
-     "nanolance-cpp-mt <- nanolance": 0.47575,
-     "rust-native <- nanolance": 1.8428,
-     "rust-native-1c <- nanolance": 2.0204,
-     "rust-lance-1c <- nanolance": 2.5207120000061423,
-     "nanolance-py <- rust-lance": 0.48102900001367743,
-     "rust-lance <- rust-lance": 1.776481999996804,
-     "nanolance-cpp <- rust-lance": 0.433981,
-     "nanolance-cpp-retain <- rust-lance": 0.443699,
-     "nanolance-cpp-mt <- rust-lance": 0.418663,
-     "rust-native <- rust-lance": 1.5056,
-     "rust-native-1c <- rust-lance": 1.152,
-     "rust-lance-1c <- rust-lance": 2.2390559999792004,
-     "parquet <- parquet": 2.664581000004773
+     "nanolance-py <- nanolance": 0.6558740000173202,
+     "rust-lance <- nanolance": 2.173497000057978,
+     "nanolance-cpp <- nanolance": 0.528546,
+     "nanolance-cpp-retain <- nanolance": 0.486156,
+     "nanolance-cpp-mt <- nanolance": 0.496452,
+     "rust-native <- nanolance": 2.3393,
+     "rust-native-1c <- nanolance": 2.1129,
+     "rust-lance-1c <- nanolance": 2.4035939999293987,
+     "nanolance-py <- rust-lance": 0.6370289999040324,
+     "rust-lance <- rust-lance": 2.3066559999733727,
+     "nanolance-cpp <- rust-lance": 0.600449,
+     "nanolance-cpp-retain <- rust-lance": 0.565603,
+     "nanolance-cpp-mt <- rust-lance": 0.616017,
+     "rust-native <- rust-lance": 1.9711,
+     "rust-native-1c <- rust-lance": 1.1699,
+     "rust-lance-1c <- rust-lance": 2.286429999912798,
+     "parquet <- parquet": 2.9182000000673725
     },
     "size": {
      "rust-native": 1601121,
@@ -400,19 +400,19 @@
      "parquet": 1775014
     },
     "peak_mb": {
-     "nanolance-cpp write": 3.70312,
-     "nanolance-cpp-mt write": 3.84766,
-     "nanolance-cpp-budget write": 3.71875,
-     "rust-native write": 19.47,
-     "rust-native-1c write": 19.44,
-     "nanolance-cpp read <- nanolance": 4.69531,
-     "nanolance-cpp-mt read <- nanolance": 4.82812,
-     "rust-native read <- nanolance": 38.05,
-     "rust-native-1c read <- nanolance": 38.09,
-     "nanolance-cpp read <- rust-lance": 6.85156,
-     "nanolance-cpp-mt read <- rust-lance": 6.86719,
-     "rust-native read <- rust-lance": 38.71,
-     "rust-native-1c read <- rust-lance": 40.12
+     "nanolance-cpp write": 4.09375,
+     "nanolance-cpp-mt write": 3.82031,
+     "nanolance-cpp-budget write": 3.71094,
+     "rust-native write": 19.55,
+     "rust-native-1c write": 19.16,
+     "nanolance-cpp read <- nanolance": 4.88672,
+     "nanolance-cpp-mt read <- nanolance": 4.84375,
+     "rust-native read <- nanolance": 38.57,
+     "rust-native-1c read <- nanolance": 38.32,
+     "nanolance-cpp read <- rust-lance": 6.86328,
+     "nanolance-cpp-mt read <- rust-lance": 7.03125,
+     "rust-native read <- rust-lance": 38.75,
+     "rust-native-1c read <- rust-lance": 39.78
     },
     "errors": {},
     "category": "numeric",
@@ -422,34 +422,34 @@
     "rows": 200000,
     "arrow_bytes": 800000,
     "write_ms": {
-     "nanolance-cpp": 0.672568,
-     "nanolance-cpp-mt": 0.723072,
-     "nanolance-cpp-budget": 0.662128,
-     "rust-native": 2.812,
-     "rust-native-1c": 2.8878,
-     "nanolance-py": 1.041477000001123,
-     "rust-lance": 3.206515000016452,
-     "parquet": 13.667312999984915,
-     "rust-lance-1c": 2.844337999988511
+     "nanolance-cpp": 0.573831,
+     "nanolance-cpp-mt": 0.519528,
+     "nanolance-cpp-budget": 0.556994,
+     "rust-native": 3.0241,
+     "rust-native-1c": 2.2057,
+     "nanolance-py": 0.8319199999959892,
+     "rust-lance": 3.1529499999578547,
+     "parquet": 14.911262999930841,
+     "rust-lance-1c": 2.4210080000557355
     },
     "read_ms": {
-     "nanolance-py <- nanolance": 0.2625609999995504,
-     "rust-lance <- nanolance": 1.456152999992355,
-     "nanolance-cpp <- nanolance": 0.190816,
-     "nanolance-cpp-retain <- nanolance": 0.189193,
-     "nanolance-cpp-mt <- nanolance": 0.191007,
-     "rust-native <- nanolance": 1.4691,
-     "rust-native-1c <- nanolance": 1.2219,
-     "rust-lance-1c <- nanolance": 1.3304670000024998,
-     "nanolance-py <- rust-lance": 0.2471219999904406,
-     "rust-lance <- rust-lance": 1.49676799998133,
-     "nanolance-cpp <- rust-lance": 0.211956,
-     "nanolance-cpp-retain <- rust-lance": 0.207047,
-     "nanolance-cpp-mt <- rust-lance": 0.21395,
-     "rust-native <- rust-lance": 1.3665,
-     "rust-native-1c <- rust-lance": 1.0509,
-     "rust-lance-1c <- rust-lance": 1.6024359999846638,
-     "parquet <- parquet": 1.8680230000143183
+     "nanolance-py <- nanolance": 0.21593300004951743,
+     "rust-lance <- nanolance": 1.8030300000191346,
+     "nanolance-cpp <- nanolance": 0.303183,
+     "nanolance-cpp-retain <- nanolance": 0.163845,
+     "nanolance-cpp-mt <- nanolance": 0.1968,
+     "rust-native <- nanolance": 1.6326,
+     "rust-native-1c <- nanolance": 0.9624,
+     "rust-lance-1c <- nanolance": 1.5623670000195489,
+     "nanolance-py <- rust-lance": 0.28266200001780817,
+     "rust-lance <- rust-lance": 1.9484809999994468,
+     "nanolance-cpp <- rust-lance": 0.230328,
+     "nanolance-cpp-retain <- rust-lance": 0.206179,
+     "nanolance-cpp-mt <- rust-lance": 0.200578,
+     "rust-native <- rust-lance": 1.9946,
+     "rust-native-1c <- rust-lance": 1.2794,
+     "rust-lance-1c <- rust-lance": 1.7161449999321121,
+     "parquet <- parquet": 2.1666720000439454
     },
     "size": {
      "rust-native": 802656,
@@ -458,19 +458,19 @@
      "parquet": 1154593
     },
     "peak_mb": {
-     "nanolance-cpp write": 3.05078,
-     "nanolance-cpp-mt write": 3.40234,
-     "nanolance-cpp-budget write": 2.94531,
-     "rust-native write": 16.94,
-     "rust-native-1c write": 16.7,
-     "nanolance-cpp read <- nanolance": 3.69531,
-     "nanolance-cpp-mt read <- nanolance": 3.75391,
-     "rust-native read <- nanolance": 37.28,
-     "rust-native-1c read <- nanolance": 36.96,
-     "nanolance-cpp read <- rust-lance": 4.25781,
-     "nanolance-cpp-mt read <- rust-lance": 4.22656,
-     "rust-native read <- rust-lance": 37.7,
-     "rust-native-1c read <- rust-lance": 37.6
+     "nanolance-cpp write": 2.93359,
+     "nanolance-cpp-mt write": 2.92578,
+     "nanolance-cpp-budget write": 2.98828,
+     "rust-native write": 16.84,
+     "rust-native-1c write": 16.76,
+     "nanolance-cpp read <- nanolance": 3.70703,
+     "nanolance-cpp-mt read <- nanolance": 3.76562,
+     "rust-native read <- nanolance": 37.42,
+     "rust-native-1c read <- nanolance": 37.28,
+     "nanolance-cpp read <- rust-lance": 4.37891,
+     "nanolance-cpp-mt read <- rust-lance": 4.38281,
+     "rust-native read <- rust-lance": 38.02,
+     "rust-native-1c read <- rust-lance": 37.64
     },
     "errors": {},
     "category": "numeric",
@@ -480,34 +480,34 @@
     "rows": 200000,
     "arrow_bytes": 25000,
     "write_ms": {
-     "nanolance-cpp": 0.617675,
-     "nanolance-cpp-mt": 0.635959,
-     "nanolance-cpp-budget": 0.616523,
-     "rust-native": 1.6069,
-     "rust-native-1c": 1.3124,
-     "nanolance-py": 0.676704999989397,
-     "rust-lance": 1.9882170000187216,
-     "parquet": 2.9620469999827037,
-     "rust-lance-1c": 1.6024159999972198
+     "nanolance-cpp": 0.406975,
+     "nanolance-cpp-mt": 0.390078,
+     "nanolance-cpp-budget": 0.403064,
+     "rust-native": 1.2723,
+     "rust-native-1c": 0.7657,
+     "nanolance-py": 0.39771900003415794,
+     "rust-lance": 1.6738340000301832,
+     "parquet": 3.642501999934211,
+     "rust-lance-1c": 0.9879689999934271
     },
     "read_ms": {
-     "nanolance-py <- nanolance": 0.13949000000934575,
-     "rust-lance <- nanolance": 1.2016239999752543,
-     "nanolance-cpp <- nanolance": 0.094888,
-     "nanolance-cpp-retain <- nanolance": 0.099757,
-     "nanolance-cpp-mt <- nanolance": 0.097001,
-     "rust-native <- nanolance": 1.1864,
-     "rust-native-1c <- nanolance": 0.8792,
-     "rust-lance-1c <- nanolance": 1.0973420000084388,
-     "nanolance-py <- rust-lance": 0.13716700001964455,
-     "rust-lance <- rust-lance": 1.1915200000203185,
-     "nanolance-cpp <- rust-lance": 0.089688,
-     "nanolance-cpp-retain <- rust-lance": 0.08558,
-     "nanolance-cpp-mt <- rust-lance": 0.088946,
-     "rust-native <- rust-lance": 1.2426,
-     "rust-native-1c <- rust-lance": 0.8855,
-     "rust-lance-1c <- rust-lance": 1.129332000004979,
-     "parquet <- parquet": 1.2894109999876946
+     "nanolance-py <- nanolance": 0.06715600000006816,
+     "rust-lance <- nanolance": 1.286515999936455,
+     "nanolance-cpp <- nanolance": 0.054777,
+     "nanolance-cpp-retain <- nanolance": 0.053228,
+     "nanolance-cpp-mt <- nanolance": 0.055481,
+     "rust-native <- nanolance": 1.3555,
+     "rust-native-1c <- nanolance": 0.7024,
+     "rust-lance-1c <- nanolance": 1.0167829999545575,
+     "nanolance-py <- rust-lance": 0.0695880000876059,
+     "rust-lance <- rust-lance": 1.4485909999848445,
+     "nanolance-cpp <- rust-lance": 0.090859,
+     "nanolance-cpp-retain <- rust-lance": 0.0603,
+     "nanolance-cpp-mt <- rust-lance": 0.058566,
+     "rust-native <- rust-lance": 1.4147,
+     "rust-native-1c <- rust-lance": 0.7168,
+     "rust-lance-1c <- rust-lance": 1.0518169999613747,
+     "parquet <- parquet": 1.4474020000534438
     },
     "size": {
      "rust-native": 25887,
@@ -516,19 +516,19 @@
      "parquet": 26129
     },
     "peak_mb": {
-     "nanolance-cpp write": 1.98047,
-     "nanolance-cpp-mt write": 2.10938,
-     "nanolance-cpp-budget write": 1.89453,
-     "rust-native write": 15.93,
-     "rust-native-1c write": 16.23,
-     "nanolance-cpp read <- nanolance": 2.32422,
-     "nanolance-cpp-mt read <- nanolance": 2.40625,
-     "rust-native read <- nanolance": 35.9,
-     "rust-native-1c read <- nanolance": 36.43,
-     "nanolance-cpp read <- rust-lance": 2.32422,
-     "nanolance-cpp-mt read <- rust-lance": 2.39844,
-     "rust-native read <- rust-lance": 36.88,
-     "rust-native-1c read <- rust-lance": 36.49
+     "nanolance-cpp write": 2.11719,
+     "nanolance-cpp-mt write": 1.97266,
+     "nanolance-cpp-budget write": 2.01172,
+     "rust-native write": 15.74,
+     "rust-native-1c write": 16.16,
+     "nanolance-cpp read <- nanolance": 2.17188,
+     "nanolance-cpp-mt read <- nanolance": 2.27344,
+     "rust-native read <- nanolance": 35.5,
+     "rust-native-1c read <- nanolance": 36.56,
+     "nanolance-cpp read <- rust-lance": 2.50391,
+     "nanolance-cpp-mt read <- rust-lance": 2.25781,
+     "rust-native read <- rust-lance": 37.04,
+     "rust-native-1c read <- rust-lance": 36.33
     },
     "errors": {},
     "category": "numeric",
@@ -538,34 +538,34 @@
     "rows": 200000,
     "arrow_bytes": 1600000,
     "write_ms": {
-     "nanolance-cpp": 1.32912,
-     "nanolance-cpp-mt": 1.32443,
-     "nanolance-cpp-budget": 1.31367,
-     "rust-native": 3.5729,
-     "rust-native-1c": 3.3579,
-     "nanolance-py": 1.677325999992263,
-     "rust-lance": 3.906984999986207,
-     "parquet": 15.121652000004815,
-     "rust-lance-1c": 3.6160600000130216
+     "nanolance-cpp": 1.30216,
+     "nanolance-cpp-mt": 1.28104,
+     "nanolance-cpp-budget": 1.25746,
+     "rust-native": 3.4473,
+     "rust-native-1c": 3.0336,
+     "nanolance-py": 1.5191219999906025,
+     "rust-lance": 4.054037000059907,
+     "parquet": 17.296924999982366,
+     "rust-lance-1c": 3.3184419999088277
     },
     "read_ms": {
-     "nanolance-py <- nanolance": 0.5219249999868225,
-     "rust-lance <- nanolance": 1.65745099999981,
-     "nanolance-cpp <- nanolance": 0.495186,
-     "nanolance-cpp-retain <- nanolance": 0.481941,
-     "nanolance-cpp-mt <- nanolance": 0.532636,
-     "rust-native <- nanolance": 1.6715,
-     "rust-native-1c <- nanolance": 2.3347,
-     "rust-lance-1c <- nanolance": 2.4874300000021776,
-     "nanolance-py <- rust-lance": 0.5474030000129915,
-     "rust-lance <- rust-lance": 1.696190999979308,
-     "nanolance-cpp <- rust-lance": 0.501688,
-     "nanolance-cpp-retain <- rust-lance": 0.542054,
-     "nanolance-cpp-mt <- rust-lance": 0.514311,
-     "rust-native <- rust-lance": 1.7015,
-     "rust-native-1c <- rust-lance": 1.1922,
-     "rust-lance-1c <- rust-lance": 1.9795299999998406,
-     "parquet <- parquet": 3.0176520000111395
+     "nanolance-py <- nanolance": 0.5818660000613818,
+     "rust-lance <- nanolance": 2.111557999910474,
+     "nanolance-cpp <- nanolance": 0.523744,
+     "nanolance-cpp-retain <- nanolance": 0.457243,
+     "nanolance-cpp-mt <- nanolance": 0.546894,
+     "rust-native <- nanolance": 1.9513,
+     "rust-native-1c <- nanolance": 2.1941,
+     "rust-lance-1c <- nanolance": 2.2080439999854207,
+     "nanolance-py <- rust-lance": 0.6482150000692855,
+     "rust-lance <- rust-lance": 2.1318780000001425,
+     "nanolance-cpp <- rust-lance": 0.604047,
+     "nanolance-cpp-retain <- rust-lance": 0.57395,
+     "nanolance-cpp-mt <- rust-lance": 0.556111,
+     "rust-native <- rust-lance": 1.8077,
+     "rust-native-1c <- rust-lance": 1.142,
+     "rust-lance-1c <- rust-lance": 2.077788000065084,
+     "parquet <- parquet": 2.967082999930426
     },
     "size": {
      "rust-native": 1283689,
@@ -574,19 +574,19 @@
      "parquet": 724270
     },
     "peak_mb": {
-     "nanolance-cpp write": 3.71094,
-     "nanolance-cpp-mt write": 3.61719,
+     "nanolance-cpp write": 3.71875,
+     "nanolance-cpp-mt write": 3.71094,
      "nanolance-cpp-budget write": 3.80469,
-     "rust-native write": 18.84,
-     "rust-native-1c write": 18.27,
-     "nanolance-cpp read <- nanolance": 4.76953,
-     "nanolance-cpp-mt read <- nanolance": 4.69922,
-     "rust-native read <- nanolance": 38.06,
-     "rust-native-1c read <- nanolance": 38.66,
-     "nanolance-cpp read <- rust-lance": 6.29297,
-     "nanolance-cpp-mt read <- rust-lance": 6.24609,
-     "rust-native read <- rust-lance": 38.54,
-     "rust-native-1c read <- rust-lance": 38.86
+     "rust-native write": 18.32,
+     "rust-native-1c write": 18.62,
+     "nanolance-cpp read <- nanolance": 4.8125,
+     "nanolance-cpp-mt read <- nanolance": 4.86719,
+     "rust-native read <- nanolance": 37.71,
+     "rust-native-1c read <- nanolance": 39.41,
+     "nanolance-cpp read <- rust-lance": 6.32812,
+     "nanolance-cpp-mt read <- rust-lance": 6.20312,
+     "rust-native read <- rust-lance": 39.25,
+     "rust-native-1c read <- rust-lance": 39.23
     },
     "errors": {},
     "category": "temporal",
@@ -596,34 +596,34 @@
     "rows": 200000,
     "arrow_bytes": 800000,
     "write_ms": {
-     "nanolance-cpp": 0.820053,
-     "nanolance-cpp-mt": 0.833328,
-     "nanolance-cpp-budget": 0.808642,
-     "rust-native": 2.7157,
-     "rust-native-1c": 2.8679,
-     "nanolance-py": 1.3865119999820763,
-     "rust-lance": 3.2057340000051227,
-     "parquet": 2.972628000009081,
-     "rust-lance-1c": 2.927292999999054
+     "nanolance-cpp": 0.730835,
+     "nanolance-cpp-mt": 0.666738,
+     "nanolance-cpp-budget": 0.660979,
+     "rust-native": 2.4453,
+     "rust-native-1c": 1.9726,
+     "nanolance-py": 1.1118050000504809,
+     "rust-lance": 2.8966539999828456,
+     "parquet": 3.2036790000802284,
+     "rust-lance-1c": 2.346235999993951
     },
     "read_ms": {
-     "nanolance-py <- nanolance": 0.24762299997860282,
-     "rust-lance <- nanolance": 1.5459999999904994,
-     "nanolance-cpp <- nanolance": 0.181199,
-     "nanolance-cpp-retain <- nanolance": 0.191838,
-     "nanolance-cpp-mt <- nanolance": 0.193702,
-     "rust-native <- nanolance": 1.4337,
-     "rust-native-1c <- nanolance": 1.3037,
-     "rust-lance-1c <- nanolance": 1.255067000016652,
-     "nanolance-py <- rust-lance": 0.28494200000750425,
-     "rust-lance <- rust-lance": 1.5216649999842957,
-     "nanolance-cpp <- rust-lance": 0.191839,
-     "nanolance-cpp-retain <- rust-lance": 0.174115,
-     "nanolance-cpp-mt <- rust-lance": 0.166491,
-     "rust-native <- rust-lance": 1.3016,
-     "rust-native-1c <- rust-lance": 1.3042,
-     "rust-lance-1c <- rust-lance": 1.5380649999769958,
-     "parquet <- parquet": 0.7781150000027992
+     "nanolance-py <- nanolance": 0.23559600003864034,
+     "rust-lance <- nanolance": 1.859010999964994,
+     "nanolance-cpp <- nanolance": 0.171197,
+     "nanolance-cpp-retain <- nanolance": 0.190119,
+     "nanolance-cpp-mt <- nanolance": 0.181318,
+     "rust-native <- nanolance": 1.6689,
+     "rust-native-1c <- nanolance": 1.2147,
+     "rust-lance-1c <- nanolance": 1.3979159999735202,
+     "nanolance-py <- rust-lance": 0.2266550000058487,
+     "rust-lance <- rust-lance": 1.8601539999281158,
+     "nanolance-cpp <- rust-lance": 0.215444,
+     "nanolance-cpp-retain <- rust-lance": 0.198948,
+     "nanolance-cpp-mt <- rust-lance": 0.20147,
+     "rust-native <- rust-lance": 1.9148,
+     "rust-native-1c <- rust-lance": 1.191,
+     "rust-lance-1c <- rust-lance": 1.3836020000326243,
+     "parquet <- parquet": 1.000105999992229
     },
     "size": {
      "rust-native": 380517,
@@ -632,19 +632,19 @@
      "parquet": 309511
     },
     "peak_mb": {
-     "nanolance-cpp write": 3.05859,
-     "nanolance-cpp-mt write": 3.22266,
-     "nanolance-cpp-budget write": 3.01562,
-     "rust-native write": 16.82,
-     "rust-native-1c write": 16.79,
-     "nanolance-cpp read <- nanolance": 3.69922,
-     "nanolance-cpp-mt read <- nanolance": 3.82812,
-     "rust-native read <- nanolance": 36.66,
-     "rust-native-1c read <- nanolance": 37.3,
-     "nanolance-cpp read <- rust-lance": 3.74219,
-     "nanolance-cpp-mt read <- rust-lance": 3.77344,
-     "rust-native read <- rust-lance": 37.02,
-     "rust-native-1c read <- rust-lance": 37.82
+     "nanolance-cpp write": 3.15234,
+     "nanolance-cpp-mt write": 3.21484,
+     "nanolance-cpp-budget write": 3.07031,
+     "rust-native write": 17.07,
+     "rust-native-1c write": 17.18,
+     "nanolance-cpp read <- nanolance": 3.81641,
+     "nanolance-cpp-mt read <- nanolance": 3.77344,
+     "rust-native read <- nanolance": 37.45,
+     "rust-native-1c read <- nanolance": 36.67,
+     "nanolance-cpp read <- rust-lance": 3.79688,
+     "nanolance-cpp-mt read <- rust-lance": 3.87109,
+     "rust-native read <- rust-lance": 37.0,
+     "rust-native-1c read <- rust-lance": 37.17
     },
     "errors": {},
     "category": "temporal",
@@ -654,34 +654,34 @@
     "rows": 50000,
     "arrow_bytes": 800000,
     "write_ms": {
-     "nanolance-cpp": 0.909841,
-     "nanolance-cpp-mt": 0.904441,
-     "nanolance-cpp-budget": 0.881057,
-     "rust-native": 2.193,
-     "rust-native-1c": 1.8421,
-     "nanolance-py": 1.2376640000013595,
-     "rust-lance": 2.4309350000066843,
-     "parquet": 5.363063999993756,
-     "rust-lance-1c": 2.254465999982358
+     "nanolance-cpp": 0.741444,
+     "nanolance-cpp-mt": 0.761863,
+     "nanolance-cpp-budget": 1.02445,
+     "rust-native": 1.8534,
+     "rust-native-1c": 1.5554,
+     "nanolance-py": 1.034051000033287,
+     "rust-lance": 2.3020119999728195,
+     "parquet": 5.856354999991709,
+     "rust-lance-1c": 1.7646830000330738
     },
     "read_ms": {
-     "nanolance-py <- nanolance": 0.27041600000643484,
-     "rust-lance <- nanolance": 1.1559390000002168,
-     "nanolance-cpp <- nanolance": 0.216435,
-     "nanolance-cpp-retain <- nanolance": 0.212968,
-     "nanolance-cpp-mt <- nanolance": 0.194042,
-     "rust-native <- nanolance": 1.1556,
-     "rust-native-1c <- nanolance": 0.8434,
-     "rust-lance-1c <- nanolance": 1.3430010000092807,
-     "nanolance-py <- rust-lance": 0.26785000000018044,
-     "rust-lance <- rust-lance": 1.1615239999969162,
-     "nanolance-cpp <- rust-lance": 0.22452,
-     "nanolance-cpp-retain <- rust-lance": 0.222125,
-     "nanolance-cpp-mt <- rust-lance": 0.191098,
-     "rust-native <- rust-lance": 1.1549,
-     "rust-native-1c <- rust-lance": 1.2861,
-     "rust-lance-1c <- rust-lance": 1.4247930000124143,
-     "parquet <- parquet": 3.0040860000042358
+     "nanolance-py <- nanolance": 0.24534400006359647,
+     "rust-lance <- nanolance": 1.4422030000105224,
+     "nanolance-cpp <- nanolance": 0.210069,
+     "nanolance-cpp-retain <- nanolance": 0.199794,
+     "nanolance-cpp-mt <- nanolance": 0.170045,
+     "rust-native <- nanolance": 1.3765,
+     "rust-native-1c <- nanolance": 0.8187,
+     "rust-lance-1c <- nanolance": 1.2659859999075707,
+     "nanolance-py <- rust-lance": 0.3499390001024949,
+     "rust-lance <- rust-lance": 1.5130479999925228,
+     "nanolance-cpp <- rust-lance": 0.23887,
+     "nanolance-cpp-retain <- rust-lance": 0.221792,
+     "nanolance-cpp-mt <- rust-lance": 0.202004,
+     "rust-native <- rust-lance": 1.3466,
+     "rust-native-1c <- rust-lance": 1.1448,
+     "rust-lance-1c <- rust-lance": 1.5066800000340663,
+     "parquet <- parquet": 3.1201330000385497
     },
     "size": {
      "rust-native": 802668,
@@ -690,19 +690,19 @@
      "parquet": 306774
     },
     "peak_mb": {
-     "nanolance-cpp write": 2.92578,
-     "nanolance-cpp-mt write": 3.32031,
-     "nanolance-cpp-budget write": 2.94141,
-     "rust-native write": 17.27,
-     "rust-native-1c write": 16.95,
-     "nanolance-cpp read <- nanolance": 3.75391,
-     "nanolance-cpp-mt read <- nanolance": 3.79297,
-     "rust-native read <- nanolance": 36.62,
-     "rust-native-1c read <- nanolance": 36.95,
-     "nanolance-cpp read <- rust-lance": 4.33203,
-     "nanolance-cpp-mt read <- rust-lance": 4.5,
+     "nanolance-cpp write": 3.03516,
+     "nanolance-cpp-mt write": 2.96094,
+     "nanolance-cpp-budget write": 2.83984,
+     "rust-native write": 17.21,
+     "rust-native-1c write": 17.05,
+     "nanolance-cpp read <- nanolance": 3.75,
+     "nanolance-cpp-mt read <- nanolance": 3.90625,
+     "rust-native read <- nanolance": 36.7,
+     "rust-native-1c read <- nanolance": 37.06,
+     "nanolance-cpp read <- rust-lance": 4.38281,
+     "nanolance-cpp-mt read <- rust-lance": 4.37891,
      "rust-native read <- rust-lance": 38.36,
-     "rust-native-1c read <- rust-lance": 37.71
+     "rust-native-1c read <- rust-lance": 38.5
     },
     "errors": {},
     "category": "temporal",
@@ -712,34 +712,34 @@
     "rows": 100000,
     "arrow_bytes": 886993,
     "write_ms": {
-     "nanolance-cpp": 4.16146,
-     "nanolance-cpp-mt": 4.12162,
-     "nanolance-cpp-budget": 4.15254,
-     "rust-native": 5.3985,
-     "rust-native-1c": 5.1656,
-     "nanolance-py": 3.1817480000029263,
-     "rust-lance": 5.658939999989343,
-     "parquet": 3.3850389999940944,
-     "rust-lance-1c": 5.254001999986713
+     "nanolance-cpp": 4.06179,
+     "nanolance-cpp-mt": 4.08167,
+     "nanolance-cpp-budget": 4.06626,
+     "rust-native": 4.9772,
+     "rust-native-1c": 3.8955,
+     "nanolance-py": 3.531710000061139,
+     "rust-lance": 4.833273999906851,
+     "parquet": 3.5804610000695902,
+     "rust-lance-1c": 4.19569500002126
     },
     "read_ms": {
-     "nanolance-py <- nanolance": 0.900704000002861,
-     "rust-lance <- nanolance": 2.0542179999836208,
-     "nanolance-cpp <- nanolance": 1.11877,
-     "nanolance-cpp-retain <- nanolance": 1.10622,
-     "nanolance-cpp-mt <- nanolance": 1.11613,
-     "rust-native <- nanolance": 2.1103,
-     "rust-native-1c <- nanolance": 2.6237,
-     "rust-lance-1c <- nanolance": 2.9026269999974375,
-     "nanolance-py <- rust-lance": 1.1116879999804041,
-     "rust-lance <- rust-lance": 2.0936340000048403,
-     "nanolance-cpp <- rust-lance": 1.12254,
-     "nanolance-cpp-retain <- rust-lance": 1.11184,
-     "nanolance-cpp-mt <- rust-lance": 1.12081,
-     "rust-native <- rust-lance": 2.3953,
-     "rust-native-1c <- rust-lance": 2.5772,
-     "rust-lance-1c <- rust-lance": 2.9337949999899138,
-     "parquet <- parquet": 1.68619199999398
+     "nanolance-py <- nanolance": 0.7548459999497936,
+     "rust-lance <- nanolance": 2.583111999911125,
+     "nanolance-cpp <- nanolance": 1.07195,
+     "nanolance-cpp-retain <- nanolance": 1.11574,
+     "nanolance-cpp-mt <- nanolance": 1.26497,
+     "rust-native <- nanolance": 2.4088,
+     "rust-native-1c <- nanolance": 2.1293,
+     "rust-lance-1c <- nanolance": 2.5818679999929373,
+     "nanolance-py <- rust-lance": 1.0281190000114293,
+     "rust-lance <- rust-lance": 2.376043000026584,
+     "nanolance-cpp <- rust-lance": 1.09462,
+     "nanolance-cpp-retain <- rust-lance": 1.04651,
+     "nanolance-cpp-mt <- rust-lance": 1.17596,
+     "rust-native <- rust-lance": 2.5204,
+     "rust-native-1c <- rust-lance": 2.1342,
+     "rust-lance-1c <- rust-lance": 2.520946999993612,
+     "parquet <- parquet": 2.135432000045512
     },
     "size": {
      "rust-native": 40057,
@@ -748,19 +748,19 @@
      "parquet": 38412
     },
     "peak_mb": {
-     "nanolance-cpp write": 3.5625,
-     "nanolance-cpp-mt write": 3.49219,
-     "nanolance-cpp-budget write": 3.50391,
-     "rust-native write": 16.4,
-     "rust-native-1c write": 15.87,
-     "nanolance-cpp read <- nanolance": 3.57812,
-     "nanolance-cpp-mt read <- nanolance": 3.59766,
-     "rust-native read <- nanolance": 36.7,
-     "rust-native-1c read <- nanolance": 37.67,
-     "nanolance-cpp read <- rust-lance": 3.5,
-     "nanolance-cpp-mt read <- rust-lance": 3.50391,
-     "rust-native read <- rust-lance": 38.38,
-     "rust-native-1c read <- rust-lance": 38.46
+     "nanolance-cpp write": 3.38281,
+     "nanolance-cpp-mt write": 3.29688,
+     "nanolance-cpp-budget write": 3.80469,
+     "rust-native write": 16.18,
+     "rust-native-1c write": 16.23,
+     "nanolance-cpp read <- nanolance": 3.54688,
+     "nanolance-cpp-mt read <- nanolance": 3.61719,
+     "rust-native read <- nanolance": 36.82,
+     "rust-native-1c read <- nanolance": 36.82,
+     "nanolance-cpp read <- rust-lance": 3.59375,
+     "nanolance-cpp-mt read <- rust-lance": 3.58203,
+     "rust-native read <- rust-lance": 38.86,
+     "rust-native-1c read <- rust-lance": 38.82
     },
     "errors": {},
     "category": "string",
@@ -770,55 +770,55 @@
     "rows": 100000,
     "arrow_bytes": 1800000,
     "write_ms": {
-     "nanolance-cpp": 10.9413,
-     "nanolance-cpp-mt": 8.49547,
-     "nanolance-cpp-budget": 10.437,
-     "rust-native": 11.5494,
-     "rust-native-1c": 11.345,
-     "nanolance-py": 8.988513999980796,
-     "rust-lance": 11.880370999989509,
-     "parquet": 10.263688000009097,
-     "rust-lance-1c": 11.967253999983996
+     "nanolance-cpp": 9.60572,
+     "nanolance-cpp-mt": 7.70029,
+     "nanolance-cpp-budget": 9.60951,
+     "rust-native": 11.7919,
+     "rust-native-1c": 11.2213,
+     "nanolance-py": 9.158089000038672,
+     "rust-lance": 12.925104000032661,
+     "parquet": 11.012953999966157,
+     "rust-lance-1c": 12.283161000027576
     },
     "read_ms": {
-     "nanolance-py <- nanolance": 2.32171999999764,
-     "rust-lance <- nanolance": 2.42754599997852,
-     "nanolance-cpp <- nanolance": 1.99516,
-     "nanolance-cpp-retain <- nanolance": 1.79222,
-     "nanolance-cpp-mt <- nanolance": 1.81213,
-     "rust-native <- nanolance": 2.9522,
-     "rust-native-1c <- nanolance": 3.4972,
-     "rust-lance-1c <- nanolance": 3.834087999990743,
-     "nanolance-py <- rust-lance": 2.3046080000028724,
-     "rust-lance <- rust-lance": 2.560957999975244,
-     "nanolance-cpp <- rust-lance": 1.83152,
-     "nanolance-cpp-retain <- rust-lance": 1.82617,
-     "nanolance-cpp-mt <- rust-lance": 2.28786,
-     "rust-native <- rust-lance": 2.9007,
-     "rust-native-1c <- rust-lance": 4.1077,
-     "rust-lance-1c <- rust-lance": 4.558682999999064,
-     "parquet <- parquet": 3.9809920000095644
+     "nanolance-py <- nanolance": 2.279122000004463,
+     "rust-lance <- nanolance": 2.7072789999920133,
+     "nanolance-cpp <- nanolance": 1.87729,
+     "nanolance-cpp-retain <- nanolance": 1.76658,
+     "nanolance-cpp-mt <- nanolance": 1.78661,
+     "rust-native <- nanolance": 3.1731,
+     "rust-native-1c <- nanolance": 3.4728,
+     "rust-lance-1c <- nanolance": 3.880394000020715,
+     "nanolance-py <- rust-lance": 2.837661999933516,
+     "rust-lance <- rust-lance": 3.416576000063287,
+     "nanolance-cpp <- rust-lance": 2.09359,
+     "nanolance-cpp-retain <- rust-lance": 2.13428,
+     "nanolance-cpp-mt <- rust-lance": 2.03968,
+     "rust-native <- rust-lance": 2.8137,
+     "rust-native-1c <- rust-lance": 3.6083,
+     "rust-lance-1c <- rust-lance": 3.694327000062003,
+     "parquet <- parquet": 4.498114000057285
     },
     "size": {
-     "rust-native": 1090492,
+     "rust-native": 1092156,
      "nanolance": 1045704,
-     "rust-lance": 1093244,
+     "rust-lance": 1089852,
      "parquet": 674562
     },
     "peak_mb": {
-     "nanolance-cpp write": 7.58594,
-     "nanolance-cpp-mt write": 7.14844,
-     "nanolance-cpp-budget write": 7.45703,
-     "rust-native write": 19.98,
-     "rust-native-1c write": 20.29,
-     "nanolance-cpp read <- nanolance": 5.05859,
-     "nanolance-cpp-mt read <- nanolance": 5.05859,
-     "rust-native read <- nanolance": 39.04,
-     "rust-native-1c read <- nanolance": 39.17,
-     "nanolance-cpp read <- rust-lance": 6.13281,
-     "nanolance-cpp-mt read <- rust-lance": 6.11328,
-     "rust-native read <- rust-lance": 38.39,
-     "rust-native-1c read <- rust-lance": 38.96
+     "nanolance-cpp write": 7.80078,
+     "nanolance-cpp-mt write": 7.59375,
+     "nanolance-cpp-budget write": 7.79688,
+     "rust-native write": 20.27,
+     "rust-native-1c write": 20.12,
+     "nanolance-cpp read <- nanolance": 4.97656,
+     "nanolance-cpp-mt read <- nanolance": 5.07812,
+     "rust-native read <- nanolance": 39.29,
+     "rust-native-1c read <- nanolance": 39.09,
+     "nanolance-cpp read <- rust-lance": 6.01953,
+     "nanolance-cpp-mt read <- rust-lance": 5.99609,
+     "rust-native read <- rust-lance": 39.08,
+     "rust-native-1c read <- rust-lance": 38.59
     },
     "errors": {},
     "category": "string",
@@ -828,55 +828,55 @@
     "rows": 50000,
     "arrow_bytes": 2745106,
     "write_ms": {
-     "nanolance-cpp": 9.44431,
-     "nanolance-cpp-mt": 7.22459,
-     "nanolance-cpp-budget": 9.41059,
-     "rust-native": 10.7675,
-     "rust-native-1c": 10.4639,
-     "nanolance-py": 5.882517000003418,
-     "rust-lance": 9.990748000006988,
-     "parquet": 7.844706000014412,
-     "rust-lance-1c": 10.835777000011149
+     "nanolance-cpp": 8.3833,
+     "nanolance-cpp-mt": 6.78888,
+     "nanolance-cpp-budget": 8.50203,
+     "rust-native": 11.9223,
+     "rust-native-1c": 11.3593,
+     "nanolance-py": 6.482994999942093,
+     "rust-lance": 10.859662000029857,
+     "parquet": 8.30277299996851,
+     "rust-lance-1c": 11.574890000019877
     },
     "read_ms": {
-     "nanolance-py <- nanolance": 1.5255229999979747,
-     "rust-lance <- nanolance": 2.3763140000028216,
-     "nanolance-cpp <- nanolance": 1.31799,
-     "nanolance-cpp-retain <- nanolance": 1.3132,
-     "nanolance-cpp-mt <- nanolance": 1.3379,
-     "rust-native <- nanolance": 3.06,
-     "rust-native-1c <- nanolance": 3.5074,
-     "rust-lance-1c <- nanolance": 3.7471050000021933,
-     "nanolance-py <- rust-lance": 1.6854209999905834,
-     "rust-lance <- rust-lance": 2.3097159999849737,
-     "nanolance-cpp <- rust-lance": 1.38587,
-     "nanolance-cpp-retain <- rust-lance": 1.35594,
-     "nanolance-cpp-mt <- rust-lance": 1.41351,
-     "rust-native <- rust-lance": 2.6284,
-     "rust-native-1c <- rust-lance": 3.3884,
-     "rust-lance-1c <- rust-lance": 4.480056000005561,
-     "parquet <- parquet": 3.507956000021295
+     "nanolance-py <- nanolance": 1.3938740000867256,
+     "rust-lance <- nanolance": 2.3102599999447193,
+     "nanolance-cpp <- nanolance": 1.12801,
+     "nanolance-cpp-retain <- nanolance": 1.09314,
+     "nanolance-cpp-mt <- nanolance": 1.15775,
+     "rust-native <- nanolance": 2.9693,
+     "rust-native-1c <- nanolance": 2.9514,
+     "rust-lance-1c <- nanolance": 3.696730999990905,
+     "nanolance-py <- rust-lance": 1.7604380000193487,
+     "rust-lance <- rust-lance": 2.5790700000243305,
+     "nanolance-cpp <- rust-lance": 1.49346,
+     "nanolance-cpp-retain <- rust-lance": 1.39641,
+     "nanolance-cpp-mt <- rust-lance": 1.42376,
+     "rust-native <- rust-lance": 3.4489,
+     "rust-native-1c <- rust-lance": 3.3545,
+     "rust-lance-1c <- rust-lance": 4.325717999904555,
+     "parquet <- parquet": 3.8674930000297536
     },
     "size": {
-     "rust-native": 873916,
+     "rust-native": 875068,
      "nanolance": 758088,
-     "rust-lance": 860732,
+     "rust-lance": 863740,
      "parquet": 449293
     },
     "peak_mb": {
-     "nanolance-cpp write": 9.48047,
-     "nanolance-cpp-mt write": 9.87891,
-     "nanolance-cpp-budget write": 9.44531,
-     "rust-native write": 18.57,
-     "rust-native-1c write": 18.63,
-     "nanolance-cpp read <- nanolance": 6.06641,
-     "nanolance-cpp-mt read <- nanolance": 5.85156,
-     "rust-native read <- nanolance": 40.07,
-     "rust-native-1c read <- nanolance": 40.29,
-     "nanolance-cpp read <- rust-lance": 6.67969,
-     "nanolance-cpp-mt read <- rust-lance": 6.53125,
-     "rust-native read <- rust-lance": 39.21,
-     "rust-native-1c read <- rust-lance": 39.45
+     "nanolance-cpp write": 9.96094,
+     "nanolance-cpp-mt write": 9.96484,
+     "nanolance-cpp-budget write": 9.84375,
+     "rust-native write": 18.75,
+     "rust-native-1c write": 18.42,
+     "nanolance-cpp read <- nanolance": 6.08203,
+     "nanolance-cpp-mt read <- nanolance": 6.0625,
+     "rust-native read <- nanolance": 39.52,
+     "rust-native-1c read <- nanolance": 40.34,
+     "nanolance-cpp read <- rust-lance": 6.52734,
+     "nanolance-cpp-mt read <- rust-lance": 6.49219,
+     "rust-native read <- rust-lance": 38.96,
+     "rust-native-1c read <- rust-lance": 39.43
     },
     "errors": {},
     "category": "string",
@@ -886,55 +886,55 @@
     "rows": 50000,
     "arrow_bytes": 2555083,
     "write_ms": {
-     "nanolance-cpp": 8.99082,
-     "nanolance-cpp-mt": 7.08849,
-     "nanolance-cpp-budget": 7.39478,
-     "rust-native": 9.9644,
-     "rust-native-1c": 10.0801,
-     "nanolance-py": 6.280079999982036,
-     "rust-lance": 9.437152999993259,
-     "parquet": 11.412826999986692,
-     "rust-lance-1c": 10.467540000007602
+     "nanolance-cpp": 8.09642,
+     "nanolance-cpp-mt": 6.86791,
+     "nanolance-cpp-budget": 7.52484,
+     "rust-native": 10.8876,
+     "rust-native-1c": 9.9253,
+     "nanolance-py": 6.87070699996184,
+     "rust-lance": 10.056891000090218,
+     "parquet": 12.367953000079979,
+     "rust-lance-1c": 10.791810000000623
     },
     "read_ms": {
-     "nanolance-py <- nanolance": 1.6051609999863103,
-     "rust-lance <- nanolance": 2.1999760000142032,
-     "nanolance-cpp <- nanolance": 1.35344,
-     "nanolance-cpp-retain <- nanolance": 1.34,
-     "nanolance-cpp-mt <- nanolance": 1.36755,
-     "rust-native <- nanolance": 3.6502,
-     "rust-native-1c <- nanolance": 3.6566,
-     "rust-lance-1c <- nanolance": 3.6501040000018747,
-     "nanolance-py <- rust-lance": 1.5584929999761243,
-     "rust-lance <- rust-lance": 2.1775830000194674,
-     "nanolance-cpp <- rust-lance": 1.31506,
-     "nanolance-cpp-retain <- rust-lance": 1.36402,
-     "nanolance-cpp-mt <- rust-lance": 1.31989,
-     "rust-native <- rust-lance": 2.4528,
-     "rust-native-1c <- rust-lance": 3.1863,
-     "rust-lance-1c <- rust-lance": 4.062564999998131,
-     "parquet <- parquet": 4.115716999990582
+     "nanolance-py <- nanolance": 1.8873609999445762,
+     "rust-lance <- nanolance": 2.505264999967949,
+     "nanolance-cpp <- nanolance": 1.6068,
+     "nanolance-cpp-retain <- nanolance": 1.57553,
+     "nanolance-cpp-mt <- nanolance": 1.58117,
+     "rust-native <- nanolance": 3.074,
+     "rust-native-1c <- nanolance": 3.4939,
+     "rust-lance-1c <- nanolance": 3.886695000005602,
+     "nanolance-py <- rust-lance": 1.771695999991607,
+     "rust-lance <- rust-lance": 2.4135069999147163,
+     "nanolance-cpp <- rust-lance": 1.60798,
+     "nanolance-cpp-retain <- rust-lance": 1.5357,
+     "nanolance-cpp-mt <- rust-lance": 1.53454,
+     "rust-native <- rust-lance": 2.9042,
+     "rust-native-1c <- rust-lance": 3.6662,
+     "rust-lance-1c <- rust-lance": 4.080682999983765,
+     "parquet <- parquet": 4.982844999972258
     },
     "size": {
-     "rust-native": 720252,
+     "rust-native": 715068,
      "nanolance": 721736,
-     "rust-lance": 726780,
+     "rust-lance": 715772,
      "parquet": 666006
     },
     "peak_mb": {
-     "nanolance-cpp write": 8.95703,
-     "nanolance-cpp-mt write": 9.38281,
-     "nanolance-cpp-budget write": 9.36328,
+     "nanolance-cpp write": 9.08594,
+     "nanolance-cpp-mt write": 9.62109,
+     "nanolance-cpp-budget write": 9.05469,
      "rust-native write": 19.26,
-     "rust-native-1c write": 18.96,
-     "nanolance-cpp read <- nanolance": 5.75391,
-     "nanolance-cpp-mt read <- nanolance": 5.71875,
-     "rust-native read <- nanolance": 40.31,
-     "rust-native-1c read <- nanolance": 39.31,
-     "nanolance-cpp read <- rust-lance": 6.01172,
-     "nanolance-cpp-mt read <- rust-lance": 5.96484,
-     "rust-native read <- rust-lance": 39.12,
-     "rust-native-1c read <- rust-lance": 39.46
+     "rust-native-1c write": 19.18,
+     "nanolance-cpp read <- nanolance": 5.71094,
+     "nanolance-cpp-mt read <- nanolance": 5.67188,
+     "rust-native read <- nanolance": 39.96,
+     "rust-native-1c read <- nanolance": 38.78,
+     "nanolance-cpp read <- rust-lance": 6.16797,
+     "nanolance-cpp-mt read <- rust-lance": 6.00391,
+     "rust-native read <- rust-lance": 38.79,
+     "rust-native-1c read <- rust-lance": 38.96
     },
     "errors": {},
     "category": "string",
@@ -944,55 +944,55 @@
     "rows": 5000,
     "arrow_bytes": 4502610,
     "write_ms": {
-     "nanolance-cpp": 7.68258,
-     "nanolance-cpp-mt": 7.72787,
-     "nanolance-cpp-budget": 7.69311,
-     "rust-native": 12.3939,
-     "rust-native-1c": 11.956,
-     "nanolance-py": 7.533713000015041,
-     "rust-lance": 12.683608999992657,
-     "parquet": 15.177871999981107,
-     "rust-lance-1c": 14.102531000020235
+     "nanolance-cpp": 8.84481,
+     "nanolance-cpp-mt": 8.67957,
+     "nanolance-cpp-budget": 8.62171,
+     "rust-native": 13.3059,
+     "rust-native-1c": 13.2529,
+     "nanolance-py": 6.602190999956292,
+     "rust-lance": 13.885351999988416,
+     "parquet": 15.512230000013005,
+     "rust-lance-1c": 14.883474000043861
     },
     "read_ms": {
-     "nanolance-py <- nanolance": 1.4348419999805628,
-     "rust-lance <- nanolance": 3.9751609999996163,
-     "nanolance-cpp <- nanolance": 1.40759,
-     "nanolance-cpp-retain <- nanolance": 1.39939,
-     "nanolance-cpp-mt <- nanolance": 1.42254,
-     "rust-native <- nanolance": 3.9826,
-     "rust-native-1c <- nanolance": 2.8117,
-     "rust-lance-1c <- nanolance": 3.4954340000012962,
-     "nanolance-py <- rust-lance": 1.4477160000012645,
-     "rust-lance <- rust-lance": 2.4102849999962928,
-     "nanolance-cpp <- rust-lance": 1.44058,
-     "nanolance-cpp-retain <- rust-lance": 1.4133,
-     "nanolance-cpp-mt <- rust-lance": 1.43308,
-     "rust-native <- rust-lance": 3.8292,
-     "rust-native-1c <- rust-lance": 2.9124,
-     "rust-lance-1c <- rust-lance": 2.9857409999749507,
-     "parquet <- parquet": 5.877376999990247
+     "nanolance-py <- nanolance": 1.2651799999048308,
+     "rust-lance <- nanolance": 4.133278000040264,
+     "nanolance-cpp <- nanolance": 1.12005,
+     "nanolance-cpp-retain <- nanolance": 1.02779,
+     "nanolance-cpp-mt <- nanolance": 1.01948,
+     "rust-native <- nanolance": 4.076,
+     "rust-native-1c <- nanolance": 3.2395,
+     "rust-lance-1c <- nanolance": 3.6440740000216465,
+     "nanolance-py <- rust-lance": 1.1355020000110017,
+     "rust-lance <- rust-lance": 3.2483349999665734,
+     "nanolance-cpp <- rust-lance": 1.10316,
+     "nanolance-cpp-retain <- rust-lance": 1.02776,
+     "nanolance-cpp-mt <- rust-lance": 1.13933,
+     "rust-native <- rust-lance": 4.0663,
+     "rust-native-1c <- rust-lance": 3.0983,
+     "rust-lance-1c <- rust-lance": 3.972314999941773,
+     "parquet <- parquet": 6.288042000051064
     },
     "size": {
-     "rust-native": 897084,
+     "rust-native": 904444,
      "nanolance": 885960,
-     "rust-lance": 894844,
+     "rust-lance": 897020,
      "parquet": 979907
     },
     "peak_mb": {
-     "nanolance-cpp write": 16.4297,
-     "nanolance-cpp-mt write": 16.7812,
-     "nanolance-cpp-budget write": 16.4844,
-     "rust-native write": 18.22,
-     "rust-native-1c write": 17.74,
-     "nanolance-cpp read <- nanolance": 7.10547,
-     "nanolance-cpp-mt read <- nanolance": 7.08594,
-     "rust-native read <- nanolance": 40.81,
-     "rust-native-1c read <- nanolance": 41.34,
-     "nanolance-cpp read <- rust-lance": 7.25,
-     "nanolance-cpp-mt read <- rust-lance": 7.14844,
-     "rust-native read <- rust-lance": 41.88,
-     "rust-native-1c read <- rust-lance": 41.91
+     "nanolance-cpp write": 17.7812,
+     "nanolance-cpp-mt write": 17.4297,
+     "nanolance-cpp-budget write": 17.6992,
+     "rust-native write": 17.86,
+     "rust-native-1c write": 18.08,
+     "nanolance-cpp read <- nanolance": 7.25391,
+     "nanolance-cpp-mt read <- nanolance": 7.37891,
+     "rust-native read <- nanolance": 40.85,
+     "rust-native-1c read <- nanolance": 42.14,
+     "nanolance-cpp read <- rust-lance": 7.25781,
+     "nanolance-cpp-mt read <- rust-lance": 7.27344,
+     "rust-native read <- rust-lance": 42.07,
+     "rust-native-1c read <- rust-lance": 41.43
     },
     "errors": {},
     "category": "string",
@@ -1002,34 +1002,34 @@
     "rows": 50000,
     "arrow_bytes": 2199710,
     "write_ms": {
-     "nanolance-cpp": 3.30866,
-     "nanolance-cpp-mt": 3.34406,
-     "nanolance-cpp-budget": 3.31937,
-     "rust-native": 2.9265,
-     "rust-native-1c": 2.7259,
-     "nanolance-py": 2.532464000012169,
-     "rust-lance": 3.440581999996084,
-     "parquet": 6.608423999978186,
-     "rust-lance-1c": 3.0616319999978714
+     "nanolance-cpp": 3.04669,
+     "nanolance-cpp-mt": 2.94746,
+     "nanolance-cpp-budget": 2.90221,
+     "rust-native": 2.9846,
+     "rust-native-1c": 2.225,
+     "nanolance-py": 2.4345229999198637,
+     "rust-lance": 3.268277000074704,
+     "parquet": 6.882929999960652,
+     "rust-lance-1c": 2.8089189999036535
     },
     "read_ms": {
-     "nanolance-py <- nanolance": 0.5231579999929181,
-     "rust-lance <- nanolance": 1.4142659999833995,
-     "nanolance-cpp <- nanolance": 0.473234,
-     "nanolance-cpp-retain <- nanolance": 0.50845,
-     "nanolance-cpp-mt <- nanolance": 0.451484,
-     "rust-native <- nanolance": 1.5364,
-     "rust-native-1c <- nanolance": 1.8955,
-     "rust-lance-1c <- nanolance": 3.002232000028471,
-     "nanolance-py <- rust-lance": 0.4935819999900559,
-     "rust-lance <- rust-lance": 2.033090999987053,
-     "nanolance-cpp <- rust-lance": 0.510224,
-     "nanolance-cpp-retain <- rust-lance": 0.467544,
-     "nanolance-cpp-mt <- rust-lance": 0.458868,
-     "rust-native <- rust-lance": 1.5676,
-     "rust-native-1c <- rust-lance": 2.3551,
-     "rust-lance-1c <- rust-lance": 3.577366999991227,
-     "parquet <- parquet": 4.591962999995758
+     "nanolance-py <- nanolance": 0.659864999988713,
+     "rust-lance <- nanolance": 1.917243999969287,
+     "nanolance-cpp <- nanolance": 0.612538,
+     "nanolance-cpp-retain <- nanolance": 0.588528,
+     "nanolance-cpp-mt <- nanolance": 0.592562,
+     "rust-native <- nanolance": 2.4867,
+     "rust-native-1c <- nanolance": 2.387,
+     "rust-lance-1c <- nanolance": 2.8572569999596453,
+     "nanolance-py <- rust-lance": 0.8437010000079681,
+     "rust-lance <- rust-lance": 2.635172999930546,
+     "nanolance-cpp <- rust-lance": 0.724275,
+     "nanolance-cpp-retain <- rust-lance": 0.638284,
+     "nanolance-cpp-mt <- rust-lance": 0.63581,
+     "rust-native <- rust-lance": 2.1913,
+     "rust-native-1c <- rust-lance": 2.2595,
+     "rust-lance-1c <- rust-lance": 3.695498999945812,
+     "parquet <- parquet": 4.46559099998467
     },
     "size": {
      "rust-native": 2215334,
@@ -1038,19 +1038,19 @@
      "parquet": 2193392
     },
     "peak_mb": {
-     "nanolance-cpp write": 5.13281,
-     "nanolance-cpp-mt write": 5,
-     "nanolance-cpp-budget write": 5.32422,
-     "rust-native write": 18.47,
-     "rust-native-1c write": 18.75,
-     "nanolance-cpp read <- nanolance": 7.39453,
-     "nanolance-cpp-mt read <- nanolance": 7.20312,
-     "rust-native read <- nanolance": 39.45,
-     "rust-native-1c read <- nanolance": 39.82,
-     "nanolance-cpp read <- rust-lance": 8.5625,
-     "nanolance-cpp-mt read <- rust-lance": 8.58984,
-     "rust-native read <- rust-lance": 39.56,
-     "rust-native-1c read <- rust-lance": 40.5
+     "nanolance-cpp write": 5.35938,
+     "nanolance-cpp-mt write": 5.24219,
+     "nanolance-cpp-budget write": 5.21094,
+     "rust-native write": 18.88,
+     "rust-native-1c write": 18.72,
+     "nanolance-cpp read <- nanolance": 7.19922,
+     "nanolance-cpp-mt read <- nanolance": 7.21875,
+     "rust-native read <- nanolance": 39.55,
+     "rust-native-1c read <- nanolance": 39.34,
+     "nanolance-cpp read <- rust-lance": 8.72656,
+     "nanolance-cpp-mt read <- rust-lance": 8.57422,
+     "rust-native read <- rust-lance": 40.43,
+     "rust-native-1c read <- rust-lance": 39.79
     },
     "errors": {},
     "category": "string",
@@ -1060,34 +1060,34 @@
     "rows": 100000,
     "arrow_bytes": 1600000,
     "write_ms": {
-     "nanolance-cpp": 1.28365,
-     "nanolance-cpp-mt": 1.26595,
-     "nanolance-cpp-budget": 1.29094,
-     "rust-native": 2.5407,
-     "rust-native-1c": 2.3281,
-     "nanolance-py": 1.6527899999800866,
-     "rust-lance": 2.896163000002616,
-     "parquet": 5.995197000004282,
-     "rust-lance-1c": 2.83958900001835
+     "nanolance-cpp": 1.08199,
+     "nanolance-cpp-mt": 1.08492,
+     "nanolance-cpp-budget": 1.14746,
+     "rust-native": 2.5295,
+     "rust-native-1c": 2.1054,
+     "nanolance-py": 1.5650650000225141,
+     "rust-lance": 3.1063710000580613,
+     "parquet": 6.43762799995784,
+     "rust-lance-1c": 2.4375659999122945
     },
     "read_ms": {
-     "nanolance-py <- nanolance": 0.40733200000886427,
-     "rust-lance <- nanolance": 1.3976829999933216,
-     "nanolance-cpp <- nanolance": 0.353911,
-     "nanolance-cpp-retain <- nanolance": 0.327462,
-     "nanolance-cpp-mt <- nanolance": 0.391501,
-     "rust-native <- nanolance": 1.4309,
-     "rust-native-1c <- nanolance": 1.9207,
-     "rust-lance-1c <- nanolance": 1.2823870000033821,
-     "nanolance-py <- rust-lance": 0.37979000001087115,
-     "rust-lance <- rust-lance": 1.5481510000086018,
-     "nanolance-cpp <- rust-lance": 0.3687,
-     "nanolance-cpp-retain <- rust-lance": 0.344815,
-     "nanolance-cpp-mt <- rust-lance": 0.392183,
-     "rust-native <- rust-lance": 1.667,
-     "rust-native-1c <- rust-lance": 1.0559,
-     "rust-lance-1c <- rust-lance": 2.890444000001935,
-     "parquet <- parquet": 2.377989000024172
+     "nanolance-py <- nanolance": 0.4200810000156707,
+     "rust-lance <- nanolance": 1.765069999919433,
+     "nanolance-cpp <- nanolance": 0.322739,
+     "nanolance-cpp-retain <- nanolance": 0.311648,
+     "nanolance-cpp-mt <- nanolance": 0.315983,
+     "rust-native <- nanolance": 1.8927,
+     "rust-native-1c <- nanolance": 2.0671,
+     "rust-lance-1c <- nanolance": 1.6554549999909796,
+     "nanolance-py <- rust-lance": 0.6223650000265479,
+     "rust-lance <- rust-lance": 2.1116289999554283,
+     "nanolance-cpp <- rust-lance": 0.505197,
+     "nanolance-cpp-retain <- rust-lance": 0.470634,
+     "nanolance-cpp-mt <- rust-lance": 0.49146,
+     "rust-native <- rust-lance": 1.9038,
+     "rust-native-1c <- rust-lance": 1.896,
+     "rust-lance-1c <- rust-lance": 2.1377320000510736,
+     "parquet <- parquet": 2.3495290000710156
     },
     "size": {
      "rust-native": 1604976,
@@ -1096,19 +1096,19 @@
      "parquet": 1724080
     },
     "peak_mb": {
-     "nanolance-cpp write": 3.64062,
-     "nanolance-cpp-mt write": 3.99219,
-     "nanolance-cpp-budget write": 3.58594,
-     "rust-native write": 16.74,
-     "rust-native-1c write": 17.03,
-     "nanolance-cpp read <- nanolance": 4.64844,
-     "nanolance-cpp-mt read <- nanolance": 4.50781,
-     "rust-native read <- nanolance": 37.19,
-     "rust-native-1c read <- nanolance": 37.7,
-     "nanolance-cpp read <- rust-lance": 6.81641,
-     "nanolance-cpp-mt read <- rust-lance": 6.70312,
-     "rust-native read <- rust-lance": 39.02,
-     "rust-native-1c read <- rust-lance": 39.19
+     "nanolance-cpp write": 3.63281,
+     "nanolance-cpp-mt write": 3.76562,
+     "nanolance-cpp-budget write": 3.5625,
+     "rust-native write": 16.76,
+     "rust-native-1c write": 17.38,
+     "nanolance-cpp read <- nanolance": 4.625,
+     "nanolance-cpp-mt read <- nanolance": 4.52344,
+     "rust-native read <- nanolance": 38.0,
+     "rust-native-1c read <- nanolance": 37.71,
+     "nanolance-cpp read <- rust-lance": 6.73828,
+     "nanolance-cpp-mt read <- rust-lance": 6.77344,
+     "rust-native read <- rust-lance": 38.78,
+     "rust-native-1c read <- rust-lance": 39.26
     },
     "errors": {},
     "category": "string",
@@ -1118,34 +1118,34 @@
     "rows": 200000,
     "arrow_bytes": 1625000,
     "write_ms": {
-     "nanolance-cpp": 1.70487,
-     "nanolance-cpp-mt": 1.77593,
-     "nanolance-cpp-budget": 1.72178,
-     "rust-native": 5.7468,
-     "rust-native-1c": 5.5843,
-     "nanolance-py": 1.9872149999855537,
-     "rust-lance": 6.1421720000112145,
-     "parquet": 15.865840000003573,
-     "rust-lance-1c": 5.763293999962116
+     "nanolance-cpp": 1.77083,
+     "nanolance-cpp-mt": 1.77348,
+     "nanolance-cpp-budget": 1.83598,
+     "rust-native": 6.5352,
+     "rust-native-1c": 5.7252,
+     "nanolance-py": 2.0264909999241354,
+     "rust-lance": 6.534012999964034,
+     "parquet": 16.29833000004055,
+     "rust-lance-1c": 6.0099290000152905
     },
     "read_ms": {
-     "nanolance-py <- nanolance": 0.40601900002457114,
-     "rust-lance <- nanolance": 2.1035450000113087,
-     "nanolance-cpp <- nanolance": 0.368649,
-     "nanolance-cpp-retain <- nanolance": 0.380742,
-     "nanolance-cpp-mt <- nanolance": 0.375923,
-     "rust-native <- nanolance": 2.3278,
-     "rust-native-1c <- nanolance": 2.44,
-     "rust-lance-1c <- nanolance": 3.038100000026134,
-     "nanolance-py <- rust-lance": 0.4045659999860618,
-     "rust-lance <- rust-lance": 2.17287199996008,
-     "nanolance-cpp <- rust-lance": 0.35325,
-     "nanolance-cpp-retain <- rust-lance": 0.361086,
-     "nanolance-cpp-mt <- rust-lance": 0.385942,
-     "rust-native <- rust-lance": 2.2057,
-     "rust-native-1c <- rust-lance": 2.3882,
-     "rust-lance-1c <- rust-lance": 3.089294999995218,
-     "parquet <- parquet": 4.026356999986547
+     "nanolance-py <- nanolance": 0.42334900001606,
+     "rust-lance <- nanolance": 2.5887389999752486,
+     "nanolance-cpp <- nanolance": 0.399268,
+     "nanolance-cpp-retain <- nanolance": 0.378106,
+     "nanolance-cpp-mt <- nanolance": 0.397637,
+     "rust-native <- nanolance": 2.6364,
+     "rust-native-1c <- nanolance": 2.3449,
+     "rust-lance-1c <- nanolance": 2.676228000041192,
+     "nanolance-py <- rust-lance": 0.4163370000469513,
+     "rust-lance <- rust-lance": 2.5690789999543995,
+     "nanolance-cpp <- rust-lance": 0.386981,
+     "nanolance-cpp-retain <- rust-lance": 0.362892,
+     "nanolance-cpp-mt <- rust-lance": 0.369886,
+     "rust-native <- rust-lance": 2.3112,
+     "rust-native-1c <- rust-lance": 2.3513,
+     "rust-lance-1c <- rust-lance": 2.765517999932854,
+     "parquet <- parquet": 3.9768309999317353
     },
     "size": {
      "rust-native": 448236,
@@ -1154,19 +1154,19 @@
      "parquet": 473589
     },
     "peak_mb": {
-     "nanolance-cpp write": 3.81641,
-     "nanolance-cpp-mt write": 3.84766,
-     "nanolance-cpp-budget write": 4.32422,
-     "rust-native write": 17.59,
-     "rust-native-1c write": 17.56,
-     "nanolance-cpp read <- nanolance": 4.80469,
-     "nanolance-cpp-mt read <- nanolance": 4.80859,
-     "rust-native read <- nanolance": 38.69,
-     "rust-native-1c read <- nanolance": 38.06,
-     "nanolance-cpp read <- rust-lance": 4.75391,
-     "nanolance-cpp-mt read <- rust-lance": 4.73438,
-     "rust-native read <- rust-lance": 39.11,
-     "rust-native-1c read <- rust-lance": 38.36
+     "nanolance-cpp write": 3.91016,
+     "nanolance-cpp-mt write": 3.73438,
+     "nanolance-cpp-budget write": 3.75391,
+     "rust-native write": 17.82,
+     "rust-native-1c write": 17.71,
+     "nanolance-cpp read <- nanolance": 4.77734,
+     "nanolance-cpp-mt read <- nanolance": 4.65625,
+     "rust-native read <- nanolance": 38.09,
+     "rust-native-1c read <- nanolance": 38.71,
+     "nanolance-cpp read <- rust-lance": 4.77344,
+     "nanolance-cpp-mt read <- rust-lance": 4.90234,
+     "rust-native read <- rust-lance": 38.33,
+     "rust-native-1c read <- rust-lance": 38.34
     },
     "errors": {},
     "category": "nullable",
@@ -1176,55 +1176,55 @@
     "rows": 50000,
     "arrow_bytes": 2329125,
     "write_ms": {
-     "nanolance-cpp": 9.54124,
-     "nanolance-cpp-mt": 7.19179,
-     "nanolance-cpp-budget": 9.395,
-     "rust-native": 10.3695,
-     "rust-native-1c": 10.1445,
-     "nanolance-py": 6.42718500000683,
-     "rust-lance": 10.26436899996952,
-     "parquet": 11.578907000000527,
-     "rust-lance-1c": 11.203414000021894
+     "nanolance-cpp": 9.79306,
+     "nanolance-cpp-mt": 7.02965,
+     "nanolance-cpp-budget": 9.30595,
+     "rust-native": 11.4741,
+     "rust-native-1c": 10.9099,
+     "nanolance-py": 6.97154599993155,
+     "rust-lance": 10.738091000007444,
+     "parquet": 11.69831200002136,
+     "rust-lance-1c": 11.364870000079463
     },
     "read_ms": {
-     "nanolance-py <- nanolance": 1.5303499999959058,
-     "rust-lance <- nanolance": 2.1692750000283922,
-     "nanolance-cpp <- nanolance": 1.26895,
-     "nanolance-cpp-retain <- nanolance": 1.28404,
-     "nanolance-cpp-mt <- nanolance": 1.2571,
-     "rust-native <- nanolance": 2.6811,
-     "rust-native-1c <- nanolance": 3.1718,
-     "rust-lance-1c <- nanolance": 3.754037000021526,
-     "nanolance-py <- rust-lance": 1.5140299999529816,
-     "rust-lance <- rust-lance": 2.4510620000341987,
-     "nanolance-cpp <- rust-lance": 1.24293,
-     "nanolance-cpp-retain <- rust-lance": 1.28393,
-     "nanolance-cpp-mt <- rust-lance": 1.2511,
-     "rust-native <- rust-lance": 2.6921,
-     "rust-native-1c <- rust-lance": 3.313,
-     "rust-lance-1c <- rust-lance": 4.064596999967307,
-     "parquet <- parquet": 4.031505000000379
+     "nanolance-py <- nanolance": 1.853404000030423,
+     "rust-lance <- nanolance": 2.7652059999354606,
+     "nanolance-cpp <- nanolance": 1.60756,
+     "nanolance-cpp-retain <- nanolance": 1.50582,
+     "nanolance-cpp-mt <- nanolance": 1.50866,
+     "rust-native <- nanolance": 2.9581,
+     "rust-native-1c <- nanolance": 3.656,
+     "rust-lance-1c <- nanolance": 4.143350999925133,
+     "nanolance-py <- rust-lance": 1.8785250000519227,
+     "rust-lance <- rust-lance": 2.5192719999722613,
+     "nanolance-cpp <- rust-lance": 1.54651,
+     "nanolance-cpp-retain <- rust-lance": 1.56127,
+     "nanolance-cpp-mt <- rust-lance": 1.56549,
+     "rust-native <- rust-lance": 2.7496,
+     "rust-native-1c <- rust-lance": 3.4537,
+     "rust-lance-1c <- rust-lance": 4.250871000067491,
+     "parquet <- parquet": 4.345194999928026
     },
     "size": {
-     "rust-native": 705032,
+     "rust-native": 702472,
      "nanolance": 677064,
-     "rust-lance": 691080,
+     "rust-lance": 690248,
      "parquet": 612029
     },
     "peak_mb": {
-     "nanolance-cpp write": 8.63672,
-     "nanolance-cpp-mt write": 8.91406,
-     "nanolance-cpp-budget write": 8.54297,
-     "rust-native write": 18.88,
-     "rust-native-1c write": 18.89,
-     "nanolance-cpp read <- nanolance": 5.50391,
-     "nanolance-cpp-mt read <- nanolance": 5.61328,
-     "rust-native read <- nanolance": 40.24,
-     "rust-native-1c read <- nanolance": 39.8,
-     "nanolance-cpp read <- rust-lance": 6.07031,
-     "nanolance-cpp-mt read <- rust-lance": 5.99219,
-     "rust-native read <- rust-lance": 38.5,
-     "rust-native-1c read <- rust-lance": 38.99
+     "nanolance-cpp write": 8.90625,
+     "nanolance-cpp-mt write": 9.01562,
+     "nanolance-cpp-budget write": 8.89844,
+     "rust-native write": 18.86,
+     "rust-native-1c write": 19.0,
+     "nanolance-cpp read <- nanolance": 5.51953,
+     "nanolance-cpp-mt read <- nanolance": 5.5625,
+     "rust-native read <- nanolance": 39.68,
+     "rust-native-1c read <- nanolance": 39.44,
+     "nanolance-cpp read <- rust-lance": 5.91406,
+     "nanolance-cpp-mt read <- rust-lance": 5.82031,
+     "rust-native read <- rust-lance": 39.53,
+     "rust-native-1c read <- rust-lance": 38.96
     },
     "errors": {},
     "category": "nullable",
@@ -1234,34 +1234,34 @@
     "rows": 10000,
     "arrow_bytes": 5120000,
     "write_ms": {
-     "nanolance-cpp": 2.55212,
-     "nanolance-cpp-mt": 2.00327,
-     "nanolance-cpp-budget": 2.13349,
-     "rust-native": 5.553,
-     "rust-native-1c": 5.1274,
-     "nanolance-py": 2.5751130000344347,
-     "rust-lance": 5.691428000034193,
-     "parquet": 33.31046499999957,
-     "rust-lance-1c": 5.27587199997015
+     "nanolance-cpp": 2.65089,
+     "nanolance-cpp-mt": 2.38441,
+     "nanolance-cpp-budget": 2.2392,
+     "rust-native": 6.4415,
+     "rust-native-1c": 5.3026,
+     "nanolance-py": 2.749385000015536,
+     "rust-lance": 6.416645000058452,
+     "parquet": 52.987583000003724,
+     "rust-lance-1c": 5.208218999996461
     },
     "read_ms": {
-     "nanolance-py <- nanolance": 0.743929999998727,
-     "rust-lance <- nanolance": 2.0903370000269206,
-     "nanolance-cpp <- nanolance": 0.626701,
-     "nanolance-cpp-retain <- nanolance": 0.765921,
-     "nanolance-cpp-mt <- nanolance": 0.697694,
-     "rust-native <- nanolance": 4.9599,
-     "rust-native-1c <- nanolance": 2.4151,
-     "rust-lance-1c <- nanolance": 1.9097599999895465,
-     "nanolance-py <- rust-lance": 0.7762810000144782,
-     "rust-lance <- rust-lance": 1.5483939999967333,
-     "nanolance-cpp <- rust-lance": 0.710498,
-     "nanolance-cpp-retain <- rust-lance": 0.602086,
-     "nanolance-cpp-mt <- rust-lance": 0.748389,
-     "rust-native <- rust-lance": 2.6238,
-     "rust-native-1c <- rust-lance": 3.8172,
-     "rust-lance-1c <- rust-lance": 3.9935049999826333,
-     "parquet <- parquet": 10.926783999991585
+     "nanolance-py <- nanolance": 0.8808200000203215,
+     "rust-lance <- nanolance": 2.481008000017937,
+     "nanolance-cpp <- nanolance": 0.92097,
+     "nanolance-cpp-retain <- nanolance": 0.877649,
+     "nanolance-cpp-mt <- nanolance": 0.819697,
+     "rust-native <- nanolance": 5.0151,
+     "rust-native-1c <- nanolance": 2.4766,
+     "rust-lance-1c <- nanolance": 2.3279230000525786,
+     "nanolance-py <- rust-lance": 1.202893000026961,
+     "rust-lance <- rust-lance": 2.0432259999552116,
+     "nanolance-cpp <- rust-lance": 1.03918,
+     "nanolance-cpp-retain <- rust-lance": 1.03801,
+     "nanolance-cpp-mt <- rust-lance": 1.00368,
+     "rust-native <- rust-lance": 3.4939,
+     "rust-native-1c <- rust-lance": 1.6933,
+     "rust-lance-1c <- rust-lance": 4.3250689999467795,
+     "parquet <- parquet": 13.201133000052323
     },
     "size": {
      "rust-native": 5120247,
@@ -1270,19 +1270,19 @@
      "parquet": 5398372
     },
     "peak_mb": {
-     "nanolance-cpp write": 7.28906,
-     "nanolance-cpp-mt write": 7.26562,
-     "nanolance-cpp-budget write": 7.16016,
-     "rust-native write": 27.24,
-     "rust-native-1c write": 27.33,
-     "nanolance-cpp read <- nanolance": 11.1328,
-     "nanolance-cpp-mt read <- nanolance": 11.1719,
-     "rust-native read <- nanolance": 44.43,
-     "rust-native-1c read <- nanolance": 44.69,
-     "nanolance-cpp read <- rust-lance": 11.9609,
-     "nanolance-cpp-mt read <- rust-lance": 11.8867,
-     "rust-native read <- rust-lance": 45.38,
-     "rust-native-1c read <- rust-lance": 46.16
+     "nanolance-cpp write": 7.17969,
+     "nanolance-cpp-mt write": 7.10156,
+     "nanolance-cpp-budget write": 7.29297,
+     "rust-native write": 27.38,
+     "rust-native-1c write": 27.08,
+     "nanolance-cpp read <- nanolance": 11.2188,
+     "nanolance-cpp-mt read <- nanolance": 11.2227,
+     "rust-native read <- nanolance": 44.77,
+     "rust-native-1c read <- nanolance": 44.12,
+     "nanolance-cpp read <- rust-lance": 12.0039,
+     "nanolance-cpp-mt read <- rust-lance": 11.8789,
+     "rust-native read <- rust-lance": 45.3,
+     "rust-native-1c read <- rust-lance": 45.77
     },
     "errors": {},
     "category": "nested",
@@ -1292,55 +1292,55 @@
     "rows": 50000,
     "arrow_bytes": 1438890,
     "write_ms": {
-     "nanolance-cpp": 6.91383,
-     "nanolance-cpp-mt": 5.97485,
-     "nanolance-cpp-budget": 7.05474,
-     "rust-native": 6.197,
-     "rust-native-1c": 7.0001,
-     "nanolance-py": 6.94660399994973,
-     "rust-lance": 6.422525999994377,
-     "parquet": 11.116259000004902,
-     "rust-lance-1c": 7.551885999987462
+     "nanolance-cpp": 6.33362,
+     "nanolance-cpp-mt": 5.99901,
+     "nanolance-cpp-budget": 6.37281,
+     "rust-native": 6.1206,
+     "rust-native-1c": 6.5678,
+     "nanolance-py": 6.878579000044738,
+     "rust-lance": 6.5813439999828915,
+     "parquet": 12.422547000028317,
+     "rust-lance-1c": 7.152184000005946
     },
     "read_ms": {
-     "nanolance-py <- nanolance": 1.2167439999757335,
-     "rust-lance <- nanolance": 1.9071940000117138,
-     "nanolance-cpp <- nanolance": 0.961467,
-     "nanolance-cpp-retain <- nanolance": 0.927293,
-     "nanolance-cpp-mt <- nanolance": 1.00693,
-     "rust-native <- nanolance": 2.3093,
-     "rust-native-1c <- nanolance": 1.8214,
-     "rust-lance-1c <- nanolance": 2.393985999958659,
-     "nanolance-py <- rust-lance": 1.2599459999478313,
-     "rust-lance <- rust-lance": 1.767847999985861,
-     "nanolance-cpp <- rust-lance": 0.964533,
-     "nanolance-cpp-retain <- rust-lance": 0.95709,
-     "nanolance-cpp-mt <- rust-lance": 1.31896,
-     "rust-native <- rust-lance": 2.1464,
-     "rust-native-1c <- rust-lance": 2.6446,
-     "rust-lance-1c <- rust-lance": 2.619055999957709,
-     "parquet <- parquet": 3.7230099999874255
+     "nanolance-py <- nanolance": 1.010046999908809,
+     "rust-lance <- nanolance": 2.300131999959376,
+     "nanolance-cpp <- nanolance": 0.828655,
+     "nanolance-cpp-retain <- nanolance": 0.809206,
+     "nanolance-cpp-mt <- nanolance": 0.703196,
+     "rust-native <- nanolance": 2.1167,
+     "rust-native-1c <- nanolance": 1.7133,
+     "rust-lance-1c <- nanolance": 2.4978259999670627,
+     "nanolance-py <- rust-lance": 1.0561560000041936,
+     "rust-lance <- rust-lance": 2.0994029999883423,
+     "nanolance-cpp <- rust-lance": 0.863366,
+     "nanolance-cpp-retain <- rust-lance": 0.851203,
+     "nanolance-cpp-mt <- rust-lance": 0.923654,
+     "rust-native <- rust-lance": 2.1936,
+     "rust-native-1c <- rust-lance": 2.1931,
+     "rust-lance-1c <- rust-lance": 2.6043079999453767,
+     "parquet <- parquet": 3.7209960000836872
     },
     "size": {
-     "rust-native": 875409,
+     "rust-native": 875537,
      "nanolance": 864104,
-     "rust-lance": 875025,
+     "rust-lance": 875665,
      "parquet": 725990
     },
     "peak_mb": {
-     "nanolance-cpp write": 5.89453,
-     "nanolance-cpp-mt write": 7.0625,
-     "nanolance-cpp-budget write": 6.21484,
-     "rust-native write": 18.68,
-     "rust-native-1c write": 18.62,
-     "nanolance-cpp read <- nanolance": 4.62109,
-     "nanolance-cpp-mt read <- nanolance": 5.12891,
-     "rust-native read <- nanolance": 38.77,
-     "rust-native-1c read <- nanolance": 39.18,
-     "nanolance-cpp read <- rust-lance": 5.1875,
-     "nanolance-cpp-mt read <- rust-lance": 5.49609,
-     "rust-native read <- rust-lance": 38.8,
-     "rust-native-1c read <- rust-lance": 38.7
+     "nanolance-cpp write": 6.30859,
+     "nanolance-cpp-mt write": 7.34766,
+     "nanolance-cpp-budget write": 6.05469,
+     "rust-native write": 18.86,
+     "rust-native-1c write": 18.72,
+     "nanolance-cpp read <- nanolance": 4.57422,
+     "nanolance-cpp-mt read <- nanolance": 5.25,
+     "rust-native read <- nanolance": 38.53,
+     "rust-native-1c read <- nanolance": 39.37,
+     "nanolance-cpp read <- rust-lance": 4.94531,
+     "nanolance-cpp-mt read <- rust-lance": 5.37891,
+     "rust-native read <- rust-lance": 38.57,
+     "rust-native-1c read <- rust-lance": 38.9
     },
     "errors": {},
     "category": "nested",
@@ -1350,34 +1350,34 @@
     "rows": 50000,
     "arrow_bytes": 1801552,
     "write_ms": {
-     "nanolance-cpp": 3.97742,
-     "nanolance-cpp-mt": 3.86658,
-     "nanolance-cpp-budget": 4.07672,
-     "rust-native": 7.3855,
-     "rust-native-1c": 7.6936,
-     "nanolance-py": 2.7521050000132163,
-     "rust-lance": 6.480755999973553,
-     "parquet": 20.6449849999899,
-     "rust-lance-1c": 8.104100000025483
+     "nanolance-cpp": 4.02829,
+     "nanolance-cpp-mt": 3.5002,
+     "nanolance-cpp-budget": 3.97096,
+     "rust-native": 6.5,
+     "rust-native-1c": 7.6445,
+     "nanolance-py": 2.758542999913516,
+     "rust-lance": 6.701379999981327,
+     "parquet": 23.662682000008317,
+     "rust-lance-1c": 8.094848000041566
     },
     "read_ms": {
-     "nanolance-py <- nanolance": 1.9797709999807012,
-     "rust-lance <- nanolance": 2.239345000020876,
-     "nanolance-cpp <- nanolance": 1.88773,
-     "nanolance-cpp-retain <- nanolance": 1.92096,
-     "nanolance-cpp-mt <- nanolance": 1.91817,
-     "rust-native <- nanolance": 2.7669,
-     "rust-native-1c <- nanolance": 3.4087,
-     "rust-lance-1c <- nanolance": 3.6625570000410335,
-     "nanolance-py <- rust-lance": 1.9241570000190222,
-     "rust-lance <- rust-lance": 2.0840060000182348,
-     "nanolance-cpp <- rust-lance": 1.89885,
-     "nanolance-cpp-retain <- rust-lance": 1.91559,
-     "nanolance-cpp-mt <- rust-lance": 1.93194,
-     "rust-native <- rust-lance": 3.1906,
-     "rust-native-1c <- rust-lance": 3.1595,
-     "rust-lance-1c <- rust-lance": 3.864254000006895,
-     "parquet <- parquet": 4.8038200000064535
+     "nanolance-py <- nanolance": 2.4637349999920843,
+     "rust-lance <- nanolance": 2.7639669999643957,
+     "nanolance-cpp <- nanolance": 2.22368,
+     "nanolance-cpp-retain <- nanolance": 2.27338,
+     "nanolance-cpp-mt <- nanolance": 2.31243,
+     "rust-native <- nanolance": 3.0595,
+     "rust-native-1c <- nanolance": 3.735,
+     "rust-lance-1c <- nanolance": 4.2004829999768845,
+     "nanolance-py <- rust-lance": 2.4785120000387906,
+     "rust-lance <- rust-lance": 2.6158649999388217,
+     "nanolance-cpp <- rust-lance": 2.17346,
+     "nanolance-cpp-retain <- rust-lance": 2.1153,
+     "nanolance-cpp-mt <- rust-lance": 2.18372,
+     "rust-native <- rust-lance": 3.1195,
+     "rust-native-1c <- rust-lance": 3.5431,
+     "rust-lance-1c <- rust-lance": 4.4032780000407,
+     "parquet <- parquet": 5.558087000054002
     },
     "size": {
      "rust-native": 590054,
@@ -1386,19 +1386,19 @@
      "parquet": 1024879
     },
     "peak_mb": {
-     "nanolance-cpp write": 5.85156,
-     "nanolance-cpp-mt write": 5.83984,
-     "nanolance-cpp-budget write": 5.69141,
-     "rust-native write": 19.24,
-     "rust-native-1c write": 19.14,
-     "nanolance-cpp read <- nanolance": 7.29688,
-     "nanolance-cpp-mt read <- nanolance": 7.40625,
-     "rust-native read <- nanolance": 40.16,
-     "rust-native-1c read <- nanolance": 39.54,
-     "nanolance-cpp read <- rust-lance": 7.72266,
-     "nanolance-cpp-mt read <- rust-lance": 7.57422,
-     "rust-native read <- rust-lance": 40.78,
-     "rust-native-1c read <- rust-lance": 40.25
+     "nanolance-cpp write": 5.69141,
+     "nanolance-cpp-mt write": 6.03516,
+     "nanolance-cpp-budget write": 6.01953,
+     "rust-native write": 19.02,
+     "rust-native-1c write": 18.84,
+     "nanolance-cpp read <- nanolance": 7.47266,
+     "nanolance-cpp-mt read <- nanolance": 7.375,
+     "rust-native read <- nanolance": 40.77,
+     "rust-native-1c read <- nanolance": 39.96,
+     "nanolance-cpp read <- rust-lance": 7.67578,
+     "nanolance-cpp-mt read <- rust-lance": 7.71484,
+     "rust-native read <- rust-lance": 41.15,
+     "rust-native-1c read <- rust-lance": 39.89
     },
     "errors": {},
     "category": "nested",
@@ -1408,34 +1408,34 @@
     "rows": 30000,
     "arrow_bytes": 829603,
     "write_ms": {
-     "nanolance-cpp": 5.85688,
-     "nanolance-cpp-mt": 4.76217,
-     "nanolance-cpp-budget": 5.79832,
-     "rust-native": 5.7696,
-     "rust-native-1c": 6.4303,
-     "nanolance-py": 4.362644999957865,
-     "rust-lance": 6.479033000005074,
-     "parquet": 4.16681899997684,
-     "rust-lance-1c": 6.530929999996715
+     "nanolance-cpp": 5.43399,
+     "nanolance-cpp-mt": 5.0281,
+     "nanolance-cpp-budget": 5.39931,
+     "rust-native": 6.1635,
+     "rust-native-1c": 5.6572,
+     "nanolance-py": 4.49425399995107,
+     "rust-lance": 5.8032860000594155,
+     "parquet": 4.439506999915466,
+     "rust-lance-1c": 5.839736999973866
     },
     "read_ms": {
-     "nanolance-py <- nanolance": 1.6158500000074127,
-     "rust-lance <- nanolance": 2.1524340000382836,
-     "nanolance-cpp <- nanolance": 2.29985,
-     "nanolance-cpp-retain <- nanolance": 1.86424,
-     "nanolance-cpp-mt <- nanolance": 2.34558,
-     "rust-native <- nanolance": 2.328,
-     "rust-native-1c <- nanolance": 2.9291,
-     "rust-lance-1c <- nanolance": 3.1828199999495155,
-     "nanolance-py <- rust-lance": 1.4619930000208115,
-     "rust-lance <- rust-lance": 2.20448900000747,
-     "nanolance-cpp <- rust-lance": 1.61507,
-     "nanolance-cpp-retain <- rust-lance": 1.59601,
-     "nanolance-cpp-mt <- rust-lance": 1.6462,
-     "rust-native <- rust-lance": 2.3841,
-     "rust-native-1c <- rust-lance": 2.9901,
-     "rust-lance-1c <- rust-lance": 3.2391849999839906,
-     "parquet <- parquet": 1.920991000019967
+     "nanolance-py <- nanolance": 1.7834859999084074,
+     "rust-lance <- nanolance": 2.553121000005376,
+     "nanolance-cpp <- nanolance": 2.22616,
+     "nanolance-cpp-retain <- nanolance": 1.80713,
+     "nanolance-cpp-mt <- nanolance": 2.11359,
+     "rust-native <- nanolance": 2.6783,
+     "rust-native-1c <- nanolance": 2.7554,
+     "rust-lance-1c <- nanolance": 3.145908999954372,
+     "nanolance-py <- rust-lance": 1.5556950000927827,
+     "rust-lance <- rust-lance": 2.5936749999573294,
+     "nanolance-cpp <- rust-lance": 1.62084,
+     "nanolance-cpp-retain <- rust-lance": 1.59396,
+     "nanolance-cpp-mt <- rust-lance": 1.55432,
+     "rust-native <- rust-lance": 2.3918,
+     "rust-native-1c <- rust-lance": 2.7498,
+     "rust-lance-1c <- rust-lance": 3.178552999997919,
+     "parquet <- parquet": 2.0489260000431386
     },
     "size": {
      "rust-native": 119931,
@@ -1444,19 +1444,19 @@
      "parquet": 100258
     },
     "peak_mb": {
-     "nanolance-cpp write": 4.39844,
-     "nanolance-cpp-mt write": 4.65234,
-     "nanolance-cpp-budget write": 4.66797,
-     "rust-native write": 17.1,
-     "rust-native-1c write": 17.98,
-     "nanolance-cpp read <- nanolance": 4.84766,
-     "nanolance-cpp-mt read <- nanolance": 4.94531,
-     "rust-native read <- nanolance": 38.62,
-     "rust-native-1c read <- nanolance": 37.84,
-     "nanolance-cpp read <- rust-lance": 4.33203,
-     "nanolance-cpp-mt read <- rust-lance": 4.42578,
-     "rust-native read <- rust-lance": 38.32,
-     "rust-native-1c read <- rust-lance": 38.93
+     "nanolance-cpp write": 4.84766,
+     "nanolance-cpp-mt write": 4.57812,
+     "nanolance-cpp-budget write": 4.55078,
+     "rust-native write": 17.22,
+     "rust-native-1c write": 17.94,
+     "nanolance-cpp read <- nanolance": 4.8125,
+     "nanolance-cpp-mt read <- nanolance": 5.08984,
+     "rust-native read <- nanolance": 37.74,
+     "rust-native-1c read <- nanolance": 37.49,
+     "nanolance-cpp read <- rust-lance": 4.40234,
+     "nanolance-cpp-mt read <- rust-lance": 4.45312,
+     "rust-native read <- rust-lance": 39.12,
+     "rust-native-1c read <- rust-lance": 39.01
     },
     "errors": {},
     "category": "nested",
@@ -1466,34 +1466,34 @@
     "rows": 30000,
     "arrow_bytes": 960000,
     "write_ms": {
-     "nanolance-cpp": 3.84269,
-     "nanolance-cpp-mt": 3.43821,
-     "nanolance-cpp-budget": 3.85505,
-     "rust-native": 5.2757,
-     "rust-native-1c": 6.2563,
-     "nanolance-py": 3.182399000024816,
-     "rust-lance": 5.281694000018433,
-     "parquet": 6.100184000047193,
-     "rust-lance-1c": 6.346344000007775
+     "nanolance-cpp": 3.29124,
+     "nanolance-cpp-mt": 3.38037,
+     "nanolance-cpp-budget": 3.24729,
+     "rust-native": 4.0922,
+     "rust-native-1c": 5.2944,
+     "nanolance-py": 2.970019000031243,
+     "rust-lance": 4.787304000046788,
+     "parquet": 5.755969000006189,
+     "rust-lance-1c": 5.522574999986318
     },
     "read_ms": {
-     "nanolance-py <- nanolance": 1.273892000028809,
-     "rust-lance <- nanolance": 1.9750820000012936,
-     "nanolance-cpp <- nanolance": 2.58607,
-     "nanolance-cpp-retain <- nanolance": 2.0304,
-     "nanolance-cpp-mt <- nanolance": 1.78999,
-     "rust-native <- nanolance": 2.2803,
-     "rust-native-1c <- nanolance": 2.6513,
-     "rust-lance-1c <- nanolance": 2.7214880000201447,
-     "nanolance-py <- rust-lance": 1.0826939999901697,
-     "rust-lance <- rust-lance": 2.247411000041666,
-     "nanolance-cpp <- rust-lance": 1.60561,
-     "nanolance-cpp-retain <- rust-lance": 1.62412,
-     "nanolance-cpp-mt <- rust-lance": 1.53051,
-     "rust-native <- rust-lance": 2.2443,
-     "rust-native-1c <- rust-lance": 2.7644,
-     "rust-lance-1c <- rust-lance": 2.992554000002201,
-     "parquet <- parquet": 2.1452800000361094
+     "nanolance-py <- nanolance": 1.3055450000365454,
+     "rust-lance <- nanolance": 2.290290000019013,
+     "nanolance-cpp <- nanolance": 2.46886,
+     "nanolance-cpp-retain <- nanolance": 2.04339,
+     "nanolance-cpp-mt <- nanolance": 1.79228,
+     "rust-native <- nanolance": 2.5734,
+     "rust-native-1c <- nanolance": 2.4133,
+     "rust-lance-1c <- nanolance": 2.6435630001060417,
+     "nanolance-py <- rust-lance": 1.087516999973559,
+     "rust-lance <- rust-lance": 2.2798930000362816,
+     "nanolance-cpp <- rust-lance": 1.75993,
+     "nanolance-cpp-retain <- rust-lance": 1.75338,
+     "nanolance-cpp-mt <- rust-lance": 1.34914,
+     "rust-native <- rust-lance": 2.1394,
+     "rust-native-1c <- rust-lance": 2.5153,
+     "rust-lance-1c <- rust-lance": 2.913710999905561,
+     "parquet <- parquet": 2.5256699999545162
     },
     "size": {
      "rust-native": 190307,
@@ -1502,19 +1502,19 @@
      "parquet": 197956
     },
     "peak_mb": {
-     "nanolance-cpp write": 4.21094,
-     "nanolance-cpp-mt write": 4.18359,
-     "nanolance-cpp-budget write": 4.17578,
-     "rust-native write": 19.29,
-     "rust-native-1c write": 19.03,
-     "nanolance-cpp read <- nanolance": 5.29297,
-     "nanolance-cpp-mt read <- nanolance": 5.79688,
-     "rust-native read <- nanolance": 39.52,
-     "rust-native-1c read <- nanolance": 39.13,
-     "nanolance-cpp read <- rust-lance": 5.27344,
-     "nanolance-cpp-mt read <- rust-lance": 5.74609,
-     "rust-native read <- rust-lance": 39.71,
-     "rust-native-1c read <- rust-lance": 40.13
+     "nanolance-cpp write": 4.24609,
+     "nanolance-cpp-mt write": 4.26562,
+     "nanolance-cpp-budget write": 4.20703,
+     "rust-native write": 19.31,
+     "rust-native-1c write": 18.84,
+     "nanolance-cpp read <- nanolance": 5.10938,
+     "nanolance-cpp-mt read <- nanolance": 6.35156,
+     "rust-native read <- nanolance": 38.77,
+     "rust-native-1c read <- nanolance": 38.3,
+     "nanolance-cpp read <- rust-lance": 5.24609,
+     "nanolance-cpp-mt read <- rust-lance": 5.94531,
+     "rust-native read <- rust-lance": 39.02,
+     "rust-native-1c read <- rust-lance": 39.0
     },
     "errors": {},
     "category": "nested",
@@ -1524,34 +1524,34 @@
     "rows": 20000,
     "arrow_bytes": 522500,
     "write_ms": {
-     "nanolance-cpp": 2.73858,
-     "nanolance-cpp-mt": 2.53498,
-     "nanolance-cpp-budget": 2.70675,
-     "rust-native": 3.8019,
-     "rust-native-1c": 3.9265,
-     "nanolance-py": 2.34971200001155,
-     "rust-lance": 4.229447000000164,
-     "parquet": 3.830630999971163,
-     "rust-lance-1c": 4.441573000008248
+     "nanolance-cpp": 2.25498,
+     "nanolance-cpp-mt": 2.28698,
+     "nanolance-cpp-budget": 2.21293,
+     "rust-native": 3.1843,
+     "rust-native-1c": 3.175,
+     "nanolance-py": 2.088912000090204,
+     "rust-lance": 3.469349999932092,
+     "parquet": 4.1407059999301055,
+     "rust-lance-1c": 3.409906999991108
     },
     "read_ms": {
-     "nanolance-py <- nanolance": 1.1474450000150682,
-     "rust-lance <- nanolance": 1.819451000017125,
-     "nanolance-cpp <- nanolance": 1.47269,
-     "nanolance-cpp-retain <- nanolance": 1.11723,
-     "nanolance-cpp-mt <- nanolance": 1.29791,
-     "rust-native <- nanolance": 1.6178,
-     "rust-native-1c <- nanolance": 1.8127,
-     "rust-lance-1c <- nanolance": 2.0137050000244017,
-     "nanolance-py <- rust-lance": 0.7046179999861124,
-     "rust-lance <- rust-lance": 1.743970999996236,
-     "nanolance-cpp <- rust-lance": 1.30744,
-     "nanolance-cpp-retain <- rust-lance": 0.918577,
-     "nanolance-cpp-mt <- rust-lance": 0.964073,
-     "rust-native <- rust-lance": 1.6367,
-     "rust-native-1c <- rust-lance": 1.7335,
-     "rust-lance-1c <- rust-lance": 1.8073489999892445,
-     "parquet <- parquet": 1.3712960000020757
+     "nanolance-py <- nanolance": 0.916873000051055,
+     "rust-lance <- nanolance": 1.862168999991809,
+     "nanolance-cpp <- nanolance": 1.37929,
+     "nanolance-cpp-retain <- nanolance": 1.08257,
+     "nanolance-cpp-mt <- nanolance": 1.21995,
+     "rust-native <- nanolance": 1.718,
+     "rust-native-1c <- nanolance": 1.6616,
+     "rust-lance-1c <- nanolance": 1.901419999967402,
+     "nanolance-py <- rust-lance": 0.7004430000279172,
+     "rust-lance <- rust-lance": 1.8451009999580492,
+     "nanolance-cpp <- rust-lance": 1.27695,
+     "nanolance-cpp-retain <- rust-lance": 0.905887,
+     "nanolance-cpp-mt <- rust-lance": 1.18903,
+     "rust-native <- rust-lance": 1.9161,
+     "rust-native-1c <- rust-lance": 1.4807,
+     "rust-lance-1c <- rust-lance": 1.6723090000141383,
+     "parquet <- parquet": 1.5543659999366355
     },
     "size": {
      "rust-native": 109131,
@@ -1560,19 +1560,19 @@
      "parquet": 113773
     },
     "peak_mb": {
-     "nanolance-cpp write": 2.93359,
-     "nanolance-cpp-mt write": 3.02344,
-     "nanolance-cpp-budget write": 3.17578,
-     "rust-native write": 17.91,
-     "rust-native-1c write": 17.04,
-     "nanolance-cpp read <- nanolance": 4.14844,
-     "nanolance-cpp-mt read <- nanolance": 4.59375,
-     "rust-native read <- nanolance": 38.83,
-     "rust-native-1c read <- nanolance": 37.39,
-     "nanolance-cpp read <- rust-lance": 4,
-     "nanolance-cpp-mt read <- rust-lance": 4.51562,
-     "rust-native read <- rust-lance": 38.24,
-     "rust-native-1c read <- rust-lance": 38.64
+     "nanolance-cpp write": 2.96875,
+     "nanolance-cpp-mt write": 3.13281,
+     "nanolance-cpp-budget write": 3.35547,
+     "rust-native write": 17.87,
+     "rust-native-1c write": 17.22,
+     "nanolance-cpp read <- nanolance": 4.09766,
+     "nanolance-cpp-mt read <- nanolance": 4.68359,
+     "rust-native read <- nanolance": 38.26,
+     "rust-native-1c read <- nanolance": 38.0,
+     "nanolance-cpp read <- rust-lance": 3.90234,
+     "nanolance-cpp-mt read <- rust-lance": 4.48828,
+     "rust-native read <- rust-lance": 38.23,
+     "rust-native-1c read <- rust-lance": 37.3
     },
     "errors": {},
     "category": "nested",
@@ -1582,34 +1582,34 @@
     "rows": 20000,
     "arrow_bytes": 280000,
     "write_ms": {
-     "nanolance-cpp": 1.71161,
-     "nanolance-cpp-mt": 1.70239,
-     "nanolance-cpp-budget": 1.71275,
-     "rust-native": 2.4264,
-     "rust-native-1c": 2.2966,
-     "nanolance-py": 1.3068639999573861,
-     "rust-lance": 2.88262899999836,
-     "parquet": 2.288077000002886,
-     "rust-lance-1c": 2.6446830000281807
+     "nanolance-cpp": 1.42941,
+     "nanolance-cpp-mt": 1.42577,
+     "nanolance-cpp-budget": 1.37558,
+     "rust-native": 2.347,
+     "rust-native-1c": 1.8383,
+     "nanolance-py": 1.2418069999284853,
+     "rust-lance": 2.6073910000832257,
+     "parquet": 2.4391729999706513,
+     "rust-lance-1c": 2.0115440000836315
     },
     "read_ms": {
-     "nanolance-py <- nanolance": 0.6526099999746293,
-     "rust-lance <- nanolance": 1.2937879999981305,
-     "nanolance-cpp <- nanolance": 0.943433,
-     "nanolance-cpp-retain <- nanolance": 0.549828,
-     "nanolance-cpp-mt <- nanolance": 0.94134,
-     "rust-native <- nanolance": 1.2335,
-     "rust-native-1c <- nanolance": 1.1287,
-     "rust-lance-1c <- nanolance": 1.1595880000072611,
-     "nanolance-py <- rust-lance": 0.6316109999602304,
-     "rust-lance <- rust-lance": 1.2442459999988387,
-     "nanolance-cpp <- rust-lance": 0.86158,
-     "nanolance-cpp-retain <- rust-lance": 0.575445,
-     "nanolance-cpp-mt <- rust-lance": 0.893019,
-     "rust-native <- rust-lance": 1.2612,
-     "rust-native-1c <- rust-lance": 1.1807,
-     "rust-lance-1c <- rust-lance": 1.1809980000521136,
-     "parquet <- parquet": 0.8797320000439868
+     "nanolance-py <- nanolance": 0.6363789999568326,
+     "rust-lance <- nanolance": 1.439408999999614,
+     "nanolance-cpp <- nanolance": 0.837254,
+     "nanolance-cpp-retain <- nanolance": 0.533181,
+     "nanolance-cpp-mt <- nanolance": 0.844768,
+     "rust-native <- nanolance": 1.3354,
+     "rust-native-1c <- nanolance": 1.0398,
+     "rust-lance-1c <- nanolance": 1.2133790000916633,
+     "nanolance-py <- rust-lance": 0.6451530000504135,
+     "rust-lance <- rust-lance": 1.435538999999153,
+     "nanolance-cpp <- rust-lance": 0.798823,
+     "nanolance-cpp-retain <- rust-lance": 0.488423,
+     "nanolance-cpp-mt <- rust-lance": 0.754188,
+     "rust-native <- rust-lance": 1.3288,
+     "rust-native-1c <- rust-lance": 1.0786,
+     "rust-lance-1c <- rust-lance": 1.1684789999435452,
+     "parquet <- parquet": 0.9318339999708769
     },
     "size": {
      "rust-native": 56664,
@@ -1618,19 +1618,19 @@
      "parquet": 96453
     },
     "peak_mb": {
-     "nanolance-cpp write": 2.48828,
+     "nanolance-cpp write": 2.36328,
      "nanolance-cpp-mt write": 2.73438,
-     "nanolance-cpp-budget write": 2.53516,
-     "rust-native write": 17.5,
-     "rust-native-1c write": 16.82,
-     "nanolance-cpp read <- nanolance": 3.89453,
-     "nanolance-cpp-mt read <- nanolance": 3.77344,
-     "rust-native read <- nanolance": 37.27,
-     "rust-native-1c read <- nanolance": 37.79,
-     "nanolance-cpp read <- rust-lance": 3.58594,
-     "nanolance-cpp-mt read <- rust-lance": 3.63672,
-     "rust-native read <- rust-lance": 37.21,
-     "rust-native-1c read <- rust-lance": 38.0
+     "nanolance-cpp-budget write": 2.48828,
+     "rust-native write": 17.57,
+     "rust-native-1c write": 16.57,
+     "nanolance-cpp read <- nanolance": 3.91406,
+     "nanolance-cpp-mt read <- nanolance": 3.75391,
+     "rust-native read <- nanolance": 36.91,
+     "rust-native-1c read <- nanolance": 37.4,
+     "nanolance-cpp read <- rust-lance": 3.67969,
+     "nanolance-cpp-mt read <- rust-lance": 3.52734,
+     "rust-native read <- rust-lance": 37.74,
+     "rust-native-1c read <- rust-lance": 36.96
     },
     "errors": {},
     "category": "nested",
@@ -1640,55 +1640,55 @@
     "rows": 30000,
     "arrow_bytes": 4139164,
     "write_ms": {
-     "nanolance-cpp": 16.4986,
-     "nanolance-cpp-mt": 11.797,
-     "nanolance-cpp-budget": 16.4437,
-     "rust-native": 11.7008,
-     "rust-native-1c": 20.0618,
-     "nanolance-py": 10.393919000023288,
-     "rust-lance": 14.040545000000293,
-     "parquet": 26.605913000025794,
-     "rust-lance-1c": 19.42389800001365
+     "nanolance-cpp": 18.1589,
+     "nanolance-cpp-mt": 11.302,
+     "nanolance-cpp-budget": 16.7454,
+     "rust-native": 12.9224,
+     "rust-native-1c": 19.6361,
+     "nanolance-py": 11.661411999966731,
+     "rust-lance": 11.93927999997868,
+     "parquet": 27.476287000013144,
+     "rust-lance-1c": 19.357762000026923
     },
     "read_ms": {
-     "nanolance-py <- nanolance": 1.920459999951163,
-     "rust-lance <- nanolance": 3.9346249999994143,
-     "nanolance-cpp <- nanolance": 3.40854,
-     "nanolance-cpp-retain <- nanolance": 3.44553,
-     "nanolance-cpp-mt <- nanolance": 2.62782,
-     "rust-native <- nanolance": 5.2376,
-     "rust-native-1c <- nanolance": 7.1483,
-     "rust-lance-1c <- nanolance": 7.78771699998515,
-     "nanolance-py <- rust-lance": 1.9846100000222577,
-     "rust-lance <- rust-lance": 4.1403689999697235,
-     "nanolance-cpp <- rust-lance": 3.04982,
-     "nanolance-cpp-retain <- rust-lance": 3.15969,
-     "nanolance-cpp-mt <- rust-lance": 2.30378,
-     "rust-native <- rust-lance": 5.2464,
-     "rust-native-1c <- rust-lance": 7.7237,
-     "rust-lance-1c <- rust-lance": 8.323679000000084,
-     "parquet <- parquet": 4.545257000017955
+     "nanolance-py <- nanolance": 2.1195560000251135,
+     "rust-lance <- nanolance": 4.685951000055866,
+     "nanolance-cpp <- nanolance": 3.68182,
+     "nanolance-cpp-retain <- nanolance": 3.64958,
+     "nanolance-cpp-mt <- nanolance": 2.35171,
+     "rust-native <- nanolance": 4.6452,
+     "rust-native-1c <- nanolance": 7.1189,
+     "rust-lance-1c <- nanolance": 7.777867999948285,
+     "nanolance-py <- rust-lance": 2.096722000032969,
+     "rust-lance <- rust-lance": 5.388817999914863,
+     "nanolance-cpp <- rust-lance": 3.49516,
+     "nanolance-cpp-retain <- rust-lance": 3.45187,
+     "nanolance-cpp-mt <- rust-lance": 2.02041,
+     "rust-native <- rust-lance": 6.0824,
+     "rust-native-1c <- rust-lance": 7.4847,
+     "rust-lance-1c <- rust-lance": 7.960457999956816,
+     "parquet <- parquet": 4.6515640000279745
     },
     "size": {
-     "rust-native": 1829200,
+     "rust-native": 1834960,
      "nanolance": 1826600,
-     "rust-lance": 1827792,
+     "rust-lance": 1826192,
      "parquet": 1859836
     },
     "peak_mb": {
-     "nanolance-cpp write": 11.2969,
-     "nanolance-cpp-mt write": 15.3008,
-     "nanolance-cpp-budget write": 11.2773,
-     "rust-native write": 22.99,
-     "rust-native-1c write": 21.92,
-     "nanolance-cpp read <- nanolance": 8.18359,
-     "nanolance-cpp-mt read <- nanolance": 10.1367,
-     "rust-native read <- nanolance": 42.71,
-     "rust-native-1c read <- nanolance": 42.64,
-     "nanolance-cpp read <- rust-lance": 8.07812,
-     "nanolance-cpp-mt read <- rust-lance": 9.97266,
-     "rust-native read <- rust-lance": 42.58,
-     "rust-native-1c read <- rust-lance": 43.71
+     "nanolance-cpp write": 11.3711,
+     "nanolance-cpp-mt write": 15.75,
+     "nanolance-cpp-budget write": 11.3789,
+     "rust-native write": 22.39,
+     "rust-native-1c write": 21.61,
+     "nanolance-cpp read <- nanolance": 8.15234,
+     "nanolance-cpp-mt read <- nanolance": 10.1875,
+     "rust-native read <- nanolance": 42.37,
+     "rust-native-1c read <- nanolance": 42.43,
+     "nanolance-cpp read <- rust-lance": 8.14844,
+     "nanolance-cpp-mt read <- rust-lance": 10.0586,
+     "rust-native read <- rust-lance": 42.72,
+     "rust-native-1c read <- rust-lance": 42.95
     },
     "errors": {},
     "category": "mixed",
@@ -1701,62 +1701,62 @@
    "builds": {
     "id BTREE": {
      "rust": {
-      "median_ms": 56.103277,
-      "min_ms": 53.280758999999996,
-      "samples": 170
+      "median_ms": 63.879217000000004,
+      "min_ms": 59.842802,
+      "samples": 156
      },
      "nanolance": {
-      "median_ms": 42.158457,
-      "min_ms": 41.037681,
-      "samples": 237
+      "median_ms": 47.504692,
+      "min_ms": 45.526853,
+      "samples": 211
      }
     },
     "f BTREE": {
      "rust": {
-      "median_ms": 66.613885,
-      "min_ms": 62.436157,
-      "samples": 149
+      "median_ms": 71.161661,
+      "min_ms": 68.721405,
+      "samples": 141
      },
      "nanolance": {
-      "median_ms": 51.998509,
-      "min_ms": 48.840715,
-      "samples": 193
+      "median_ms": 60.526064,
+      "min_ms": 56.635155,
+      "samples": 166
      }
     },
     "s BTREE": {
      "rust": {
-      "median_ms": 138.80131400000002,
-      "min_ms": 136.739111,
-      "samples": 72
+      "median_ms": 147.153566,
+      "min_ms": 145.129054,
+      "samples": 68
      },
      "nanolance": {
-      "median_ms": 86.050856,
-      "min_ms": 82.501732,
+      "median_ms": 86.297854,
+      "min_ms": 83.227726,
       "samples": 116
      }
     },
     "cat BITMAP": {
      "rust": {
-      "median_ms": 102.17766,
-      "min_ms": 99.91380699999999,
-      "samples": 98
+      "median_ms": 94.048172,
+      "min_ms": 92.034869,
+      "samples": 107
      },
      "nanolance": {
-      "median_ms": 29.487275,
-      "min_ms": 28.501392,
-      "samples": 339
+      "median_ms": 28.401473,
+      "min_ms": 27.48509,
+      "samples": 352
      }
     },
     "tags LABEL_LIST": {
      "rust": {
-      "median_ms": 177.306399,
-      "min_ms": 173.977509,
-      "samples": 57
+      "median_ms": 169.764232,
+      "min_ms": 167.512249,
+      "samples": 59
      },
      "nanolance": {
-      "median_ms": 79.697788,
-      "min_ms": 74.800347,
-      "samples": 125
+      "median_ms": 79.372352,
+      "min_ms": 73.576746,
+      "samples": 126
      }
     }
    },
@@ -1764,211 +1764,211 @@
     "all|id = 123456": {
      "rows": 1,
      "rust": {
-      "median_ms": 0.697744,
-      "min_ms": 0.596673,
+      "median_ms": 0.873151,
+      "min_ms": 0.7198289999999999,
       "rows": 1,
-      "samples": 14285
+      "samples": 11411
      },
      "nanolance": {
       "rows": 1,
-      "median_ms": 0.307755,
-      "min_ms": 0.287187,
-      "samples": 31305
+      "median_ms": 0.255445,
+      "min_ms": 0.217228,
+      "samples": 38456
      }
     },
     "all|id < 1000": {
      "rows": 1000,
      "rust": {
-      "median_ms": 10.808019,
-      "min_ms": 9.419032000000001,
+      "median_ms": 10.150991999999999,
+      "min_ms": 9.473432,
       "rows": 1000,
-      "samples": 912
+      "samples": 978
      },
      "nanolance": {
       "rows": 1000,
-      "median_ms": 0.747958,
-      "min_ms": 0.70638,
-      "samples": 13263
+      "median_ms": 0.833577,
+      "min_ms": 0.768163,
+      "samples": 11922
      }
     },
     "all|id BETWEEN 1000000 AND 1100000": {
      "rows": 0,
      "rust": {
-      "median_ms": 0.34871199999999997,
-      "min_ms": 0.29717699999999997,
+      "median_ms": 0.36363,
+      "min_ms": 0.29012299999999996,
       "rows": 0,
-      "samples": 28953
+      "samples": 27297
      },
      "nanolance": {
       "rows": 0,
-      "median_ms": 0.066254,
-      "min_ms": 0.064711,
-      "samples": 146224
+      "median_ms": 0.036311,
+      "min_ms": 0.035349,
+      "samples": 269594
      }
     },
     "all|s = 'user_00012345'": {
      "rows": 0,
      "rust": {
-      "median_ms": 0.372687,
-      "min_ms": 0.31657199999999996,
+      "median_ms": 0.374523,
+      "min_ms": 0.270375,
       "rows": 0,
-      "samples": 27378
+      "samples": 26660
      },
      "nanolance": {
       "rows": 0,
-      "median_ms": 0.234108,
-      "min_ms": 0.227545,
-      "samples": 41406
+      "median_ms": 0.172872,
+      "min_ms": 0.150343,
+      "samples": 56690
      }
     },
     "all|cat = 'c7'": {
      "rows": 10028,
      "rust": {
-      "median_ms": 16.940906,
-      "min_ms": 16.068373,
+      "median_ms": 19.500599,
+      "min_ms": 18.455982,
       "rows": 10028,
-      "samples": 582
+      "samples": 512
      },
      "nanolance": {
       "rows": 10028,
-      "median_ms": 2.552412,
-      "min_ms": 2.114603,
-      "samples": 3891
+      "median_ms": 2.455196,
+      "min_ms": 2.199341,
+      "samples": 4061
      }
     },
     "all|array_has_any(tags, ['t5'])": {
      "rows": 4986,
      "rust": {
-      "median_ms": 13.891955,
-      "min_ms": 13.237079000000001,
+      "median_ms": 15.307468,
+      "min_ms": 14.659115,
       "rows": 4986,
-      "samples": 718
+      "samples": 653
      },
      "nanolance": {
       "rows": 4986,
-      "median_ms": 2.044932,
-      "min_ms": 1.906013,
-      "samples": 4752
+      "median_ms": 2.050382,
+      "min_ms": 1.95654,
+      "samples": 4838
      }
     },
     "all|cat = 'c7' AND id < 50000": {
      "rows": 972,
      "rust": {
-      "median_ms": 11.028731,
-      "min_ms": 9.992737,
+      "median_ms": 10.360401,
+      "min_ms": 9.45148,
       "rows": 972,
-      "samples": 902
+      "samples": 963
      },
      "nanolance": {
       "rows": 972,
-      "median_ms": 1.536502,
-      "min_ms": 1.449679,
-      "samples": 6448
+      "median_ms": 1.765398,
+      "min_ms": 1.671078,
+      "samples": 5634
      }
     },
     "id|id = 123456": {
      "rows": 1,
      "rust": {
-      "median_ms": 0.615089,
-      "min_ms": 0.544448,
+      "median_ms": 0.6862090000000001,
+      "min_ms": 0.584362,
       "rows": 1,
-      "samples": 16094
+      "samples": 14376
      },
      "nanolance": {
       "rows": 1,
-      "median_ms": 0.230321,
-      "min_ms": 0.212417,
-      "samples": 42756
+      "median_ms": 0.172135,
+      "min_ms": 0.148992,
+      "samples": 57177
      }
     },
     "id|id < 1000": {
      "rows": 1000,
      "rust": {
-      "median_ms": 1.217486,
-      "min_ms": 1.090038,
+      "median_ms": 1.570422,
+      "min_ms": 1.3409229999999999,
       "rows": 1000,
-      "samples": 8175
+      "samples": 6348
      },
      "nanolance": {
       "rows": 1000,
-      "median_ms": 0.318956,
-      "min_ms": 0.295322,
-      "samples": 31129
+      "median_ms": 0.321938,
+      "min_ms": 0.273923,
+      "samples": 30761
      }
     },
     "id|id BETWEEN 1000000 AND 1100000": {
      "rows": 0,
      "rust": {
-      "median_ms": 0.37429999999999997,
-      "min_ms": 0.322793,
+      "median_ms": 0.384516,
+      "min_ms": 0.309301,
       "rows": 0,
-      "samples": 26786
+      "samples": 25847
      },
      "nanolance": {
       "rows": 0,
-      "median_ms": 0.065823,
-      "min_ms": 0.06388,
-      "samples": 147251
+      "median_ms": 0.035914,
+      "min_ms": 0.034249,
+      "samples": 272809
      }
     },
     "id|s = 'user_00012345'": {
      "rows": 0,
      "rust": {
-      "median_ms": 0.40108,
-      "min_ms": 0.344053,
+      "median_ms": 0.40489600000000003,
+      "min_ms": 0.307749,
       "rows": 0,
-      "samples": 25378
+      "samples": 24607
      },
      "nanolance": {
       "rows": 0,
-      "median_ms": 0.232124,
-      "min_ms": 0.225562,
-      "samples": 41868
+      "median_ms": 0.172492,
+      "min_ms": 0.156774,
+      "samples": 56944
      }
     },
     "id|cat = 'c7'": {
      "rows": 10028,
      "rust": {
-      "median_ms": 2.486929,
-      "min_ms": 2.362127,
+      "median_ms": 3.125451,
+      "min_ms": 2.9617839999999998,
       "rows": 10028,
-      "samples": 4010
+      "samples": 3191
      },
      "nanolance": {
       "rows": 10028,
-      "median_ms": 0.885986,
-      "min_ms": 0.845531,
-      "samples": 10894
+      "median_ms": 0.978988,
+      "min_ms": 0.908857,
+      "samples": 9860
      }
     },
     "id|array_has_any(tags, ['t5'])": {
      "rows": 4986,
      "rust": {
-      "median_ms": 1.793404,
-      "min_ms": 1.700159,
+      "median_ms": 2.297504,
+      "min_ms": 2.1781650000000004,
       "rows": 4986,
-      "samples": 5559
+      "samples": 4341
      },
      "nanolance": {
       "rows": 4986,
-      "median_ms": 1.506546,
-      "min_ms": 1.445663,
-      "samples": 6519
+      "median_ms": 1.53238,
+      "min_ms": 1.427032,
+      "samples": 6314
      }
     },
     "id|cat = 'c7' AND id < 50000": {
      "rows": 972,
      "rust": {
-      "median_ms": 1.378457,
-      "min_ms": 1.224739,
+      "median_ms": 1.703614,
+      "min_ms": 1.520717,
       "rows": 972,
-      "samples": 7124
+      "samples": 5828
      },
      "nanolance": {
       "rows": 972,
-      "median_ms": 1.110345,
-      "min_ms": 1.064921,
-      "samples": 8937
+      "median_ms": 1.307426,
+      "min_ms": 1.214295,
+      "samples": 7596
      }
     }
    }
@@ -1977,45 +1977,45 @@
    "builds": {
     "IVF_FLAT": {
      "rust": {
-      "median_ms": 1180.465122,
-      "min_ms": 994.141767,
+      "median_ms": 1217.758589,
+      "min_ms": 997.368496,
       "samples": 9
      },
      "nanolance": {
-      "median_ms": 1506.201604,
-      "min_ms": 1059.888775,
+      "median_ms": 1270.82427,
+      "min_ms": 1111.610139,
       "samples": 8
      }
     },
     "IVF_PQ": {
      "rust": {
-      "median_ms": 18643.19286,
-      "min_ms": 18311.142091,
+      "median_ms": 19221.220373,
+      "min_ms": 18942.779211,
       "samples": 5
      },
      "nanolance": {
-      "median_ms": 8878.808356,
-      "min_ms": 8674.495614,
+      "median_ms": 10333.966433,
+      "min_ms": 10145.843534,
       "samples": 5
      }
     },
     "IVF_HNSW_SQ": {
      "rust": {
-      "median_ms": 2695.174035,
-      "min_ms": 2438.8664599999997,
+      "median_ms": 2824.6875170000003,
+      "min_ms": 2614.715994,
       "samples": 5
      },
      "nanolance": {
-      "median_ms": 2834.332917,
-      "min_ms": 2429.049405,
+      "median_ms": 3239.6334,
+      "min_ms": 2761.456709,
       "samples": 5
      }
     },
     "IVF_RQ": {
      "rust": null,
      "nanolance": {
-      "median_ms": 1759.750738,
-      "min_ms": 1534.211222,
+      "median_ms": 1836.503256,
+      "min_ms": 1519.540418,
       "samples": 6
      }
     }
@@ -2023,208 +2023,208 @@
    "searches": {
     "IVF_FLAT|k=10": {
      "rust": {
-      "median_ms": 1.12333086,
-      "min_ms": 1.0795986,
-      "samples": 178
+      "median_ms": 1.37479038,
+      "min_ms": 1.2923842399999999,
+      "samples": 146
      },
      "nanolance": {
-      "median_ms": 0.359047,
-      "min_ms": 0.333279,
-      "samples": 539
+      "median_ms": 0.343316,
+      "min_ms": 0.304285,
+      "samples": 579
      }
     },
     "IVF_FLAT|k=100": {
      "rust": {
-      "median_ms": 1.31377164,
-      "min_ms": 1.2505843,
-      "samples": 152
+      "median_ms": 1.5917737000000003,
+      "min_ms": 1.4725025,
+      "samples": 126
      },
      "nanolance": {
-      "median_ms": 0.542845,
-      "min_ms": 0.521684,
-      "samples": 363
+      "median_ms": 0.561865,
+      "min_ms": 0.48785,
+      "samples": 357
      }
     },
     "IVF_FLAT|k=10, nprobes=32": {
      "rust": {
-      "median_ms": 1.46345854,
-      "min_ms": 1.3540571600000002,
-      "samples": 134
+      "median_ms": 1.70369176,
+      "min_ms": 1.59767546,
+      "samples": 117
      },
      "nanolance": {
-      "median_ms": 0.685525,
-      "min_ms": 0.669258,
-      "samples": 288
+      "median_ms": 0.693529,
+      "min_ms": 0.647794,
+      "samples": 285
      }
     },
     "IVF_FLAT|k=10, refine_factor=4": {
      "rust": {
-      "median_ms": 3.99465414,
-      "min_ms": 3.8008328600000003,
-      "samples": 51
+      "median_ms": 4.00958822,
+      "min_ms": 3.91486226,
+      "samples": 50
      },
      "nanolance": {
-      "median_ms": 1.963789,
-      "min_ms": 1.90132,
-      "samples": 102
+      "median_ms": 2.038425,
+      "min_ms": 1.983836,
+      "samples": 98
      }
     },
     "IVF_PQ|k=10": {
      "rust": {
-      "median_ms": 5.41753872,
-      "min_ms": 5.19355538,
-      "samples": 37
+      "median_ms": 5.17059254,
+      "min_ms": 5.07640106,
+      "samples": 39
      },
      "nanolance": {
-      "median_ms": 1.200423,
-      "min_ms": 1.118213,
-      "samples": 167
+      "median_ms": 1.234604,
+      "min_ms": 1.18952,
+      "samples": 162
      }
     },
     "IVF_PQ|k=100": {
      "rust": {
-      "median_ms": 5.59876602,
-      "min_ms": 5.501503399999999,
-      "samples": 36
+      "median_ms": 5.42191698,
+      "min_ms": 5.35419906,
+      "samples": 37
      },
      "nanolance": {
-      "median_ms": 1.548761,
-      "min_ms": 1.506899,
-      "samples": 129
+      "median_ms": 1.65029,
+      "min_ms": 1.623263,
+      "samples": 122
      }
     },
     "IVF_PQ|k=10, nprobes=32": {
      "rust": {
-      "median_ms": 1.6521871399999997,
-      "min_ms": 1.61364148,
-      "samples": 121
+      "median_ms": 1.77241462,
+      "min_ms": 1.73303404,
+      "samples": 113
      },
      "nanolance": {
-      "median_ms": 0.389443,
-      "min_ms": 0.374473,
-      "samples": 510
+      "median_ms": 0.342091,
+      "min_ms": 0.328767,
+      "samples": 575
      }
     },
     "IVF_PQ|k=10, refine_factor=4": {
      "rust": {
-      "median_ms": 6.54913952,
-      "min_ms": 6.3797308,
-      "samples": 31
+      "median_ms": 6.18079174,
+      "min_ms": 6.074020999999999,
+      "samples": 33
      },
      "nanolance": {
-      "median_ms": 1.46825,
-      "min_ms": 1.371054,
-      "samples": 137
+      "median_ms": 1.519897,
+      "min_ms": 1.474465,
+      "samples": 132
      }
     },
     "IVF_HNSW_SQ|k=10": {
      "rust": {
-      "median_ms": 7.43103696,
-      "min_ms": 7.1370124399999995,
-      "samples": 27
+      "median_ms": 8.180847620000002,
+      "min_ms": 7.777980319999999,
+      "samples": 25
      },
      "nanolance": {
-      "median_ms": 1.277215,
-      "min_ms": 1.157235,
-      "samples": 155
+      "median_ms": 1.335974,
+      "min_ms": 1.291545,
+      "samples": 151
      }
     },
     "IVF_HNSW_SQ|k=100": {
      "rust": {
-      "median_ms": 14.23407862,
-      "min_ms": 13.34828494,
-      "samples": 15
+      "median_ms": 14.698724460000001,
+      "min_ms": 13.367419140000003,
+      "samples": 14
      },
      "nanolance": {
-      "median_ms": 4.39243,
-      "min_ms": 3.926568,
-      "samples": 46
+      "median_ms": 4.01819,
+      "min_ms": 3.930689,
+      "samples": 50
      }
     },
     "IVF_HNSW_SQ|k=10, nprobes=32": {
      "rust": {
-      "median_ms": 2.0080937,
-      "min_ms": 1.900086,
-      "samples": 100
+      "median_ms": 2.3245283,
+      "min_ms": 2.24416202,
+      "samples": 86
      },
      "nanolance": {
-      "median_ms": 0.40604,
-      "min_ms": 0.390558,
-      "samples": 490
+      "median_ms": 0.386643,
+      "min_ms": 0.375052,
+      "samples": 510
      }
     },
     "IVF_HNSW_SQ|k=10, refine_factor=4": {
      "rust": {
-      "median_ms": 11.55390994,
-      "min_ms": 11.00608718,
-      "samples": 18
+      "median_ms": 12.55367928,
+      "min_ms": 11.600277720000001,
+      "samples": 16
      },
      "nanolance": {
-      "median_ms": 2.549949,
-      "min_ms": 2.355036,
-      "samples": 78
+      "median_ms": 2.642179,
+      "min_ms": 2.563502,
+      "samples": 76
      }
     },
     "IVF_RQ|k=10": {
      "rust": null,
      "nanolance": {
-      "median_ms": 1.705133,
-      "min_ms": 1.684663,
-      "samples": 117
+      "median_ms": 1.452857,
+      "min_ms": 1.417092,
+      "samples": 138
      }
     },
     "IVF_RQ|k=100": {
      "rust": null,
      "nanolance": {
-      "median_ms": 2.806474,
-      "min_ms": 2.691623,
-      "samples": 72
+      "median_ms": 2.153453,
+      "min_ms": 2.131738,
+      "samples": 93
      }
     },
     "IVF_RQ|k=10, nprobes=32": {
      "rust": null,
      "nanolance": {
-      "median_ms": 0.656779,
-      "min_ms": 0.587891,
-      "samples": 300
+      "median_ms": 0.575306,
+      "min_ms": 0.535881,
+      "samples": 344
      }
     },
     "IVF_RQ|k=10, refine_factor=4": {
      "rust": null,
      "nanolance": {
-      "median_ms": 1.92297,
-      "min_ms": 1.894126,
-      "samples": 104
+      "median_ms": 1.635687,
+      "min_ms": 1.602017,
+      "samples": 122
      }
     }
    },
    "recall@10": {
     "IVF_FLAT": {
      "rust": 1.0,
-     "nanolance": 1.0,
+     "nanolance": 0.99975,
      "rust_std": 0.0,
-     "nanolance_std": 0.0,
+     "nanolance_std": 0.0007071067811865482,
      "builds": 5
     },
     "IVF_PQ": {
-     "rust": 0.508,
-     "nanolance": 0.4784,
-     "rust_std": 0.011224972160321834,
-     "nanolance_std": 0.025510782034269344,
+     "rust": 0.47639999999999993,
+     "nanolance": 0.4896,
+     "rust_std": 0.013594116374373135,
+     "nanolance_std": 0.016087262041752183,
      "builds": 5
     },
     "IVF_HNSW_SQ": {
-     "rust": 0.9772000000000001,
-     "nanolance": 0.9768000000000001,
+     "rust": 0.9768000000000001,
+     "nanolance": 0.9764000000000002,
      "rust_std": 0.001095445115010333,
-     "nanolance_std": 0.001095445115010333,
+     "nanolance_std": 0.0008944271909999167,
      "builds": 5
     },
     "IVF_RQ": {
      "rust": null,
-     "nanolance": 0.9356666666666666,
+     "nanolance": 0.9386666666666666,
      "rust_std": null,
-     "nanolance_std": 0.00975021367287232,
+     "nanolance_std": 0.006889605697474023,
      "builds": 5
     }
    }
@@ -2233,13 +2233,13 @@
    "builds": {
     "INVERTED": {
      "rust": {
-      "median_ms": 1332.3417499999998,
-      "min_ms": 1297.7296780000001,
-      "samples": 8
+      "median_ms": 1181.5659970000002,
+      "min_ms": 1174.945498,
+      "samples": 9
      },
      "nanolance": {
-      "median_ms": 854.649786,
-      "min_ms": 840.346925,
+      "median_ms": 838.127467,
+      "min_ms": 833.984843,
       "samples": 12
      }
     }
@@ -2247,90 +2247,90 @@
    "searches": {
     "1 common word, limit 10": {
      "rust": {
-      "median_ms": 0.8738703999999999,
-      "min_ms": 0.84980968,
-      "samples": 229
+      "median_ms": 1.00610198,
+      "min_ms": 0.94812434,
+      "samples": 200
      },
      "nanolance": {
-      "median_ms": 0.054695,
-      "min_ms": 0.053454,
-      "samples": 3588
+      "median_ms": 0.029684,
+      "min_ms": 0.02836,
+      "samples": 6635
      }
     },
     "1 rare word, limit 10": {
      "rust": {
-      "median_ms": 0.75396086,
-      "min_ms": 0.73930652,
-      "samples": 265
+      "median_ms": 0.88472602,
+      "min_ms": 0.8233207200000001,
+      "samples": 227
      },
      "nanolance": {
-      "median_ms": 0.040119,
-      "min_ms": 0.03945,
-      "samples": 4949
+      "median_ms": 0.019494,
+      "min_ms": 0.018713,
+      "samples": 10186
      }
     },
     "2 words, limit 10": {
      "rust": {
-      "median_ms": 0.85204108,
-      "min_ms": 0.83044254,
-      "samples": 234
+      "median_ms": 0.9934234200000001,
+      "min_ms": 0.9307282000000001,
+      "samples": 202
      },
      "nanolance": {
-      "median_ms": 0.063589,
-      "min_ms": 0.062218,
-      "samples": 3117
+      "median_ms": 0.039335,
+      "min_ms": 0.038054,
+      "samples": 5037
      }
     },
     "3 words, limit 10": {
      "rust": {
-      "median_ms": 0.86530708,
-      "min_ms": 0.84617666,
-      "samples": 231
+      "median_ms": 0.9983949400000001,
+      "min_ms": 0.94273102,
+      "samples": 201
      },
      "nanolance": {
-      "median_ms": 0.069903,
-      "min_ms": 0.067549,
-      "samples": 2832
+      "median_ms": 0.046527,
+      "min_ms": 0.044822,
+      "samples": 4274
      }
     },
     "3 words, limit 100": {
      "rust": {
-      "median_ms": 0.99446568,
-      "min_ms": 0.9708723599999999,
-      "samples": 202
+      "median_ms": 1.15883454,
+      "min_ms": 1.1187692599999999,
+      "samples": 172
      },
      "nanolance": {
-      "median_ms": 0.113242,
-      "min_ms": 0.110866,
-      "samples": 1756
+      "median_ms": 0.092368,
+      "min_ms": 0.090639,
+      "samples": 2162
      }
     },
     "2 words, AND, limit 10": {
      "rust": {
-      "median_ms": 0.54402056,
-      "min_ms": 0.51603168,
-      "samples": 363
+      "median_ms": 0.60995756,
+      "min_ms": 0.58232538,
+      "samples": 328
      },
      "nanolance": {
-      "median_ms": 0.101452,
-      "min_ms": 0.100033,
-      "samples": 1965
+      "median_ms": 0.086667,
+      "min_ms": 0.083426,
+      "samples": 2303
      }
     },
     "1 rare word, all matches": {
      "rust": {
-      "median_ms": 0.7765493800000001,
-      "min_ms": 0.7522326799999999,
-      "samples": 258
+      "median_ms": 0.9106322,
+      "min_ms": 0.8671344000000001,
+      "samples": 221
      },
      "nanolance": {
-      "median_ms": 0.060888,
-      "min_ms": 0.059979,
-      "samples": 3269
+      "median_ms": 0.039046,
+      "min_ms": 0.037611,
+      "samples": 5089
      }
     }
    }
   }
  },
- "gate_log": "machine: AMD EPYC 7763 64-Core Processor, 4 cores; 42 timed metrics, 3 recall checks\nbaseline: bench/results/perf/amd-epyc-7763-64-core-processor-4c.json\nspeed vs Rust Lance (Rust's time / nanolance's):\n    0.78x  vector IVF_FLAT build  (nanolance 1506.20 ms, Rust Lance 1180.47 ms)\n    0.95x  vector IVF_HNSW_SQ build  (nanolance 2834.33 ms, Rust Lance 2695.17 ms)\n    1.19x  scalar query id|array_has_any(tags, ['t5'])  (nanolance 1.51 ms, Rust Lance 1.79 ms)\n    1.24x  scalar query id|cat = 'c7' AND id < 50000  (nanolance 1.11 ms, Rust Lance 1.38 ms)\n    1.28x  scalar build f BTREE  (nanolance 52.00 ms, Rust Lance 66.61 ms)\n    1.33x  scalar build id BTREE  (nanolance 42.16 ms, Rust Lance 56.10 ms)\n    1.56x  fts build  (nanolance 854.65 ms, Rust Lance 1332.34 ms)\n    1.59x  scalar query all|s = 'user_00012345'  (nanolance 0.23 ms, Rust Lance 0.37 ms)\n    1.61x  scalar build s BTREE  (nanolance 86.05 ms, Rust Lance 138.80 ms)\n    1.73x  scalar query id|s = 'user_00012345'  (nanolance 0.23 ms, Rust Lance 0.40 ms)\n    2.03x  vector IVF_FLAT search k=10, refine_factor=4  (nanolance 1.96 ms, Rust Lance 3.99 ms)\n    2.10x  vector IVF_PQ build  (nanolance 8878.81 ms, Rust Lance 18643.19 ms)\n    2.13x  vector IVF_FLAT search k=10, nprobes=32  (nanolance 0.69 ms, Rust Lance 1.46 ms)\n    2.22x  scalar build tags LABEL_LIST  (nanolance 79.70 ms, Rust Lance 177.31 ms)\n    2.27x  scalar query all|id = 123456  (nanolance 0.31 ms, Rust Lance 0.70 ms)\n    2.42x  vector IVF_FLAT search k=100  (nanolance 0.54 ms, Rust Lance 1.31 ms)\n    2.67x  scalar query id|id = 123456  (nanolance 0.23 ms, Rust Lance 0.62 ms)\n    2.81x  scalar query id|cat = 'c7'  (nanolance 0.89 ms, Rust Lance 2.49 ms)\n    3.13x  vector IVF_FLAT search k=10  (nanolance 0.36 ms, Rust Lance 1.12 ms)\n    3.24x  vector IVF_HNSW_SQ search k=100  (nanolance 4.39 ms, Rust Lance 14.23 ms)\n    3.47x  scalar build cat BITMAP  (nanolance 29.49 ms, Rust Lance 102.18 ms)\n    3.61x  vector IVF_PQ search k=100  (nanolance 1.55 ms, Rust Lance 5.60 ms)\n    3.82x  scalar query id|id < 1000  (nanolance 0.32 ms, Rust Lance 1.22 ms)\n    4.24x  vector IVF_PQ search k=10, nprobes=32  (nanolance 0.39 ms, Rust Lance 1.65 ms)\n    4.46x  vector IVF_PQ search k=10, refine_factor=4  (nanolance 1.47 ms, Rust Lance 6.55 ms)\n    4.51x  vector IVF_PQ search k=10  (nanolance 1.20 ms, Rust Lance 5.42 ms)\n    4.53x  vector IVF_HNSW_SQ search k=10, refine_factor=4  (nanolance 2.55 ms, Rust Lance 11.55 ms)\n    4.95x  vector IVF_HNSW_SQ search k=10, nprobes=32  (nanolance 0.41 ms, Rust Lance 2.01 ms)\n    5.26x  scalar query all|id BETWEEN 1000000 AND 1100000  (nanolance 0.07 ms, Rust Lance 0.35 ms)\n    5.36x  fts search 2 words, AND, limit 10  (nanolance 0.10 ms, Rust Lance 0.54 ms)\n    5.69x  scalar query id|id BETWEEN 1000000 AND 1100000  (nanolance 0.07 ms, Rust Lance 0.37 ms)\n    5.82x  vector IVF_HNSW_SQ search k=10  (nanolance 1.28 ms, Rust Lance 7.43 ms)\n    6.64x  scalar query all|cat = 'c7'  (nanolance 2.55 ms, Rust Lance 16.94 ms)\n    6.79x  scalar query all|array_has_any(tags, ['t5'])  (nanolance 2.04 ms, Rust Lance 13.89 ms)\n    7.18x  scalar query all|cat = 'c7' AND id < 50000  (nanolance 1.54 ms, Rust Lance 11.03 ms)\n    8.78x  fts search 3 words, limit 100  (nanolance 0.11 ms, Rust Lance 0.99 ms)\n   12.38x  fts search 3 words, limit 10  (nanolance 0.07 ms, Rust Lance 0.87 ms)\n   12.75x  fts search 1 rare word, all matches  (nanolance 0.06 ms, Rust Lance 0.78 ms)\n   13.40x  fts search 2 words, limit 10  (nanolance 0.06 ms, Rust Lance 0.85 ms)\n   14.45x  scalar query all|id < 1000  (nanolance 0.75 ms, Rust Lance 10.81 ms)\n   15.98x  fts search 1 common word, limit 10  (nanolance 0.05 ms, Rust Lance 0.87 ms)\n   18.79x  fts search 1 rare word, limit 10  (nanolance 0.04 ms, Rust Lance 0.75 ms)\nscalar   baseline 2.65x  now 2.94x  (14 metrics)\nvector   baseline 2.95x  now 2.85x  (15 metrics)\nfts      baseline 1.44x  now 1.56x  (1 metrics)\nperformance gate: passed\n"
+ "gate_log": "machine: INTEL(R) XEON(R) PLATINUM 8573C, 4 cores; 42 timed metrics, 3 recall checks\nbaseline: bench/results/perf/intel-r-xeon-r-platinum-8573c-4c.json\nspeed vs Rust Lance (Rust's time / nanolance's):\n    0.87x  vector IVF_HNSW_SQ build  (nanolance 3239.63 ms, Rust Lance 2824.69 ms)\n    0.96x  vector IVF_FLAT build  (nanolance 1270.82 ms, Rust Lance 1217.76 ms)\n    1.18x  scalar build f BTREE  (nanolance 60.53 ms, Rust Lance 71.16 ms)\n    1.30x  scalar query id|cat = 'c7' AND id < 50000  (nanolance 1.31 ms, Rust Lance 1.70 ms)\n    1.34x  scalar build id BTREE  (nanolance 47.50 ms, Rust Lance 63.88 ms)\n    1.41x  fts build  (nanolance 838.13 ms, Rust Lance 1181.57 ms)\n    1.50x  scalar query id|array_has_any(tags, ['t5'])  (nanolance 1.53 ms, Rust Lance 2.30 ms)\n    1.71x  scalar build s BTREE  (nanolance 86.30 ms, Rust Lance 147.15 ms)\n    1.86x  vector IVF_PQ build  (nanolance 10333.97 ms, Rust Lance 19221.22 ms)\n    1.97x  vector IVF_FLAT search k=10, refine_factor=4  (nanolance 2.04 ms, Rust Lance 4.01 ms)\n    2.14x  scalar build tags LABEL_LIST  (nanolance 79.37 ms, Rust Lance 169.76 ms)\n    2.17x  scalar query all|s = 'user_00012345'  (nanolance 0.17 ms, Rust Lance 0.37 ms)\n    2.35x  scalar query id|s = 'user_00012345'  (nanolance 0.17 ms, Rust Lance 0.40 ms)\n    2.46x  vector IVF_FLAT search k=10, nprobes=32  (nanolance 0.69 ms, Rust Lance 1.70 ms)\n    2.83x  vector IVF_FLAT search k=100  (nanolance 0.56 ms, Rust Lance 1.59 ms)\n    3.19x  scalar query id|cat = 'c7'  (nanolance 0.98 ms, Rust Lance 3.13 ms)\n    3.29x  vector IVF_PQ search k=100  (nanolance 1.65 ms, Rust Lance 5.42 ms)\n    3.31x  scalar build cat BITMAP  (nanolance 28.40 ms, Rust Lance 94.05 ms)\n    3.42x  scalar query all|id = 123456  (nanolance 0.26 ms, Rust Lance 0.87 ms)\n    3.66x  vector IVF_HNSW_SQ search k=100  (nanolance 4.02 ms, Rust Lance 14.70 ms)\n    3.99x  scalar query id|id = 123456  (nanolance 0.17 ms, Rust Lance 0.69 ms)\n    4.00x  vector IVF_FLAT search k=10  (nanolance 0.34 ms, Rust Lance 1.37 ms)\n    4.07x  vector IVF_PQ search k=10, refine_factor=4  (nanolance 1.52 ms, Rust Lance 6.18 ms)\n    4.19x  vector IVF_PQ search k=10  (nanolance 1.23 ms, Rust Lance 5.17 ms)\n    4.75x  vector IVF_HNSW_SQ search k=10, refine_factor=4  (nanolance 2.64 ms, Rust Lance 12.55 ms)\n    4.88x  scalar query id|id < 1000  (nanolance 0.32 ms, Rust Lance 1.57 ms)\n    5.18x  vector IVF_PQ search k=10, nprobes=32  (nanolance 0.34 ms, Rust Lance 1.77 ms)\n    5.87x  scalar query all|cat = 'c7' AND id < 50000  (nanolance 1.77 ms, Rust Lance 10.36 ms)\n    6.01x  vector IVF_HNSW_SQ search k=10, nprobes=32  (nanolance 0.39 ms, Rust Lance 2.32 ms)\n    6.12x  vector IVF_HNSW_SQ search k=10  (nanolance 1.34 ms, Rust Lance 8.18 ms)\n    7.04x  fts search 2 words, AND, limit 10  (nanolance 0.09 ms, Rust Lance 0.61 ms)\n    7.47x  scalar query all|array_has_any(tags, ['t5'])  (nanolance 2.05 ms, Rust Lance 15.31 ms)\n    7.94x  scalar query all|cat = 'c7'  (nanolance 2.46 ms, Rust Lance 19.50 ms)\n   10.01x  scalar query all|id BETWEEN 1000000 AND 1100000  (nanolance 0.04 ms, Rust Lance 0.36 ms)\n   10.71x  scalar query id|id BETWEEN 1000000 AND 1100000  (nanolance 0.04 ms, Rust Lance 0.38 ms)\n   12.18x  scalar query all|id < 1000  (nanolance 0.83 ms, Rust Lance 10.15 ms)\n   12.55x  fts search 3 words, limit 100  (nanolance 0.09 ms, Rust Lance 1.16 ms)\n   21.46x  fts search 3 words, limit 10  (nanolance 0.05 ms, Rust Lance 1.00 ms)\n   23.32x  fts search 1 rare word, all matches  (nanolance 0.04 ms, Rust Lance 0.91 ms)\n   25.26x  fts search 2 words, limit 10  (nanolance 0.04 ms, Rust Lance 0.99 ms)\n   33.89x  fts search 1 common word, limit 10  (nanolance 0.03 ms, Rust Lance 1.01 ms)\n   45.38x  fts search 1 rare word, limit 10  (nanolance 0.02 ms, Rust Lance 0.88 ms)\nscalar   baseline 3.17x  now 3.10x  (13 metrics)\nvector   baseline 3.11x  now 3.02x  (15 metrics)\nfts      baseline 1.36x  now 1.41x  (1 metrics)\nperformance gate: passed\n"
 }
