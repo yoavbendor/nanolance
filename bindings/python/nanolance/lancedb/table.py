@@ -194,9 +194,40 @@ def _to_arrow(data, schema: Optional[pa.Schema] = None, op: str = "add") -> pa.T
         raise ValueError(f"Field '{name}' not found in target schema") from None
 
 
-def _to_arrow_checked(data, schema: Optional[pa.Schema] = None) -> pa.Table:
+def _to_merge_arrow(data, schema: pa.Schema, on: List[str]) -> pa.Table:
+    """A merge_insert source as a pyarrow Table of the columns it supplies, cast to the dataset's types and in its
+    order. A column the source leaves out stays out: the merge keeps a matched row's values there (as LanceDB
+    does) instead of overwriting them with nulls. Rows supply the columns of the first row, as LanceDB reads
+    them; every row must carry every key. A source without a key column is refused before anything is written."""
+    try:
+        data = _normalize_source(data)
+        if isinstance(data, pa.Table):
+            names = data.column_names
+            unknown = _unknown_field(data, schema)
+        else:
+            rows = [_plain(r) for r in data]
+            names = list(rows[0]) if rows else []
+            unknown = _unknown_field(rows, schema)
+            for k in on:
+                if k in names and any(k not in r for r in rows):
+                    raise ValueError(f"Invalid input, a source row has no key column '{k}': every row of a "
+                                     "merge insert source needs every key")
+            data = [{k: v for k, v in r.items() if k in names} for r in rows]  # the first row's columns
+        if unknown:
+            raise _UnknownField(unknown)
+        for k in on:
+            if k not in names:
+                raise ValueError(f"Invalid input, the source has no key column '{k}' (its columns: {names}): a merge "
+                                 "insert matches rows on the key columns, so the source needs every one")
+        supplied = pa.schema([f for f in schema if f.name in names], metadata=schema.metadata)
+        return _to_arrow_checked(data, supplied)
+    except _UnknownField as e:
+        raise ValueError(f"Field '{e}' not found in target schema") from None
+
+
+def _normalize_source(data):
     """``data`` -- list of dicts or pydantic models, a dict, a pyarrow Table / RecordBatch / reader, an iterable of
-    batches, a pandas or polars DataFrame -- as a pyarrow Table in ``schema`` (inferred when None)."""
+    batches, a pandas or polars DataFrame -- as a pyarrow Table or a list of rows (dicts)."""
     if isinstance(data, pa.RecordBatch):
         data = pa.Table.from_batches([data])
     elif isinstance(data, pa.RecordBatchReader):
@@ -208,24 +239,31 @@ def _to_arrow_checked(data, schema: Optional[pa.Schema] = None) -> pa.Table:
     elif _is_model(data) or isinstance(data, dict):
         data = [data]
     if isinstance(data, pa.Table):
+        return data
+    if isinstance(data, (list, tuple)) or (isinstance(data, Iterable) and not isinstance(data, (str, bytes))):
+        items = list(data)
+        if items and isinstance(items[0], (pa.RecordBatch, pa.Table)):
+            return pa.concat_tables([pa.Table.from_batches([b]) if isinstance(b, pa.RecordBatch) else b for b in items])
+        return [_model_row(r) if _is_model(r) else r for r in items]
+    raise TypeError(f"Unsupported data type: {type(data)}")
+
+
+def _to_arrow_checked(data, schema: Optional[pa.Schema] = None) -> pa.Table:
+    """``data`` (as _normalize_source takes it) as a pyarrow Table in ``schema`` (inferred when None)."""
+    data = _normalize_source(data)
+    if isinstance(data, pa.Table):
         if schema is not None:
             unknown = _unknown_field(data, schema)
             if unknown:
                 raise _UnknownField(unknown)
             return _conform(data, schema)
         return _infer_vectors(data)
-    if isinstance(data, (list, tuple)) or (isinstance(data, Iterable) and not isinstance(data, (str, bytes))):
-        items = list(data)
-        if items and isinstance(items[0], (pa.RecordBatch, pa.Table)):
-            batches = [pa.Table.from_batches([b]) if isinstance(b, pa.RecordBatch) else b for b in items]
-            return _to_arrow_checked(pa.concat_tables(batches), schema)
-        rows = [_model_row(r) if _is_model(r) else r for r in items]
-        if schema is not None:
-            unknown = _unknown_field(rows, schema)
-            if unknown:
-                raise _UnknownField(unknown)
-        return _rows_to_table(rows, schema)
-    raise TypeError(f"Unsupported data type: {type(data)}")
+    rows = data
+    if schema is not None:
+        unknown = _unknown_field(rows, schema)
+        if unknown:
+            raise _UnknownField(unknown)
+    return _rows_to_table(rows, schema)
 
 
 def _conform(table: pa.Table, schema: pa.Schema) -> pa.Table:
@@ -454,7 +492,7 @@ class LanceTable:
     def _do_merge(self, merge, new_data, on_bad_vectors="error", fill_value=0.0, timeout=None) -> MergeResult:
         self._writable()
         ds = self._dataset()
-        table = _handle_bad_vectors(_to_arrow(new_data, ds.schema, op="merge"), on_bad_vectors, fill_value)
+        table = _handle_bad_vectors(_to_merge_arrow(new_data, ds.schema, merge._on), on_bad_vectors, fill_value)
         builder = ds.merge_insert(merge._on if len(merge._on) > 1 else merge._on[0])
         if merge._when_matched_update_all:
             builder = builder.when_matched_update_all(merge._when_matched_update_all_condition)
@@ -603,7 +641,8 @@ class LanceTable:
                                      int(getattr(metrics, "files_removed", 0)),
                                      int(getattr(metrics, "files_added", 0)))
         ds = self._dataset()
-        removed = ds.cleanup_old_versions(older_than=cleanup_older_than or datetime.timedelta(days=7),
+        older_than = datetime.timedelta(days=7) if cleanup_older_than is None else cleanup_older_than
+        removed = ds.cleanup_old_versions(older_than=older_than,
                                           delete_unverified=delete_unverified)
         if ds.list_indices():
             self._dataset().optimize.optimize_indices(retrain=retrain)
@@ -625,7 +664,7 @@ class LanceTable:
         if query is None:
             return builder
         if isinstance(query, str) or query_type == "fts":
-            return builder._fts(query, fts_columns)
+            return builder._set_fts(query, fts_columns)
         return builder.nearest_to(query).column(vector_column_name) if vector_column_name else \
             builder.nearest_to(query)
 

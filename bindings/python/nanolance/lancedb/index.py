@@ -132,8 +132,10 @@ class FTS:
 
     def _pylance(self) -> Dict[str, Any]:
         kw = {k: getattr(self, k) for k in ("with_position", "base_tokenizer", "language", "max_token_length",
-                                            "lower_case", "stem", "remove_stop_words", "ascii_folding",
-                                            "ngram_min_length", "ngram_max_length", "prefix_only")}
+                                            "lower_case", "stem", "remove_stop_words", "ascii_folding", "prefix_only")}
+        # LanceDB's names for the n-gram lengths; pylance's create_scalar_index takes them as min/max_ngram_length.
+        kw["min_ngram_length"] = self.ngram_min_length
+        kw["max_ngram_length"] = self.ngram_max_length
         return kw
 
 

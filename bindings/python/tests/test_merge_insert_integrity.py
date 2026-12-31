@@ -1,0 +1,268 @@
+"""merge_insert must not write what the caller did not ask for.
+
+Each test here once failed on nanolance and passed on lancedb 0.39.0 / pylance 12.0.0 (the expected values are
+theirs, recorded by running the same calls):
+
+- a source without a key column was accepted: the lancedb wrapper filled the key with nulls, inserted rows with
+  null keys and committed a new version;
+- the lancedb wrapper filled the columns a source left out with nulls, so a partial upsert wiped them;
+- list and struct keys were compared as raw bytes of their parent array, so distinct keys matched each other;
+- a partial-schema merge that lost a commit race was re-run from the latest version with the values it had read
+  from the old one, writing them back over the concurrent change;
+- LanceDB's FTS options reached create_scalar_index under LanceDB's names, which it refused;
+- a query's full-text search state shadowed the method that sets it;
+- optimize(cleanup_older_than=timedelta(0)) kept a week of versions.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import datetime
+import threading
+
+import pyarrow as pa
+import pytest
+
+import nanolance.lance as lance
+import nanolance.lancedb as lancedb
+from nanolance.lancedb.index import FTS
+
+
+def _table(tmp_path, data, name="t"):
+    return lancedb.connect(tmp_path / "db").create_table(name, data)
+
+
+def _rows(t):
+    return sorted(t.to_arrow().to_pylist(), key=lambda r: str(r))
+
+
+# ---------------------------------------------------------------------------------------------- missing keys
+
+SOURCES_WITHOUT_KEY = {
+    "rows": [{"text": "c"}],
+    "dict": {"text": "c"},
+    "table": pa.table({"text": ["c"]}),
+    "batches": [pa.record_batch({"text": ["c"]})],
+}
+
+
+@pytest.mark.parametrize("kind", sorted(SOURCES_WITHOUT_KEY))
+def test_lancedb_refuses_a_source_without_the_key(tmp_path, kind):
+    t = _table(tmp_path, pa.table({"id": [1, 2], "text": ["a", "b"]}))
+    before = (t.version, _rows(t))
+    with pytest.raises(ValueError, match="no key column 'id'"):
+        (t.merge_insert("id").when_matched_update_all().when_not_matched_insert_all()
+         .when_not_matched_by_source_delete().execute(SOURCES_WITHOUT_KEY[kind]))
+    assert (t.version, _rows(t)) == before
+
+
+def test_lancedb_refuses_a_row_without_the_key_late_in_the_source(tmp_path):
+    t = _table(tmp_path, pa.table({"id": [1, 2], "text": ["a", "b"]}))
+    before = (t.version, _rows(t))
+    rows = [{"id": 1, "text": "x"}] * 50 + [{"text": "no key"}]
+    with pytest.raises(ValueError, match="a source row has no key column 'id'"):
+        t.merge_insert("id").when_matched_update_all().when_not_matched_insert_all().execute(rows)
+    assert (t.version, _rows(t)) == before
+
+
+def test_lancedb_refuses_a_source_without_one_of_two_keys(tmp_path):
+    t = _table(tmp_path, pa.table({"a": [1], "b": [2], "v": ["x"]}))
+    with pytest.raises(ValueError, match="no key column 'b'"):
+        t.merge_insert(["a", "b"]).when_matched_update_all().execute([{"a": 1, "v": "y"}])
+    assert (t.version, _rows(t)) == (1, [{"a": 1, "b": 2, "v": "x"}])
+
+
+def test_lancedb_async_refuses_a_source_without_the_key(tmp_path):
+    async def main():
+        db = await lancedb.connect_async(tmp_path / "db")
+        t = await db.create_table("t", pa.table({"id": [1, 2], "text": ["a", "b"]}))
+        with pytest.raises(ValueError, match="no key column 'id'"):
+            await t.merge_insert("id").when_matched_update_all().execute([{"text": "c"}])
+        return await t.version(), await t.count_rows()
+
+    assert asyncio.run(main()) == (1, 2)
+
+
+def test_lance_refuses_a_source_without_the_key(tmp_path):
+    lance.write_dataset(pa.table({"id": [1, 2], "text": ["a", "b"]}), tmp_path / "d")
+    ds = lance.dataset(tmp_path / "d")
+    with pytest.raises(ValueError, match="no key column 'id'"):
+        (ds.merge_insert("id").when_matched_update_all().when_not_matched_insert_all()
+         .when_not_matched_by_source_delete().execute(pa.table({"text": ["c"]})))
+    ds = lance.dataset(tmp_path / "d")
+    assert (ds.version, ds.to_table().to_pylist()) == (1, [{"id": 1, "text": "a"}, {"id": 2, "text": "b"}])
+
+
+def test_an_empty_typed_source_still_syncs(tmp_path):
+    # A source with the key column and no rows is a real (empty) source: a sync deletes every row, as lancedb's does.
+    t = _table(tmp_path, pa.table({"id": [1, 2], "text": ["a", "b"]}))
+    (t.merge_insert("id").when_matched_update_all().when_not_matched_insert_all()
+     .when_not_matched_by_source_delete()
+     .execute(pa.table({"id": pa.array([], pa.int64()), "text": pa.array([], pa.utf8())})))
+    assert t.to_arrow().num_rows == 0
+
+
+def test_an_explicit_null_key_is_a_value_not_a_missing_key(tmp_path):
+    t = _table(tmp_path, pa.table({"id": [1, 2], "text": ["a", "b"]}))
+    (t.merge_insert("id").when_matched_update_all().when_not_matched_insert_all()
+     .when_not_matched_by_source_delete().execute(pa.table({"id": pa.array([None], pa.int64()), "text": ["c"]})))
+    assert t.to_arrow().to_pylist() == [{"id": None, "text": "c"}]
+
+
+# ------------------------------------------------------------------------------------- partial-schema sources
+
+
+def test_lancedb_partial_merge_keeps_the_columns_it_leaves_out(tmp_path):
+    vec = pa.list_(pa.float32(), 2)
+    t = _table(tmp_path, pa.table({"id": [1], "text": ["a"], "vector": pa.array([[1, 0]], vec)}))
+    t.merge_insert("id").when_matched_update_all().execute([{"id": 1, "text": "b"}])
+    assert t.to_arrow().to_pylist() == [{"id": 1, "text": "b", "vector": [1.0, 0.0]}]
+    t.merge_insert("id").when_matched_update_all().execute(pa.table({"id": [1], "text": ["c"]}))
+    assert t.to_arrow().to_pylist() == [{"id": 1, "text": "c", "vector": [1.0, 0.0]}]
+
+
+def test_lancedb_partial_merge_explicit_null_clears(tmp_path):
+    t = _table(tmp_path, pa.table({"id": [1], "text": ["a"], "n": [5]}))
+    t.merge_insert("id").when_matched_update_all().execute(pa.table({"id": [1], "n": pa.array([None], pa.int64())}))
+    assert t.to_arrow().to_pylist() == [{"id": 1, "text": "a", "n": None}]
+
+
+def test_lancedb_partial_merge_rows_take_the_first_rows_columns(tmp_path):
+    # As lancedb reads a list of dicts: the columns are the first row's; another row's missing value is null.
+    t = _table(tmp_path, pa.table({"id": [1, 2], "text": ["a", "b"], "n": [5, 6]}))
+    t.merge_insert("id").when_matched_update_all().execute([{"id": 1, "text": "x"}, {"id": 2, "n": 9}])
+    assert _rows(t) == [{"id": 1, "text": "x", "n": 5}, {"id": 2, "text": None, "n": 6}]
+
+
+def test_lancedb_partial_insert_nulls_the_rest_but_not_required_columns(tmp_path):
+    t = _table(tmp_path, pa.table({"id": [1], "text": ["a"], "n": [5]}))
+    t.merge_insert("id").when_matched_update_all().when_not_matched_insert_all().execute([{"id": 3, "text": "x"}])
+    assert _rows(t) == [{"id": 1, "text": "a", "n": 5}, {"id": 3, "text": "x", "n": None}]
+    schema = pa.schema([pa.field("id", pa.int64(), False), pa.field("req", pa.utf8(), False), ("n", pa.int64())])
+    r = _table(tmp_path, pa.table({"id": [1], "req": ["r"], "n": [5]}, schema=schema), name="r")
+    with pytest.raises(Exception, match="req"):
+        r.merge_insert("id").when_matched_update_all().when_not_matched_insert_all().execute(
+            pa.table({"id": [1, 2], "n": [7, 8]}))
+    assert (r.version, r.to_arrow().to_pylist()) == (1, [{"id": 1, "req": "r", "n": 5}])
+
+
+# ------------------------------------------------------------------------------------------------ key types
+
+
+def _two_rows_merged(tmp_path, keys, key_type):
+    lance.write_dataset(pa.table({"key": pa.array(keys[:1], key_type), "v": ["first"]}), tmp_path / "d")
+    (lance.dataset(tmp_path / "d").merge_insert("key").when_matched_update_all().when_not_matched_insert_all()
+     .execute(pa.table({"key": pa.array(keys[1:], key_type), "v": ["second"]})))
+    return lance.dataset(tmp_path / "d").to_table().to_pylist()
+
+
+NESTED_KEYS = {
+    "list": ([[1], [2]], pa.list_(pa.int64())),
+    "large_list": ([[1, 2], [1, 3]], pa.large_list(pa.int32())),
+    "list_lengths": ([[1, 2], [1]], pa.list_(pa.int64())),
+    "list_null_item": ([[1, None], [1, 0]], pa.list_(pa.int64())),
+    "fixed_size_list": ([[1, 2], [2, 1]], pa.list_(pa.int64(), 2)),
+    "struct": ([{"k": 1}, {"k": 2}], pa.struct([("k", pa.int64())])),
+    "struct_null_child": ([{"k": None, "s": "a"}, {"k": 0, "s": "a"}], pa.struct([("k", pa.int64()), ("s", pa.utf8())])),
+    "list_of_strings": ([["ab", "c"], ["a", "bc"]], pa.list_(pa.utf8())),
+}
+
+
+@pytest.mark.parametrize("kind", sorted(NESTED_KEYS))
+def test_distinct_nested_keys_do_not_match(tmp_path, kind):
+    keys, key_type = NESTED_KEYS[kind]
+    got = _two_rows_merged(tmp_path, keys, key_type)
+    assert sorted(got, key=str) == sorted([{"key": keys[0], "v": "first"}, {"key": keys[1], "v": "second"}], key=str)
+
+
+@pytest.mark.parametrize("kind", sorted(NESTED_KEYS))
+def test_equal_nested_keys_match(tmp_path, kind):
+    keys, key_type = NESTED_KEYS[kind]
+    got = _two_rows_merged(tmp_path, [keys[0], keys[0]], key_type)
+    assert got == [{"key": keys[0], "v": "second"}]
+
+
+UNSUPPORTED_KEYS = {
+    "dictionary": pa.array(["a", "b"]).dictionary_encode(),
+    "map": pa.array([[("a", 1)], [("b", 2)]], pa.map_(pa.utf8(), pa.int64())),
+    "list_of_dictionary": pa.ListArray.from_arrays(pa.array([0, 1, 2], pa.int32()),
+                                                   pa.array(["a", "b"]).dictionary_encode()),
+}
+
+
+@pytest.mark.parametrize("delete_only", [False, True])
+@pytest.mark.parametrize("kind", sorted(UNSUPPORTED_KEYS))
+def test_an_unsupported_key_type_is_refused_before_anything_is_written(tmp_path, kind, delete_only):
+    keys = UNSUPPORTED_KEYS[kind]
+    lance.write_dataset(pa.table({"key": keys, "v": ["a", "b"]}), tmp_path / "d")
+    builder = lance.dataset(tmp_path / "d").merge_insert("key")
+    builder = (builder.when_not_matched_by_source_delete() if delete_only
+               else builder.when_matched_update_all().when_not_matched_insert_all())
+    with pytest.raises(Exception, match="cannot match on"):
+        builder.execute(pa.table({"key": keys.slice(0, 1), "v": ["x"]}))
+    assert lance.dataset(tmp_path / "d").version == 1
+
+
+# -------------------------------------------------------------------------------------- concurrent partial writes
+
+
+def test_a_stale_partial_merge_keeps_the_concurrent_change(tmp_path):
+    # A and B open version 1; B sets y; A then upserts x alone. Lance re-runs A's merge from B's version, so y
+    # keeps B's value; replaying the y A read from version 1 would undo it.
+    lance.write_dataset(pa.table({"id": [1], "x": [0], "y": ["old"]}), tmp_path / "d")
+    a = lance.dataset(tmp_path / "d")
+    b = lance.dataset(tmp_path / "d")
+    b.merge_insert("id").when_matched_update_all().execute(pa.table({"id": [1], "y": ["new"]}))
+    a.merge_insert("id").when_matched_update_all().execute(pa.table({"id": [1], "x": [99]}))
+    assert lance.dataset(tmp_path / "d").to_table().to_pylist() == [{"id": 1, "x": 99, "y": "new"}]
+
+
+def test_concurrent_partial_merges_of_different_columns_both_land(tmp_path):
+    n = 4
+    lance.write_dataset(pa.table({"id": [1], **{f"c{i}": [0] for i in range(n)}}), tmp_path / "d")
+    handles = [lance.dataset(tmp_path / "d") for _ in range(n)]
+    errors = []
+
+    def write(i):
+        try:
+            (handles[i].merge_insert("id").when_matched_update_all()
+             .execute(pa.table({"id": [1], f"c{i}": [i + 1]})))
+        except Exception as e:  # reported below: a failure is a failure
+            errors.append(e)
+
+    threads = [threading.Thread(target=write, args=(i,)) for i in range(n)]
+    for th in threads:
+        th.start()
+    for th in threads:
+        th.join()
+    assert errors == []
+    assert lance.dataset(tmp_path / "d").to_table().to_pylist() == [{"id": 1, **{f"c{i}": i + 1 for i in range(n)}}]
+
+
+# ------------------------------------------------------------------------------------------- FTS and retention
+
+
+def test_lancedb_fts_index_with_default_options_and_query(tmp_path):
+    t = _table(tmp_path, pa.table({"id": [1, 2], "text": ["hello world", "goodbye"]}))
+    t.create_fts_index("text")
+    assert [i.index_type for i in t.list_indices()] == ["FTS"]
+    assert [r["id"] for r in t.search("hello", query_type="fts").select(["id"]).to_list()] == [1]
+
+
+def test_lancedb_async_full_text_query(tmp_path):
+    async def main():
+        db = await lancedb.connect_async(tmp_path / "db")
+        t = await db.create_table("t", pa.table({"id": [1, 2], "text": ["hello world", "goodbye"]}))
+        await t.create_index("text", config=FTS())
+        return await t.query().nearest_to_text("goodbye").select(["id"]).to_list()
+
+    assert [r["id"] for r in asyncio.run(main())] == [2]
+
+
+def test_optimize_with_zero_retention_removes_old_versions(tmp_path):
+    t = _table(tmp_path, pa.table({"id": [1]}))
+    t.add(pa.table({"id": [2]}))
+    t.add(pa.table({"id": [3]}))
+    t.optimize(cleanup_older_than=datetime.timedelta(0))
+    assert len(t.list_versions()) == 1
+    assert sorted(r["id"] for r in t.to_arrow().to_pylist()) == [1, 2, 3]
