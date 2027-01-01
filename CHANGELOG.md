@@ -2,6 +2,11 @@
 
 Breaking changes to the public interface, newest first.
 
+## Lance 15's HNSW beam under the lance15 profile
+
+- **Under `lance15` an HNSW search without `ef` uses a beam of at least 256**, as Lance 15 does (lance-index's
+  `DEFAULT_MIN_EF`); Lance 12, and the default `lance12` profile, use 1.5 times the candidates kept.
+
 ## Compatibility profile; Lance 15's vector probe budget (phase 1 of notes/LANCE_CATCHUP_PLAN.md)
 
 - **New: `nano_lance::set_lance_compat` / `nanolance.set_compat("lance12" | "lance15")`**, and the environment

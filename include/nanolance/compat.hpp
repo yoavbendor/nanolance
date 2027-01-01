@@ -8,7 +8,8 @@
 // its own initiative; what a dataset already holds is read, and kept, whatever the profile.
 //
 // Today it selects the IVF probe budget of a vector search (Lance 15 calibrated it for every index type
-// and distance). The default stays Lance 12 until a major release says otherwise.
+// and distance) and the default HNSW beam (Lance 15: at least 256). The default stays Lance 12 until a
+// major release says otherwise.
 
 #include <string_view>
 

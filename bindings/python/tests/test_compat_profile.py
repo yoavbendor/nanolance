@@ -1,7 +1,8 @@
 """The compatibility profile (nanolance.set_compat): the Lance release nanolance behaves as where releases
 differ in behaviour, not in format.
 
-Today it picks the IVF probe budget of a vector search given no ``nprobes``. Lance 12 took it from a
+Today it picks the IVF probe budget of a vector search given no ``nprobes``, and the HNSW beam given no
+``ef`` (Lance 15 floors it at 256). Lance 12 took it from a
 calibrated profile only for IVF_FLAT under L2 and cosine with k <= 100; Lance 15 for every IVF index, dot
 included, k <= 100000. Under dot, Lance 15 probes at least 56 partitions, so with fewer it searches all.
 
@@ -68,11 +69,11 @@ def _dataset(lance, path, index_type, metric, parts):
     return v
 
 
-@pytest.mark.parametrize("index_type", ["IVF_FLAT", "IVF_PQ", "IVF_SQ"])
+@pytest.mark.parametrize("index_type", ["IVF_FLAT", "IVF_PQ", "IVF_SQ", "IVF_HNSW_SQ"])
 @pytest.mark.parametrize("metric", ["l2", "cosine", "dot"])
 def test_default_probes_answer_as_the_installed_pylance(lance, tmp_path, index_type, metric):
-    """No nprobes: the partitions searched follow the profile, so the rows are pylance's own. (HNSW is left
-    out: Lance 15 changed its default beam width too, which the profile does not cover yet.)"""
+    """No nprobes and no ef: the partitions searched, and for HNSW the beam (Lance 15: at least 256), follow
+    the profile, so the rows are pylance's own."""
     path = str(tmp_path / "ds.lance")
     v = _dataset(lance, path, index_type, metric, parts=16)
     for q in (v[7] + 0.1, np.random.default_rng(99).standard_normal(DIM).astype(np.float32) * 3):

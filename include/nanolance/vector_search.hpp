@@ -57,7 +57,8 @@ struct NearestQuery {
     LanceCompat compat = lance_compat();
     /// Re-score the best `k * refine_factor` index candidates exactly and return the best k.
     std::optional<std::uint32_t> refine_factor;
-    /// HNSW: the search beam's width; unset: 1.5 times the candidates kept (Lance's default).
+    /// HNSW: the search beam's width; unset: 1.5 times the candidates kept (Lance's default), at least 256
+    /// under the Lance 15 profile.
     std::optional<std::uint32_t> ef;
     /// Partitions searched side by side once the first ones gave fewer than k rows (Lance's
     /// query_parallelism): -1 every compute core, 0 Lance's choice for the index, n at most n. For

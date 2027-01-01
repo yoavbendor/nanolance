@@ -2247,6 +2247,14 @@ std::size_t late_parallelism(const NearestQuery& q) {
 /// One HNSW partition's best `kk` rows (Lance's HNSW::search), with any distance: the rows that may
 /// come back (the prefilter: deletions, a filter); all of them -- a plain search; under 10% -- every
 /// one of them, exactly; otherwise the graph search, keeping only those.
+/// The search beam when the query names none: 1.5 times the candidates kept, and from Lance 15 at least
+/// 256 (lance-index's DEFAULT_MIN_EF).
+std::size_t default_hnsw_ef(const NearestQuery& q, std::size_t kk) {
+    constexpr std::size_t kLance15MinEf = 256;
+    const std::size_t ef = kk + kk / 2U;
+    return q.compat == LanceCompat::Lance15 ? std::max(ef, kLance15MinEf) : ef;
+}
+
 template <typename Dist>
 bool hnsw_search_partition(const Partition& part, const Dist& dist, const NearestQuery& q, const RowMask& mask,
                            std::size_t kk, std::vector<Candidate>& local, std::string& why) {
@@ -2257,7 +2265,7 @@ bool hnsw_search_partition(const Partition& part, const Dist& dist, const Neares
             passing.push_back(static_cast<std::uint32_t>(r));
         }
     }
-    const std::size_t ef = q.ef.value_or(kk + kk / 2U);
+    const std::size_t ef = q.ef.value_or(default_hnsw_ef(q, kk));
     if (ef < kk) {
         why = "ef must be greater than or equal to k";
         return false;

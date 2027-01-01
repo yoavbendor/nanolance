@@ -58,6 +58,7 @@ The fix is small and contained in nanolance:
 | FTS and ngram results or scores differ (BM25F, ngram regex, tokenizer changes) | ~22 | investigate, then port |
 | JSON index `describe` (new `target_data_type`), JSON array/object index errors | ~14 | port |
 | Vector search probe budget (Lance 15's calibrated Auto policy for every IVF index, dot included) | 18 | ✅ ported behind the `lance15` compatibility profile (`compat.hpp`, `nanolance.set_compat`) |
+| HNSW default beam (`ef` at least 256) | 4 | ✅ behind the `lance15` profile |
 | Decimal and float expression semantics (DataFusion upgrade) | 22 | port to match 15, behind the version profile |
 | Test fixtures expect pages that pylance 12's writer made | 10 | test harness |
 | **ZoneMap v1**: nanolance can't read pylance 15's `zonemap.lance` | 7 | **read gap** ✅ read; rebuilt segments labelled 0 |

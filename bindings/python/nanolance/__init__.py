@@ -385,7 +385,8 @@ def set_compat(name: str) -> None:
     ``"lance12"`` (the default) or ``"lance15"``. Process-wide; ``NANOLANCE_COMPAT`` sets it at start-up.
 
     Today it picks the partition count a vector search probes when ``nprobes`` is not given: Lance 15
-    calibrated it for every IVF index and for dot, so under ``"lance15"`` nanolance answers as pylance 15.
+    calibrated it for every IVF index and for dot, so under ``"lance15"`` nanolance answers as pylance 15 --
+    and the HNSW beam when ``ef`` is not given (Lance 15: at least 256).
     What datasets hold is read and kept whatever the setting.
     """
     _nanolance.set_compat(str(name))
