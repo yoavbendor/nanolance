@@ -1843,16 +1843,67 @@ bool decimals_clash(const Node& a, const Node& b, std::string& x_text, std::stri
     return true;
 }
 
+bool is_decimal_column(const Node& n) {
+    return n.op == Op::Column &&
+           (n.column.type == NANOARROW_TYPE_DECIMAL128 || n.column.type == NANOARROW_TYPE_DECIMAL256);
+}
+
+/// A fractional number literal (`2.5`, `-0.055`, `1e3`) as the exact decimal it was written as, the way
+/// Lance 15's planner reads it beside a decimal column (decimal_operand). Left alone when its text is not
+/// exact within 76 digits.
+void make_exact_decimal(Node& lit) {
+    if (lit.op != Op::Literal || lit.literal.kind != Kind::Double || lit.source.empty()) {
+        return;
+    }
+    Magnitude m;
+    bool negative = false;
+    int scale = 0;
+    if (!parse_decimal_text(lit.source, m, negative, scale)) {
+        return;
+    }
+    Magnitude limit;
+    limit.w[0] = 1;
+    mag_mul_pow10(limit, 76);
+    if (mag_cmp(m, limit) >= 0) {
+        return;
+    }
+    lit.literal = Value::decimal(magnitude_limbs(m, negative), scale);
+}
+
+bool is_ordering(Op op) {
+    return op == Op::Eq || op == Op::Ne || op == Op::Lt || op == Op::Le || op == Op::Gt || op == Op::Ge;
+}
+
+bool is_listed_comparison(Op op) {
+    return op == Op::In || op == Op::NotIn || op == Op::Between || op == Op::NotBetween;
+}
+
+/// Lance 15 compares a decimal column with a fractional literal by exact value (`v > 2.5`, `v IN (2.5)`,
+/// `v BETWEEN 1.05 AND 2`); Lance 12 refused the literal. Which operands it reads this way: either side of
+/// a comparison, the items of IN, the bounds of BETWEEN.
+void exact_decimal_operands(Node& n) {
+    if (lance_compat() != LanceCompat::Lance15 || n.args.empty()) {
+        return;
+    }
+    if (is_ordering(n.op) && n.args.size() == 2) {
+        const bool left = is_decimal_column(*n.args[0]);
+        if (left || is_decimal_column(*n.args[1])) {
+            make_exact_decimal(*n.args[left ? 1 : 0]);
+        }
+    } else if (is_listed_comparison(n.op) && is_decimal_column(*n.args[0])) {
+        for (std::size_t k = 1; k < n.args.size(); ++k) {
+            make_exact_decimal(*n.args[k]);
+        }
+    }
+}
+
 bool coerce(Node& n, std::string& error) {
     for (auto& a : n.args) {
         if (!coerce(*a, error)) {
             return false;
         }
     }
-    const bool compares = n.op == Op::Eq || n.op == Op::Ne || n.op == Op::Lt || n.op == Op::Le || n.op == Op::Gt ||
-                          n.op == Op::Ge || n.op == Op::In || n.op == Op::NotIn || n.op == Op::Between ||
-                          n.op == Op::NotBetween;
-    if (!compares) {
+    if (!is_ordering(n.op) && !is_listed_comparison(n.op)) {
         return true;
     }
     // Decimals of different widths whose common type needs more than 76 digits: DataFusion's refusals.
@@ -1898,7 +1949,8 @@ bool coerce(Node& n, std::string& error) {
             return false;
         }
     }
-    // pylance refuses a bare float literal against a decimal column (arrow_cast(x, 'Float64') is fine).
+    exact_decimal_operands(n);
+    // pylance 12 refuses a bare float literal against a decimal column (arrow_cast(x, 'Float64') is fine).
     for (const auto& a : n.args) {
         if (a->op != Op::Column || (a->column.type != NANOARROW_TYPE_DECIMAL128 &&
                                     a->column.type != NANOARROW_TYPE_DECIMAL256)) {

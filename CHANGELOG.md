@@ -8,8 +8,10 @@ Breaking changes to the public interface, newest first.
   Lance 12 used the coarser one.
 - **In `col op (expr)` only a literal-only right side takes the column's type**, as Lance 15's `resolve_expr`
   does; other literals keep DataFusion's types (`dec + i32 * 2` is decimal(23, 2), not (22, 2)).
-  Comparing an integer or decimal column with a float literal by exact value (Lance 15's numeric_coercion)
-  is not ported yet.
+- **A decimal column compared with a fractional literal is answered by exact value** (`v > 2.545`,
+  `v IN (2.5)`, `v BETWEEN 1.005 AND 2`): the literal is read as the decimal it was written as, as Lance 15's
+  planner does, where Lance 12 refused it. Lance 15's other numeric lowerings (integer columns against
+  out-of-range or fractional literals, the plans they print) are not ported yet.
 
 ## Lance 15's IVF_RQ dot estimator under the lance15 profile
 
