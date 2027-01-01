@@ -15,6 +15,10 @@ Breaking changes to the public interface, newest first.
   - with no vectors, or fewer than its PQ codebook's 2^num_bits, it records the index untrained.
   - Under lance12 these builds fail as before. Their messages now start with `Unprocessable:`, as
     pylance 12's do.
+- **4-bit PQ distances under lance15** are summed as Lance 15 sums them: every row exactly, bit for bit
+  (`lance-linalg` `f32_row_sum`). Lance 12 sums most rows over a `u8`-quantized table, and lance12 keeps those
+  sums. Measured: before this change, nanolance's 4-bit IVF_PQ L2 distances differed from pylance 15's for
+  the same rows (8.264 against 8.083 for one); with it, they are equal.
 - Measured: for seven small-table builds, nanolance under each pylance gives the same error as that
   pylance, or the same rows, fragments, partition count, details and version. pylance 15 reads, searches and
   trains an untrained index nanolance wrote, with the same result as nanolance's own optimize
