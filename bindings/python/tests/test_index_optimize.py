@@ -17,6 +17,7 @@ rows back to the indexes.
 
 from __future__ import annotations
 
+import importlib.metadata
 import shutil
 
 import numpy as np
@@ -128,8 +129,12 @@ def test_optimize_after_append(lance, tmp_path, builder):
 
     ds = lance.dataset(ours)
     frags = sorted(f.fragment_id for f in ds.get_fragments())
+    # pylance 15 keeps a delta segment for the appended fragments of a vector index it built itself;
+    # pylance 12 folds every index into one segment. The comparison with its own result covers both.
+    vector_delta = builder == "pylance" and int(importlib.metadata.version("pylance").split(".")[0]) >= 15
     for name, segments in _segments(lance, ours).items():
-        assert segments == [frags], name
+        if not (vector_delta and name in ("flat_idx", "pq_idx")):
+            assert segments == [frags], name
         assert ds.stats.index_stats(name)["num_unindexed_rows"] == 0, name
     assert _segments(lance, ours) == _segments(lance, theirs)
     ds.validate()
@@ -242,9 +247,15 @@ def test_ivf_rq_optimized_after_an_append(lance, tmp_path):
     lance.write_dataset(table, path)
     lance.dataset(path).create_index("v", index_type="IVF_RQ", num_partitions=2)
     nl.write_dataset(table, path, mode="append")
+    theirs = str(tmp_path / "theirs.lance")
+    shutil.copytree(path, theirs)
     nl.dataset(path).optimize.optimize_indices()
-    (index,) = lance.dataset(path).list_indices()
-    assert index["type"] == "IVF_RQ" and sorted(index["fragment_ids"]) == [0, 1]
+    lance.dataset(theirs).optimize.optimize_indices()
+    segments = [(i["type"], sorted(i["fragment_ids"])) for i in lance.dataset(path).list_indices()]
+    assert segments == [(i["type"], sorted(i["fragment_ids"])) for i in lance.dataset(theirs).list_indices()]
+    # pylance 12 folds the new fragment into one segment; pylance 15 adds a delta segment over it
+    expected = [[0, 1]] if int(importlib.metadata.version("pylance").split(".")[0]) < 15 else [[0], [1]]
+    assert segments == [("IVF_RQ", f) for f in expected]
     nearest = {"column": "v", "q": v[3] + 0.05, "k": 10}
     got = nl.dataset(path).to_table(nearest=nearest, columns=["id"])
     ref = lance.dataset(path).to_table(nearest=nearest, columns=["id"])

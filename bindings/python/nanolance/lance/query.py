@@ -65,6 +65,11 @@ def _unsigned(name: str, value, limit: int, negative_message: str) -> int:
     try:
         number = _op.index(value)
     except TypeError as exc:
+        # pylance 12 names the argument first; pylance 15 adds the field after (nanolance.set_compat)
+        import nanolance
+
+        if nanolance.get_compat() == "lance15":
+            raise TypeError(f"{exc}\nwhile processing '{name}'") from None
         raise TypeError(f"argument '{name}': {exc}") from None
     if number < 0:
         raise OverflowError(negative_message)

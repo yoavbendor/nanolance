@@ -378,6 +378,9 @@ struct OptimizeOne {
         if (kind == Kind::ZoneMap && !index_files::zonemap_rows_per_zone(dir(*reference), o.rows_per_zone, error)) {
             return fail_named();
         }
+        if (kind == Kind::ZoneMap && reference->index_version == 1U) {
+            o.zonemap_index_version = 1;  // a version 1 index stays version 1; a version 0 one takes the profile's
+        }
         if (kind == Kind::BloomFilter &&
             !index_files::bloomfilter_params(dir(*reference), o.number_of_items, o.probability, error)) {
             return fail_named();
@@ -550,12 +553,12 @@ struct OptimizeOne {
     }
 
     // The replaced segments' index version, so the new segment reads as theirs did -- where the file nanolance
-    // built has that version's layout and domain. Lance 15's ZoneMap version 1 adds a column nanolance does not
-    // write: its rebuilt segment stays version 0, or Lance 15 reads it as a corrupt version 1 file. Under stable
-    // row ids nanolance's segment holds row ids, so it does not take a version that says row addresses.
+    // built has that version's layout and domain. A ZoneMap's version says its file layout (version 1 adds
+    // negative_nan_count), so it keeps the version its file was written with. Under stable row ids nanolance's
+    // segment holds row ids, so it does not take a version that says row addresses.
     void keep_index_version() {
         const bool stable = (manifest.reader_feature_flags & pb::kFlagStableRowIds) != 0U;
-        const bool same_layout = (kind != Kind::ZoneMap || reference->index_version == 0U) &&
+        const bool same_layout = kind != Kind::ZoneMap &&
                                  !(stable && index_holds_row_addresses(*reference));
         if (out.index_version != reference->index_version && kind != Kind::Vector && same_layout) {
             out.index_version = reference->index_version;

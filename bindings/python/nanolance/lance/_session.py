@@ -6,8 +6,8 @@ opened or read through it loaded: each manifest (by dataset and version), each d
 column metadata (by path), and each vector or full-text index read (by index UUID). An entry is counted
 once per session, however many datasets share the session. Sizes are estimates of those entries on disk
 (manifest and index sizes, the footer bytes of a data file), not the C++ caches' own accounting, so they
-are per-session estimates over shared caches; ``size_bytes()`` adds a fixed 152 bytes of struct overhead,
-as pylance's does. A budget admits an entry only while the ledger plus the entry fits in it.
+are per-session estimates over shared caches; ``size_bytes()`` adds a fixed struct overhead, as pylance's
+does (152 bytes in pylance 12, 160 in pylance 15: it follows ``nanolance.set_compat``). A budget admits an entry only while the ledger plus the entry fits in it.
 """
 
 from __future__ import annotations
@@ -20,8 +20,11 @@ import uuid
 from collections import OrderedDict
 from typing import Any, Callable, Optional, Union
 from urllib.parse import parse_qs, urlsplit
+from nanolance.lance._errors import argument_prefix
 
 STRUCT_OVERHEAD_BYTES = 152
+# pylance 15's Session struct is 8 bytes larger
+STRUCT_OVERHEAD_BYTES_LANCE15 = 160
 DEFAULT_CACHE_BYTES = 1 << 30
 # Estimate for an entry that cannot be measured (a remote URI, or a file that cannot be read).
 UNMEASURED_ENTRY_BYTES = 1024
@@ -30,11 +33,17 @@ _FOOTER_BYTES = 40
 _FOOTER_MAGIC = b"LANC"
 
 
+def _struct_overhead() -> int:
+    import nanolance
+
+    return STRUCT_OVERHEAD_BYTES_LANCE15 if nanolance.get_compat() == "lance15" else STRUCT_OVERHEAD_BYTES
+
+
 def _budget(value: Optional[int], name: str) -> int:
     if value is None:
         return DEFAULT_CACHE_BYTES
     if isinstance(value, bool) or not isinstance(value, int):
-        raise TypeError(f"argument '{name}': '{type(value).__name__}' object cannot be interpreted as an integer")
+        raise TypeError(f"{argument_prefix(name)}'{type(value).__name__}' object cannot be interpreted as an integer")
     if value < 0:
         raise OverflowError("can't convert negative int to unsigned")
     return value
@@ -140,7 +149,7 @@ class Session:
     def size_bytes(self) -> int:
         """The estimated size of what this session holds: its entries plus the struct overhead."""
         with self._lock:
-            return STRUCT_OVERHEAD_BYTES + self._metadata.used + self._index.used
+            return _struct_overhead() + self._metadata.used + self._index.used
 
     def index_cache_size_bytes(self) -> int:
         with self._lock:

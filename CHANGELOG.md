@@ -2,6 +2,45 @@
 
 Breaking changes to the public interface, newest first.
 
+## IVF_RQ and Hamming searches stop after the first pass when the prefilter passes fewer rows than k
+
+- **Fix**: with a prefilter that passes fewer rows than k, Lance searches no partitions past the first pass
+  (the probe budget) and returns the rows that pass it but were not reached at an infinite distance.
+  nanolance's one-heap search (IVF_RQ, Hamming) searched on instead, and returned those rows' estimated
+  distances. Lance 15's smaller probe budgets reach this; under pylance 12's the first pass covered every
+  partition in the cases measured.
+
+## Lance 15's samplers, Session size and argument errors under the lance15 profile
+
+- **`lance.sampler` draws pylance 15's rows under lance15**: pylance 15 rewrote `maybe_sample` (strata
+  sampled in proportion to their size, coalesced takes, Floyd's draw for a small `n`, batches of exactly
+  `batch_size` when filtered, a `ValueError` for a negative `n`), seeds the fragment and batch shuffles
+  with `seed + epoch`, skips shard-scan batches shorter than the world size, and checks
+  `ShardedFixedBatchSampler`'s arguments (`len()` counts only the rank's own batches). The same seed
+  therefore gives other rows than under lance12, which keeps pylance 12's sampler unchanged.
+- **Session sizes and argument errors follow the profile**: under lance15 a Session's struct overhead is
+  160 bytes (pylance 15's, 152 under lance12), and the TypeErrors for a wrong argument type (a `Session`
+  budget, a `BFloat16` value or `from_bytes`) drop pylance 12's leading `argument 'name': `, as pylance 15
+  words them.
+  A full-text query's integer fields (`fuzziness`, `max_expansions`, `prefix_length`) read
+  `<message>\nwhile processing '<field>'` under lance15, as pylance 15's do.
+
+## Lance 15's English stop words under the lance15 profile
+
+- **Full-text search drops Lance 15's English stop words under lance15**: lance-tokenizer 15 ships its own
+  list, which keeps negations and contraction fragments (`not`, `no`, `nor`, `don`, `t`, `s`, ...: 49 words
+  fewer). `tokenize` and a new FTS index follow the profile; lance12 keeps the `stop-words` crate's list.
+  `tools/fts_stop_words.py` writes the table from the published crate (`--check` compares).
+
+## ZoneMap version 1 and Lance 15's NaN order under the lance15 profile
+
+- **A new ZoneMap index is version 1 under lance15**, as Lance 15 writes it: a `negative_nan_count` column
+  and bounds without NaNs. Lance 12 refuses version 1, so the lance12 profile (the default) still writes
+  version 0. `ScalarIndexOptions::zonemap_index_version` picks one explicitly. Optimize upgrades a version 0
+  segment under lance15, as pylance 15 does, and keeps a version 1 segment version 1 under either profile.
+- **Every NaN sorts above +inf in a filter under lance15**, whatever its sign bit, as Lance 15 answers by
+  scan and through every scalar index; Lance 12 (and the lance12 profile) puts a negative NaN below -inf.
+
 ## Lance 15's projection typing under the lance15 profile
 
 - **`timestamp - timestamp` is a duration in the finer unit** (Lance 15's DataFusion keeps every digit);

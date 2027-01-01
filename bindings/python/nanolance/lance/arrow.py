@@ -21,6 +21,8 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.compute as pc
 
+from nanolance.lance._errors import argument_prefix
+
 try:  # pandas is optional: without it there is no pandas extension dtype
     import pandas as pd
     from pandas.api.extensions import ExtensionArray as _PdExtensionArray
@@ -90,7 +92,7 @@ def _as_real(value) -> float:
         return value.as_float()
     if isinstance(value, (numbers.Real, np.generic)):  # np.generic: e.g. an ml_dtypes bfloat16 scalar
         return float(value)
-    raise TypeError(f"argument 'value': must be real number, not {type(value).__name__}")
+    raise TypeError(f"{argument_prefix('value')}must be real number, not {type(value).__name__}")
 
 
 def _rust_display(bits: int) -> str:
@@ -174,7 +176,7 @@ class BFloat16:
         """Build from 2 little-endian bytes."""
         if not isinstance(data, bytes):
             raise TypeError(
-                f"argument 'bytes': {type(data).__name__!r} object is not an instance of 'bytes'"
+                f"{argument_prefix('bytes')}{type(data).__name__!r} object is not an instance of 'bytes'"
             )
         if len(data) != 2:
             raise ValueError(f"BFloat16::from_bytes: expected 2 bytes, got {len(data)}")

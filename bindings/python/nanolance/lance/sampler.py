@@ -43,6 +43,56 @@ __all__ = [
 ]
 
 
+def _lance15() -> bool:
+    """Whether the profile is Lance 15's (``nanolance.set_compat``): pylance 15 rewrote ``maybe_sample``'s
+    strata, its filtered batching and its small-sample draw, seeds the shuffles with ``seed + epoch``, and
+    validates ``ShardedFixedBatchSampler``; the same seed then draws other rows than pylance 12's does."""
+    import nanolance
+
+    return nanolance.get_compat() == "lance15"
+
+
+def _efficient_sample_lance15(
+    dataset: LanceDataset,
+    n: int,
+    columns: Optional[Union[List[str], Dict[str, str]]],
+    batch_size: int,
+    max_takes: int,
+) -> Generator[pa.RecordBatch, None, None]:
+    """pylance 15's: ``max_takes`` strata, each sampled in proportion to its size (the counts add up to
+    exactly ``n``), the reads of one output batch coalesced into takes of at most 8192 rows."""
+    indices: list[int] = []
+
+    def load_batch() -> pa.RecordBatch:
+        buf: list[pa.RecordBatch] = []
+        for start in range(0, len(indices), 8192):
+            buf.extend(dataset.take(indices[start : start + 8192], columns=columns).to_batches())
+        indices.clear()
+        return pa.Table.from_batches(buf).combine_chunks().to_batches()[0]
+
+    total_records = len(dataset)
+    assert total_records > n
+    chunk_size = math.ceil(total_records / max_takes)
+
+    for idx, i in enumerate(range(0, total_records, chunk_size)):
+        end = min(i + chunk_size, total_records)
+        local_size = end - i
+        local_sample_size = n * end // total_records - n * i // total_records
+        if local_sample_size == 0:
+            continue
+        if local_sample_size < local_size:
+            offset = i + np.random.randint(0, local_size - local_sample_size + 1, dtype=np.int64)
+        else:
+            offset = i
+        indices.extend(range(offset, offset + local_sample_size))
+        if idx % 50 == 0:
+            LOGGER.info("Sampled at offset=%s, len=%s", offset, local_sample_size)
+        if len(indices) >= batch_size:
+            yield load_batch()
+    if indices:
+        yield load_batch()
+
+
 def _efficient_sample(
     dataset: LanceDataset,
     n: int,
@@ -51,6 +101,9 @@ def _efficient_sample(
     max_takes: int,
 ) -> Generator[pa.RecordBatch, None, None]:
     """Sample ``n`` rows with ``max_takes`` random reads, one random row from each chunk of the dataset."""
+    if _lance15():
+        yield from _efficient_sample_lance15(dataset, n, columns, batch_size, max_takes)
+        return
     buf: list[pa.RecordBatch] = []
     total_records = len(dataset)
     assert total_records > n
@@ -107,6 +160,9 @@ def _filtered_efficient_sample(
 
     Only ``<column> is not null`` is evaluated (in memory); other filters raise NotImplementedError.
     """
+    if _lance15():
+        yield from _filtered_efficient_sample_lance15(dataset, n, columns, batch_size, target_takes, filter)
+        return
     total_records = len(dataset)
     shard_size = math.ceil(n / target_takes)
     num_shards = math.ceil(total_records / shard_size)
@@ -151,6 +207,69 @@ def _filtered_efficient_sample(
                 break
 
 
+def _filtered_efficient_sample_lance15(
+    dataset: LanceDataset,
+    n: int,
+    columns: List[str],
+    batch_size: int,
+    target_takes: int,
+    filter: str,
+) -> Generator[pa.RecordBatch, None, None]:
+    """pylance 15's: the same shards in the same random order, cut into batches of exactly ``batch_size``
+    rows (the last one shorter), where pylance 12 could yield a longer one."""
+    if n == 0:
+        return
+    total_records = len(dataset)
+    shard_size = math.ceil(n / target_takes)
+    num_shards = math.ceil(total_records / shard_size)
+    shards = list(range(num_shards))
+    random.shuffle(shards)
+
+    tables = []
+    remaining_rows = n
+    buffered_rows = 0
+    for shard in shards:
+        start = shard * shard_size
+        end = min(start + shard_size, total_records)
+        table = dataset.to_table(columns=columns, offset=start, limit=(end - start), batch_size=shard_size)
+        if len(columns) == 1 and filter.lower() == f"{columns[0]} is not null".lower():
+            table = pc.drop_null(table)
+        elif filter is not None:
+            raise NotImplementedError(f"Can't yet run filter <{filter}> in-memory")
+        if table.num_rows > 0:
+            if table.num_rows > remaining_rows:
+                table = table.slice(0, remaining_rows)
+            tables.append(table)
+            remaining_rows -= table.num_rows
+            buffered_rows += table.num_rows
+            if buffered_rows >= batch_size:
+                combined = pa.concat_tables(tables).combine_chunks()
+                full_batch_rows = buffered_rows // batch_size * batch_size
+                yield from combined.slice(0, full_batch_rows).to_batches(max_chunksize=batch_size)
+                buffered_rows -= full_batch_rows
+                tables = [combined.slice(full_batch_rows)] if buffered_rows else []
+            if remaining_rows <= 0:
+                break
+    if buffered_rows:
+        yield from pa.concat_tables(tables).combine_chunks().to_batches(max_chunksize=batch_size)
+
+
+def _choose(population: int, n: int):
+    """``n`` distinct row offsets below ``population``, drawn as the profile's pylance draws them: pylance 12
+    with ``numpy.random.choice``, pylance 15 with Floyd's algorithm and a shuffle."""
+    if not _lance15():
+        return np.random.choice(population, n, replace=False)
+    selected = set()
+    choices = []
+    for upper in range(population - n, population):
+        candidate = int(np.random.randint(0, upper + 1, dtype=np.int64))
+        index = upper if candidate in selected else candidate
+        selected.add(index)
+        choices.append(index)
+    np.random.shuffle(choices)
+    return choices
+
+
 def maybe_sample(
     dataset: Union[str, Path, LanceDataset],
     n: int,
@@ -165,6 +284,8 @@ def maybe_sample(
     supported) samples among the matching rows. With ``n`` at least the dataset's length, every row
     is yielded in order.
     """
+    if n < 0 and _lance15():
+        raise ValueError(f"n must be non-negative, got {n}")
     if isinstance(dataset, (str, Path)):
         dataset = _open_dataset(dataset)
 
@@ -183,7 +304,7 @@ def maybe_sample(
     elif n > max_takes:
         yield from _efficient_sample(dataset, n, columns, batch_size, max_takes)
     else:
-        choices = np.random.choice(len(dataset), n, replace=False)
+        choices = _choose(len(dataset), n)
         idx = 0
         while idx < len(choices):
             end = min(idx + batch_size, len(choices))
@@ -333,7 +454,7 @@ class ShardedFragmentSampler(FragmentSampler):
     def iter_fragments(self, dataset: LanceDataset, **kwargs) -> Generator[object, None, None]:
         fragments = dataset.get_fragments()
         if self._randomize:
-            random.seed(self._seed)
+            random.seed(self._seed + self._epoch if _lance15() else self._seed)
             random.shuffle(fragments)
         for idx in range(self._rank, len(fragments), self._world_size):
             yield fragments[idx]
@@ -395,6 +516,7 @@ class ShardedBatchSampler(Sampler):
         batch_readahead: int,
         filter: str,
     ) -> Generator[pa.RecordBatch, None, None]:
+        lance15 = _lance15()
         accumulated_batches = []
         rows_accumulated = 0
         rows_to_skip = self._rank
@@ -404,6 +526,10 @@ class ShardedBatchSampler(Sampler):
             filter=filter,
             scan_in_order=True,
         ).to_batches():
+            if lance15 and rows_to_skip >= batch.num_rows:
+                # pylance 15: this batch ends before this rank's next row
+                rows_to_skip -= batch.num_rows
+                continue
             batch = batch.slice(rows_to_skip, batch.num_rows - rows_to_skip)
             # Take every Nth row
             indices = list(range(0, batch.num_rows, self._world_size))
@@ -432,7 +558,9 @@ class ShardedBatchSampler(Sampler):
                 if big_batch.num_rows > 0:
                     accumulated_batches.append(big_batch)
         # deliver any batches left over, they will be <= batch
-        # size but that is ok because we are done
+        # size but that is ok because we are done (pylance 15: none when nothing is left)
+        if lance15 and not accumulated_batches:
+            return
         last_batch = (
             pa.Table.from_batches(accumulated_batches).combine_chunks().to_batches()[0]
         )
@@ -488,7 +616,7 @@ class ShardedBatchSampler(Sampler):
 
         ranges = list(_gen_ranges())
         if self._randomize:
-            random.seed(self._seed)
+            random.seed(self._seed + self._epoch if _lance15() else self._seed)
             random.shuffle(ranges)
 
         return dataset._ds.take_scan(
@@ -518,6 +646,21 @@ class ShardedBatchSampler(Sampler):
             return self._sample_filtered(
                 dataset, batch_size, columns, batch_readahead, filter
             )
+
+
+def _check_fixed_batch_arguments(rank: int, world_size: int, batch_size: int, total_num_rows: int) -> None:
+    """pylance 15's checks of ShardedFixedBatchSampler's arguments (pylance 12 has none)."""
+    if world_size <= 0:
+        raise ValueError(f"world_size must be positive, got {world_size}")
+    if not 0 <= rank < world_size:
+        raise ValueError(f"rank must satisfy 0 <= rank < world_size ({world_size}), got {rank}")
+    if total_num_rows < 0:
+        raise ValueError(f"total_num_rows must be non-negative, got {total_num_rows}")
+    if batch_size < 0 or (batch_size == 0 and total_num_rows > 0):
+        raise ValueError(
+            "batch_size must be non-negative for empty datasets and positive "
+            f"otherwise, got batch_size={batch_size}, total_num_rows={total_num_rows}"
+        )
 
 
 class ShardedFixedBatchSampler(ShardedBatchSampler):
@@ -565,6 +708,8 @@ class ShardedFixedBatchSampler(ShardedBatchSampler):
         batch_size: int = 0,
         total_num_rows: int = 0,
     ):
+        if _lance15():
+            _check_fixed_batch_arguments(rank, world_size, batch_size, total_num_rows)
         super().__init__(rank, world_size, randomize, seed)
         self._total_num_rows = total_num_rows
         self._batch_size = batch_size
@@ -577,6 +722,11 @@ class ShardedFixedBatchSampler(ShardedBatchSampler):
         if self._batch_size == 0 and self._total_num_rows == 0:
             return 0
         per_rank = math.ceil(self._total_num_rows / self._world_size)
+        if _lance15():
+            # pylance 15: this rank's own batches, none for a rank past the end of the dataset
+            start = min(self._rank * per_rank, self._total_num_rows)
+            rows = min(start + per_rank, self._total_num_rows) - start
+            return (rows + self._batch_size - 1) // self._batch_size
         return math.ceil(per_rank / self._batch_size)
 
     def __len__(self):
