@@ -5,6 +5,7 @@
 
 #include <nanoarrow/nanoarrow.h>
 
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <optional>
@@ -72,12 +73,22 @@ struct MergeInsertSpec {
     /// a caller that fills a partial-schema source from the dataset's rows writes one source row per matched
     /// dataset row, each carrying that row's own values. The column is not written.
     std::string address_column;
+    /// With rerun_on_conflict: how many times a merge that lost a commit race is made again (Lance's
+    /// conflict_retries, default 10; 0: fail on the first conflict), and for how long after the first attempt
+    /// began a new one may start (Lance's retry_timeout, default 30 s). Either exhausted: "Too many concurrent
+    /// writers. ..." as Lance words it.
+    std::uint32_t conflict_retries = 10;
+    std::chrono::milliseconds retry_timeout{30000};
+    /// Set: the merge fails with "merge insert timed out", writing nothing, if it is still running at this
+    /// time, first attempt included (LanceDB's merge_insert timeout). Checked between the merge's steps.
+    std::optional<std::chrono::steady_clock::time_point> deadline;
 };
 
 struct MergeInsertStats {
     std::uint64_t inserted = 0;
     std::uint64_t updated = 0;
     std::uint64_t deleted = 0;
+    std::uint32_t attempts = 0;  // how many times the merge was made (1 + the reruns after a conflict)
 };
 
 /// `source` is consumed (released) whatever the outcome. Its columns are the dataset's, in any order.

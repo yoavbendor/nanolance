@@ -23,6 +23,24 @@ Breaking changes to the public interface, newest first.
   its own values in the columns the source leaves out, as Lance does (rewrite_columns mode too). Before, it was
   refused ("a source row matches more than one row of the dataset"). `MergeInsertSpec` has a new member,
   `address_column`, that this uses: each source row names the dataset row it replaces.
+- **`conflict_retries`, `retry_timeout` and LanceDB's merge `timeout` are obeyed.** They were accepted and
+  ignored (a merge always retried up to 20 times, with no time limit). Now, as in Lance: at most
+  `conflict_retries` re-runs after a commit conflict (default 10; 0 fails on the first), none started once
+  `retry_timeout` (default 30 s) has passed, both failing with `OSError: Too many concurrent writers. ...`;
+  `merge_insert(...).execute(data, timeout=...)` in `nanolance.lancedb` raises `RuntimeError: merge insert
+  timed out` when the merge is still running at the limit, first attempt included, and writes nothing.
+  C++: `MergeInsertSpec::conflict_retries`, `retry_timeout`, `deadline`, and `MergeInsertStats::attempts`.
+  `use_index` is recorded and shown by `explain_plan(verbose=True)`: nanolance's merge reads no index, so
+  it is the full scan `use_index(False)` asks for either way.
+- **Large upserts on an integer key are about 3x faster.** A merge built a key string for every dataset row
+  to compare it with the source's; with one integer-valued key column it now tests the value first and builds
+  the string only for the rows a source key may match. A 100k-row upsert into 2M rows: 315 ms to 95 ms (full
+  schema; pylance 69 ms), 358 ms to 155 ms (partial schema; pylance 226 ms); a 3-row one: 49 ms to 19 ms.
+  New work counter `merge_keys_encoded` (`work_stats.hpp`, `NanoLanceWorkStats`, `_work_stats()`).
+- **`to_batches` / `to_reader` stream a plain scan**, in `nanolance.lance` (dataset and scanner) and in
+  `nanolance.lancedb` queries (sync `to_batches`, async `to_batches` and `output_schema`): batches are decoded
+  as they are read, not after the whole result. A search, an ordering, a row-id filter, computed columns,
+  `batch_size_bytes` and the other shapes that need the whole result are still read whole first.
 - `create_fts_index` with LanceDB's `ngram_min_length` / `ngram_max_length` (defaults included) now builds:
   they are passed to Lance as `min_ngram_length` / `max_ngram_length`. Before, every call was refused.
 

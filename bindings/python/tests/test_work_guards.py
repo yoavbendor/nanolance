@@ -652,3 +652,51 @@ def test_a_small_upsert_holds_only_the_keys_its_source_matches(tmp_path, partial
     got = nl.dataset(tmp_path / "d").to_table(filter="id in (5, 7, 7777, 200001)").sort_by("id").to_pylist()
     b = [5, 7, 7777, None] if partial else [-1, -2, -3, -4]
     assert got == [{"id": i, "a": a, "b": x} for i, a, x in zip([5, 7, 7777, n + 1], [-1, -2, -3, -4], b)]
+
+
+@pytest.mark.parametrize("path", ["lance", "lancedb", "lancedb_async"])
+def test_a_scan_read_batch_by_batch_decodes_only_what_was_asked_for(tmp_path, path):
+    # to_batches / to_reader (and LanceDB's query to_batches, sync and async) read the whole result, then cut it
+    # into batches: the first batch of a 4-fragment table cost all 4 fragments. A plain scan is a stream now.
+    import asyncio
+
+    import nanolance.lancedb as ldb
+
+    n = 400_000
+    nl.write_dataset(pa.table({"id": np.arange(n), "v": np.arange(n, dtype=np.float64)}), tmp_path / "t.lance",
+                     max_rows_per_file=100_000)
+
+    def first_batch():
+        if path == "lance":
+            return next(iter(nl.dataset(tmp_path / "t.lance").to_batches(batch_size=1000)))
+        if path == "lancedb":
+            return ldb.connect(tmp_path).open_table("t").search().limit(None).to_batches(1000).read_next_batch()
+
+        async def read():
+            table = await (await ldb.connect_async(tmp_path)).open_table("t")
+            return await (await table.query().to_batches(max_batch_length=1000)).__anext__()
+
+        return asyncio.run(read())
+
+    nanolance._reset_work_stats()
+    batch = first_batch()
+    stats = nanolance._work_stats()
+    assert batch.to_pydict() == {"id": list(range(1000)), "v": [float(i) for i in range(1000)]}
+    assert stats["fragment_reads"] <= 2, stats  # measured 1 (the old code: 4)
+    assert stats["data_bytes_read"] < 2_000_000, stats  # measured 979 KB of 4.0 MB
+
+
+def test_a_merge_on_an_integer_key_encodes_only_the_rows_a_source_key_may_match(tmp_path):
+    # A merge built a key string for every dataset row to compare it with the source's (a 100k-row upsert into
+    # 2M rows spent 75% of its 315 ms there). With one integer key column, a dataset row whose value no source
+    # row has is passed over before its key is built.
+    n = 200_000
+    nl.write_dataset(pa.table({"id": np.arange(n), "a": np.arange(n)}), tmp_path / "d", max_rows_per_file=50_000)
+    source = pa.table({"id": [5, 7, 7_777, n + 1], "a": [-1, -2, -3, -4]})
+    nanolance._reset_work_stats()
+    out = (nl.dataset(tmp_path / "d").merge_insert("id").when_matched_update_all().when_not_matched_insert_all()
+           .execute(source))
+    assert (out["num_updated_rows"], out["num_inserted_rows"]) == (3, 1)
+    stats = nanolance._work_stats()
+    assert stats["merge_keys_encoded"] <= 100, stats  # measured 3 (the old code: 200,000)
+    assert stats["merge_keys_held"] == 3

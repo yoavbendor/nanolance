@@ -500,11 +500,14 @@ class LanceTable:
             builder = builder.when_not_matched_insert_all()
         if merge._when_not_matched_by_source_delete:
             builder = builder.when_not_matched_by_source_delete(merge._when_not_matched_by_source_condition)
+        builder = builder.use_index(merge._use_index)
+        if timeout is not None:  # LanceDB: a limit on every attempt, the first included
+            builder._timeout = timeout.total_seconds() if isinstance(timeout, datetime.timedelta) else float(timeout)
         out = builder.execute(table)
         return MergeResult(version=self._latest_version(), num_updated_rows=int(out.get("num_updated_rows", 0)),
                            num_inserted_rows=int(out.get("num_inserted_rows", 0)),
                            num_deleted_rows=int(out.get("num_deleted_rows", 0)),
-                           num_attempts=int(out.get("num_attempts", 1) or 1), num_rows=table.num_rows)
+                           num_attempts=max(1, builder._attempts), num_rows=table.num_rows)
 
     def add_columns(self, transforms) -> None:
         self._writable()
