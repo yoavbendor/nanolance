@@ -2556,6 +2556,16 @@ struct ScalarIndexOptions {
     /// A JSON index (Lance's JsonIndexDetails over a BTree): the path of the values to index, as the
     /// caller wrote it ("", "$", "a.b" or "$.a.b"). Set only with ScalarIndexType::BTree, on a JSON column.
     std::optional<std::string> json_path;
+    /// A JSON index's recorded target type (Lance 15's JsonTargetDataType: 1 boolean, 2 int64, 3 float64,
+    /// 4 utf8, 5 large binary; 0 none): its values are decoded to that type, not inferred from the rows, and
+    /// the type is recorded again. 0: inferred, and recorded only under the Lance 15 profile (compat.hpp).
+    std::uint32_t json_target_data_type = 0;
+    /// A JSON index's recorded target_index_version, recorded again when set (Lance 15 records 0).
+    std::optional<std::uint32_t> json_target_index_version;
+    /// With no recorded type: whether the type the values were decoded to is recorded (under the Lance 15
+    /// profile, with target_index_version 0). False rebuilds an index whose details record none as they were:
+    /// the type is then inferred from the rows, and a guess is never recorded as fact (Lance's rule).
+    bool json_record_type = true;
 };
 
 /// Index `column` (a top-level column or a `struct.child` path) of the latest version, committed as
