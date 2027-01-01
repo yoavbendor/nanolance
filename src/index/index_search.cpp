@@ -1585,6 +1585,19 @@ struct Search {
         set.rows = std::move(moved);
     }
 
+    /// `one`, as `index` answered it, in the rows' addresses now. What an index holds are addresses as they were
+    /// when it was built, which a compaction that deferred the index remap has moved since; under stable row
+    /// ids they are ids instead (which do not move), except in a zonemap and a Lance 15 row-address segment.
+    void to_current_addresses(const pb::IndexMetadata& index, bool zoned, RowSet& one) const {
+        const bool addresses = index_holds_row_addresses(index);
+        if (frag_reuse != nullptr && (row_ids == nullptr || !row_ids->stable() || addresses)) {
+            remap_rows(*frag_reuse, one);
+        }
+        if (!zoned && !addresses) {
+            to_addresses(one);
+        }
+    }
+
     /// The field a column path names: exact, else case-insensitively unique (as the filter binds).
     const pb::Field* field_of(const std::vector<std::string>& path) const {
         std::string joined;
@@ -1707,14 +1720,7 @@ struct Search {
                     break;
                 }
                 exact_all = exact_all && exact_segment;
-                // The rows an index holds are addresses, as they were when it was built: a compaction
-                // that deferred the index remap moved them since (stable row ids: the ids do not move).
-                if (frag_reuse != nullptr && (row_ids == nullptr || !row_ids->stable())) {
-                    remap_rows(*frag_reuse, one);
-                }
-                if (!zoned) {
-                    to_addresses(one);  // a zonemap holds addresses already
-                }
+                to_current_addresses(*index, zoned, one);
                 auto coverage = index->fragment_ids;
                 if (frag_reuse != nullptr) {
                     frag_reuse->remap_coverage(coverage);

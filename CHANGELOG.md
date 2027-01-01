@@ -2,6 +2,17 @@
 
 Breaking changes to the public interface, newest first.
 
+## Lance 15 row-address indexes (phase 1 of notes/LANCE_CATCHUP_PLAN.md)
+
+- **nanolance answers correctly through the scalar indexes pylance 15 builds on a stable-row-id dataset.**
+  From Lance 15 a BTree or Bitmap segment at index_version 1 (LabelList 2, NGram 1) holds row addresses,
+  not row ids. nanolance translated them as ids, which gives wrong answers once a compaction has moved rows:
+  `id = 150` found nothing, and `c = 'c1'` counted 0 rows of 113.
+- **nanolance writes such datasets** (append, delete, update, compaction, optimize). It refused them, since
+  pylance 15 sets writer flag ROW_ADDR_INDICES (1 << 18) on them; nanolance now sets or clears the flag
+  from the indices each commit keeps, as Lance does, and `optimize_indices` does not give the row-id segment
+  it rebuilds the address-domain version of the one it replaced.
+
 ## Lance 15 zone maps (phase 1 of notes/LANCE_CATCHUP_PLAN.md)
 
 - **nanolance reads the ZoneMap index pylance 15 writes** (version 1: a `negative_nan_count` column, and min

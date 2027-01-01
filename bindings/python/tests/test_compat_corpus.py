@@ -88,9 +88,9 @@ CASES = _cases()
 # Datasets nanolance does not write yet, each refused with Lance's own message rather than changed wrongly.
 # An entry comes off when nanolance learns the feature (notes/LANCE_CATCHUP_PLAN.md); the test then fails
 # until it does.
-WRITE_REFUSED = {
-    # pylance 15 sets writer flag ROW_ADDR_INDICES (1 << 18) once a stable-row-id dataset has a scalar index.
-    ("pylance-15.0.0", "stable_row_ids_indexed"): "cannot be written by this version of Lance",
+WRITE_REFUSED: dict = {
+    # None today. ("pylance-15.0.0", "stable_row_ids_indexed") was, until nanolance wrote writer flag
+    # ROW_ADDR_INDICES (1 << 18): test_row_addr_indices.py.
 }
 
 

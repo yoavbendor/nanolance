@@ -147,7 +147,8 @@ describe features newer than 12.0.0, which are rows here with status missing).
 
 ## Known gaps
 
-- Newer feature flags (bits 9-17) are refused rather than supported. The ones most likely to show up in
+- Newer feature flags (bits 9-17, 19 and up) are refused rather than supported; writer flag 18 (Lance 15's
+  ROW_ADDR_INDICES) is supported, and each commit sets or clears it from the indices it keeps. The ones most likely to show up in
   pylance datasets soon are spilled row lineage (bit 11) and tagged fragment reuse transitions (bit 10);
   each needs reading a hidden column through the scan layer and a new FRI decoder respectively.
 - The conflict checks have no arm for DataReplacement, DataOverlay or UpdateBases as the change being

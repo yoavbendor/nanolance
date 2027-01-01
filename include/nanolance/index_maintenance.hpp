@@ -41,6 +41,13 @@ void retain_relevant_indices(std::vector<pb::IndexMetadata>& indices, const std:
 void drop_fragments_from_indices(std::vector<pb::IndexMetadata>& indices,
                                  const std::vector<std::uint64_t>& fragment_ids);
 
+/// Whether `index`'s entries are physical row addresses even where the dataset has stable row ids (Lance 15's
+/// IndexMetadata::results_are_row_addrs): a BTree, Bitmap, NGram, RTree or MinHash LSH segment from
+/// index_version 1, a LabelList one from 2, a ListElement one at any version. Zone maps and bloom filters
+/// hold zones of addresses too, but Lance does not count them here. Such an index's rows move with a
+/// rewrite, as addresses do, and Lance 15 fences older writers off with writer flag ROW_ADDR_INDICES.
+bool index_holds_row_addresses(const pb::IndexMetadata& index);
+
 /// One past the highest fragment id any index covers. A new fragment must not take an id an index
 /// already claims -- it would be taken as indexed when it is not.
 std::uint64_t first_fragment_id_after_indices(const std::vector<pb::IndexMetadata>& indices);
