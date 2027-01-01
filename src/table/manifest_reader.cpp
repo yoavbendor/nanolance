@@ -334,7 +334,7 @@ bool check_manifest_writable(const pb::Manifest& manifest, WriteKind kind, std::
     if (!check_paired_flags(manifest, error)) {
         return false;
     }
-    if ((manifest.writer_feature_flags & ~pb::kSupportedFeatureFlags) != 0U) {
+    if ((manifest.writer_feature_flags & ~pb::kSupportedWriterFeatureFlags) != 0U) {
         const std::string flags = std::to_string(manifest.writer_feature_flags);
         error = kind == WriteKind::Insert
                     ? "Not supported: This dataset cannot be written by this version of Lance. Please upgrade Lance "

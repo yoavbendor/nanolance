@@ -188,6 +188,12 @@ bool manifest_to_write(const pb::Manifest& manifest, pb::Manifest& written, std:
         return false;
     }
     relabel_fragment_reuse_index(written.indices);
+    // Lance 15's writer fence, derived from the indices this version keeps (apply_row_addr_index_feature_flag).
+    written.writer_feature_flags &= ~pb::kFlagRowAddrIndices;
+    if ((written.reader_feature_flags & pb::kFlagStableRowIds) != 0U &&
+        std::any_of(written.indices.begin(), written.indices.end(), index_holds_row_addresses)) {
+        written.writer_feature_flags |= pb::kFlagRowAddrIndices;
+    }
     return true;
 }
 

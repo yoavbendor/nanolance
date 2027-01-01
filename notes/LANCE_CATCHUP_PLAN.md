@@ -72,7 +72,7 @@ The fix is small and contained in nanolance:
 | change | Lance | impact on nanolance |
 |---|---|---|
 | Manifest field 23: inline transaction offset | 15 | panic above; read it, strip it |
-| Writer flag `ROW_ADDR_INDICES` (1<<18): btree, bitmap, label list, json, ngram, rtree, minhash in the **row-address domain** | 14–15 | can't write such datasets; index entries are addresses, not row ids (matters only with stable row ids) |
+| Writer flag `ROW_ADDR_INDICES` (1<<18): btree, bitmap, label list, json, ngram, rtree, minhash in the **row-address domain** | 14–15 | ✅ read as addresses, written, flag kept in step. (It was also a silent read bug: wrong answers after a pylance 15 compaction.) |
 | FTS and vector indexes in the row-address domain; `FLAG_INDEX_MINOR_VERSIONS` (1<<25); v15 writers fenced from them | 16 | read them right, and carry them across commits |
 | **Non-reusable field ids on at dataset creation** (writer flag 1<<15, `max_allocated_field_id`) | 16 default | **nanolance couldn't write any dataset pylance 16 creates.** Highest-priority item for Lance 16. |
 | **Managed blobs on by default for new Blob v2 tables** (1<<14) | 16 default | such tables refused by nanolance |

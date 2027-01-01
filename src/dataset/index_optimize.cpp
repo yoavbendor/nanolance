@@ -545,10 +545,13 @@ struct OptimizeOne {
     }
 
     // The replaced segments' index version, so the new segment reads as theirs did -- where the file nanolance
-    // built has that version's layout. Lance 15's ZoneMap version 1 adds a column nanolance does not write:
-    // its rebuilt segment stays version 0, or Lance 15 reads it as a corrupt version 1 file.
+    // built has that version's layout and domain. Lance 15's ZoneMap version 1 adds a column nanolance does not
+    // write: its rebuilt segment stays version 0, or Lance 15 reads it as a corrupt version 1 file. Under stable
+    // row ids nanolance's segment holds row ids, so it does not take a version that says row addresses.
     void keep_index_version() {
-        const bool same_layout = kind != Kind::ZoneMap || reference->index_version == 0U;
+        const bool stable = (manifest.reader_feature_flags & pb::kFlagStableRowIds) != 0U;
+        const bool same_layout = (kind != Kind::ZoneMap || reference->index_version == 0U) &&
+                                 !(stable && index_holds_row_addresses(*reference));
         if (out.index_version != reference->index_version && kind != Kind::Vector && same_layout) {
             out.index_version = reference->index_version;
             out = pb::make_index_metadata(out.uuid, out.fields, out.name, out.dataset_version, out.fragment_ids,

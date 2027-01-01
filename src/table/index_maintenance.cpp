@@ -4,9 +4,11 @@
 #include "nanolance/index_maintenance.hpp"
 
 #include <algorithm>
+#include <array>
 #include <map>
 #include <set>
 #include <string>
+#include <string_view>
 #include <unordered_set>
 
 namespace nano_lance {
@@ -19,6 +21,27 @@ constexpr const char* kMemWalIndex = "__lance_mem_wal";
 
 bool is_system_index(const pb::IndexMetadata& index) {
     return index.name == kFragReuseIndex || index.name == kMemWalIndex;
+}
+
+bool index_holds_row_addresses(const pb::IndexMetadata& index) {
+    // (details type name, the first index_version that stores addresses), as lance-table's format/index.rs
+    struct Domain {
+        const char* type;
+        std::uint32_t from;
+    };
+    static constexpr std::array<Domain, 7> kDomains{{{"BTreeIndexDetails", 1},
+                                                     {"BitmapIndexDetails", 1},
+                                                     {"LabelListIndexDetails", 2},
+                                                     {"NGramIndexDetails", 1},
+                                                     {"RTreeIndexDetails", 1},
+                                                     {"MinHashLshIndexDetails", 1},
+                                                     {"ListElementIndexDetails", 0}}};
+    const std::string_view url = index.details_type_url;
+    return std::any_of(kDomains.begin(), kDomains.end(), [&](const Domain& d) {
+        const std::string_view type = d.type;
+        return url.size() >= type.size() && url.substr(url.size() - type.size()) == type &&
+               index.index_version >= d.from;
+    });
 }
 
 void retain_relevant_indices(std::vector<pb::IndexMetadata>& indices, const std::vector<pb::Field>& fields,

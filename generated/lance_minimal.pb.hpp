@@ -196,6 +196,11 @@ constexpr std::uint64_t kFlagMixedDataFileVersions = 1U << 8U;
 /// Every flag bit this build understands (bits 0-8, as Lance 12 defines them). A manifest with a bit
 /// outside it is refused: a reader word for a read, a writer word for a write.
 constexpr std::uint64_t kSupportedFeatureFlags = (1U << 9U) - 1U;
+/// Writer flag 18 (Lance 15, FLAG_ROW_ADDR_INDICES): a stable-row-id dataset has an index whose entries are row
+/// addresses (index_holds_row_addresses). Writer-only; a commit sets or clears it from the indices it writes.
+constexpr std::uint64_t kFlagRowAddrIndices = std::uint64_t{1} << 18U;
+/// The writer word this build can write: the supported flags and ROW_ADDR_INDICES.
+constexpr std::uint64_t kSupportedWriterFeatureFlags = kSupportedFeatureFlags | kFlagRowAddrIndices;
 
 struct Metadata {
     std::uint64_t page_table_position = 0;
