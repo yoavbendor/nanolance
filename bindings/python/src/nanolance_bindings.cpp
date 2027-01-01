@@ -44,6 +44,7 @@
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
+#include <memory>
 #include <exception>
 #include <mutex>
 #include <optional>
@@ -66,6 +67,18 @@ using nanolance_py::arrow_capsule::detail::OwnedArray;
 using nanolance_py::arrow_capsule::detail::OwnedSchema;
 
 namespace {
+
+/// A Python callable that C++ may copy and destroy without holding the GIL: a progress callback is captured
+/// by a std::function that the library copies into its build and drops on whichever thread finishes it, with
+/// the GIL released. Copies share one reference (no Python refcount change), and the last copy releases it
+/// with the GIL taken.
+std::shared_ptr<nb::object> gil_safe_callable(nb::handle callable) {
+    return std::shared_ptr<nb::object>(new nb::object(nb::borrow(callable)), [](nb::object* o) {
+        nb::gil_scoped_acquire acquire;
+        delete o;
+    });
+}
+
 
 void throw_lance_writer(const char* context, int code, const NanoLanceWriter* writer) {
     const char* err = writer ? nano_lance_writer_last_error(writer) : "";
@@ -884,11 +897,11 @@ public:
     /// write has stopped at that point.
     void set_file_events(nb::object events) {
         std::string error;
-        auto callback = [this, events_fn = nb::object(events)](int event, const std::string& name,
-                                                              std::uint64_t rows) {
+        auto callback = [this, events_fn = gil_safe_callable(events)](int event, const std::string& name,
+                                                                     std::uint64_t rows) {
             nb::gil_scoped_acquire acquire;
             try {
-                events_fn(event, name, rows);
+                (*events_fn)(event, name, rows);
             } catch (nb::python_error&) {
                 if (!pending_error_) {
                     pending_error_ = std::current_exception();
@@ -1769,8 +1782,9 @@ NB_MODULE(_nanolance, m) {
                                  const std::string& update_condition, const std::string& when_matched,
                                  bool uncommitted, const std::vector<std::string>& target_dirs,
                                  const std::vector<std::uint32_t>& target_base_ids,
-                                 std::optional<std::uint64_t> read_version) {
+                                 std::optional<std::uint64_t> read_version, bool rerun_on_conflict) {
         nano_lance::MergeInsertSpec spec;
+        spec.rerun_on_conflict = rerun_on_conflict;
         nano_lance::MergeInsertSpec::Uncommitted transaction;
         if (uncommitted) {
             spec.uncommitted = &transaction;
@@ -2006,18 +2020,19 @@ NB_MODULE(_nanolance, m) {
             // Called with the GIL held, as the vector build's callback is. An exception it raises unwinds the
             // build and nothing is committed, except one raised by the last stage's completion: the index
             // is committed by then, and pylance ignores that error.
-            options.progress = [callback = nb::object(progress)](int event, const char* stage, std::uint64_t total,
-                                                                 const char* unit, std::uint64_t completed) {
+            options.progress = [callback = gil_safe_callable(progress)](int event, const char* stage,
+                                                                        std::uint64_t total, const char* unit,
+                                                                        std::uint64_t completed) {
                 nb::gil_scoped_acquire acquire;
                 if (event == 2 && std::string_view(stage) == "write_metadata") {
                     try {
-                        callback(event, std::string(stage), total, std::string(unit), completed);
+                        (*callback)(event, std::string(stage), total, std::string(unit), completed);
                     } catch (nb::python_error&) {
                         // ignored: pylance does not raise it
                     }
                     return;
                 }
-                callback(event, std::string(stage), total, std::string(unit), completed);
+                (*callback)(event, std::string(stage), total, std::string(unit), completed);
             };
         }
         std::uint64_t version = 0;
@@ -2487,10 +2502,10 @@ NB_MODULE(_nanolance, m) {
         o.skip_transpose = skip_transpose;
         if (!progress.is_none()) {
             // Called with the GIL held; an exception it raises unwinds the build, and nothing is committed.
-            o.progress = [callback = nb::object(progress)](int event, const char* stage, std::uint64_t total,
-                                                           const char* unit, std::uint64_t completed) {
+            o.progress = [callback = gil_safe_callable(progress)](int event, const char* stage, std::uint64_t total,
+                                                                  const char* unit, std::uint64_t completed) {
                 nb::gil_scoped_acquire acquire;
-                callback(event, std::string(stage), total, std::string(unit), completed);
+                (*callback)(event, std::string(stage), total, std::string(unit), completed);
             };
         }
         o.name = name;

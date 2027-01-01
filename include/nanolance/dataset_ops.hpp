@@ -61,6 +61,11 @@ struct MergeInsertSpec {
     /// nano_lance_writer_set_fragment_targets). Empty: the dataset's own data directory.
     std::vector<std::string> target_dirs;
     std::vector<std::uint32_t> target_base_ids;
+    /// After a retryable commit conflict, run the merge again from the latest version with the same source
+    /// (Lance's behaviour). False: fail with "commit conflict" instead, for a caller whose source was made
+    /// from the version it read -- a partial-schema source filled with that version's values, which a re-run
+    /// against a newer version would write back over a concurrent change. That caller re-reads and retries.
+    bool rerun_on_conflict = true;
 };
 
 struct MergeInsertStats {

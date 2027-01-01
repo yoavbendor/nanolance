@@ -516,8 +516,136 @@ bool live_row_meta(const std::filesystem::path& dataset_path, const pb::Manifest
 
 // ── keys (merge insert) ─────────────────────────────────────────────────────────────────────────
 
+/// How a scalar key value is encoded, by its storage type: 'i' a signed integer or boolean (also dates, times,
+/// timestamps and durations), 'u' unsigned, 'f' floating point, 'd' decimal, 's' string or binary; 0 for a
+/// type that is not a scalar key (a list or struct, or one with no encoding here).
+char scalar_key_tag(ArrowType type) {
+    static const std::map<ArrowType, char> tags = {
+        {NANOARROW_TYPE_BOOL, 'i'},          {NANOARROW_TYPE_INT8, 'i'},           {NANOARROW_TYPE_INT16, 'i'},
+        {NANOARROW_TYPE_INT32, 'i'},         {NANOARROW_TYPE_INT64, 'i'},          {NANOARROW_TYPE_UINT8, 'u'},
+        {NANOARROW_TYPE_UINT16, 'u'},        {NANOARROW_TYPE_UINT32, 'u'},         {NANOARROW_TYPE_UINT64, 'u'},
+        {NANOARROW_TYPE_HALF_FLOAT, 'f'},    {NANOARROW_TYPE_FLOAT, 'f'},          {NANOARROW_TYPE_DOUBLE, 'f'},
+        {NANOARROW_TYPE_DECIMAL32, 'd'},     {NANOARROW_TYPE_DECIMAL64, 'd'},      {NANOARROW_TYPE_DECIMAL128, 'd'},
+        {NANOARROW_TYPE_DECIMAL256, 'd'},    {NANOARROW_TYPE_STRING, 's'},         {NANOARROW_TYPE_LARGE_STRING, 's'},
+        {NANOARROW_TYPE_STRING_VIEW, 's'},   {NANOARROW_TYPE_BINARY, 's'},         {NANOARROW_TYPE_LARGE_BINARY, 's'},
+        {NANOARROW_TYPE_BINARY_VIEW, 's'},   {NANOARROW_TYPE_FIXED_SIZE_BINARY, 's'},
+    };
+    const auto it = tags.find(type);
+    return it == tags.end() ? '\0' : it->second;
+}
+
+/// Whether a merge key may be of `schema`'s type: a scalar_key_tag type, or a list, fixed-size list or struct
+/// of them. A dictionary, map, union, interval or null key is refused before the merge reads or writes
+/// anything: its values have no encoding here, and comparing raw bytes would match distinct keys.
+bool merge_key_type_supported(const ArrowSchema& schema) {
+    ArrowSchemaView sv;
+    if (ArrowSchemaViewInit(&sv, &schema, nullptr) != NANOARROW_OK || schema.dictionary != nullptr) {
+        return false;
+    }
+    if (scalar_key_tag(sv.storage_type) != '\0') {
+        return true;
+    }
+    switch (sv.storage_type) {
+        case NANOARROW_TYPE_LIST:
+        case NANOARROW_TYPE_LARGE_LIST:
+        case NANOARROW_TYPE_FIXED_SIZE_LIST:
+            return schema.n_children == 1 && merge_key_type_supported(*schema.children[0]);
+        case NANOARROW_TYPE_STRUCT:
+            return std::all_of(schema.children, schema.children + schema.n_children,
+                               [](const ArrowSchema* child) { return merge_key_type_supported(*child); });
+        default:
+            return false;
+    }
+}
+
+void append_key_value(const ArrowArrayView* v, int64_t at, std::string& key);
+
+/// A list's (or fixed-size list's) items at `at`: its length, then each item, a null one as 'n'.
+void append_key_list(const ArrowArrayView* v, int64_t at, std::string& key) {
+    const ArrowArrayView* items = v->children[0];
+    int64_t begin = 0;
+    int64_t end = 0;
+    if (v->storage_type == NANOARROW_TYPE_FIXED_SIZE_LIST) {
+        const int64_t n = v->layout.child_size_elements;
+        begin = (at + v->offset) * n;
+        end = begin + n;
+    } else {
+        begin = ArrowArrayViewListChildOffset(v, at + v->offset);
+        end = ArrowArrayViewListChildOffset(v, at + v->offset + 1);
+    }
+    const auto length = static_cast<std::uint64_t>(end - begin);
+    key += 'L';
+    key.append(reinterpret_cast<const char*>(&length), sizeof(length));
+    for (int64_t j = begin; j < end; ++j) {
+        append_key_value(items, j, key);
+    }
+}
+
+/// Scalar value `at` of `v`, encoded by its scalar_key_tag.
+void append_scalar_key(const ArrowArrayView* v, int64_t at, char tag, std::string& key) {
+    switch (tag) {
+        case 'i': {
+            const std::int64_t x = ArrowArrayViewGetIntUnsafe(v, at);
+            key += 'i';
+            key.append(reinterpret_cast<const char*>(&x), sizeof(x));
+            return;
+        }
+        case 'u': {  // an unsigned value that fits int64 is keyed as the signed one: 7u matches 7
+            const std::uint64_t x = ArrowArrayViewGetUIntUnsafe(v, at);
+            key += x <= static_cast<std::uint64_t>(INT64_MAX) ? 'i' : 'u';
+            key.append(reinterpret_cast<const char*>(&x), sizeof(x));
+            return;
+        }
+        case 'f': {
+            const double x = ArrowArrayViewGetDoubleUnsafe(v, at);
+            key += 'f';
+            key.append(reinterpret_cast<const char*>(&x), sizeof(x));
+            return;
+        }
+        case 'd': {
+            const auto width = static_cast<std::size_t>(v->layout.element_size_bits[1] / 8);
+            key += 'd';
+            key.append(reinterpret_cast<const char*>(v->buffer_views[1].data.as_uint8) +
+                           static_cast<std::size_t>(at + v->offset) * width,
+                       width);
+            return;
+        }
+        default: {
+            const auto bv = ArrowArrayViewGetBytesUnsafe(v, at);
+            const auto n = static_cast<std::uint64_t>(bv.size_bytes);
+            key += 's';
+            key.append(reinterpret_cast<const char*>(&n), sizeof(n));
+            key.append(static_cast<const char*>(bv.data.data), static_cast<std::size_t>(n));
+        }
+    }
+}
+
+/// Value `at` of `v` (a logical index: the view applies its own offset), appended to `key` typed, with explicit
+/// lengths and each nested value's validity, so two keys are equal exactly when the values are: integers of
+/// any width and signedness alike, a list and a large list alike. The type was checked by
+/// merge_key_type_supported.
+void append_key_value(const ArrowArrayView* v, int64_t at, std::string& key) {
+    if (ArrowArrayViewIsNull(v, at)) {
+        key += 'n';
+        return;
+    }
+    const char tag = scalar_key_tag(v->storage_type);
+    if (tag != '\0') {
+        append_scalar_key(v, at, tag, key);
+    } else if (v->storage_type == NANOARROW_TYPE_STRUCT) {
+        const auto n = static_cast<std::uint64_t>(v->n_children);
+        key += 'S';
+        key.append(reinterpret_cast<const char*>(&n), sizeof(n));
+        for (int64_t c = 0; c < v->n_children; ++c) {
+            append_key_value(v->children[c], at + v->offset, key);
+        }
+    } else {
+        append_key_list(v, at, key);
+    }
+}
+
 /// A row's key over `columns` of a viewed batch, as bytes that compare equal exactly when the values
-/// are equal (integers of any width and signedness alike). False when a key value is null.
+/// are equal (append_key_value). False when a key value is null (a null inside a list or struct is a value).
 bool key_of(const ArrowArrayView& batch, const std::vector<int64_t>& columns, int64_t row, std::string& key) {
     key.clear();
     for (const auto c : columns) {
@@ -526,47 +654,7 @@ bool key_of(const ArrowArrayView& batch, const std::vector<int64_t>& columns, in
         if (ArrowArrayViewIsNull(v, at)) {
             return false;
         }
-        char tag = 0;
-        switch (v->storage_type) {
-            case NANOARROW_TYPE_INT8:
-            case NANOARROW_TYPE_INT16:
-            case NANOARROW_TYPE_INT32:
-            case NANOARROW_TYPE_INT64:
-            case NANOARROW_TYPE_DATE32:
-            case NANOARROW_TYPE_DATE64:
-            case NANOARROW_TYPE_TIMESTAMP:
-            case NANOARROW_TYPE_BOOL: {
-                const std::int64_t x = ArrowArrayViewGetIntUnsafe(v, at);
-                tag = 'i';
-                key += tag;
-                key.append(reinterpret_cast<const char*>(&x), sizeof(x));
-                break;
-            }
-            case NANOARROW_TYPE_UINT8:
-            case NANOARROW_TYPE_UINT16:
-            case NANOARROW_TYPE_UINT32:
-            case NANOARROW_TYPE_UINT64: {
-                const std::uint64_t x = ArrowArrayViewGetUIntUnsafe(v, at);
-                key += x <= static_cast<std::uint64_t>(INT64_MAX) ? 'i' : 'u';
-                key.append(reinterpret_cast<const char*>(&x), sizeof(x));
-                break;
-            }
-            case NANOARROW_TYPE_FLOAT:
-            case NANOARROW_TYPE_DOUBLE:
-            case NANOARROW_TYPE_HALF_FLOAT: {
-                const double x = ArrowArrayViewGetDoubleUnsafe(v, at);
-                key += 'f';
-                key.append(reinterpret_cast<const char*>(&x), sizeof(x));
-                break;
-            }
-            default: {
-                const auto bv = ArrowArrayViewGetBytesUnsafe(v, at);
-                const auto n = static_cast<std::uint64_t>(bv.size_bytes);
-                key += 's';
-                key.append(reinterpret_cast<const char*>(&n), sizeof(n));
-                key.append(static_cast<const char*>(bv.data.data), static_cast<std::size_t>(n));
-            }
-        }
+        append_key_value(v, at, key);
     }
     return true;
 }
@@ -831,6 +919,9 @@ bool dataset_merge_insert(const std::filesystem::path& dataset_path, const Merge
     if (source.get_schema(&source, &schema.s) != 0) {
         error = "failed to read the source's schema";
         return false;
+    }
+    if (!spec.rerun_on_conflict) {
+        return merge_insert_once(dataset_path, spec, source, stats, new_version, error, read_version);
     }
     std::vector<std::shared_ptr<SharedBatch>> batches;
     for (;;) {
@@ -1262,6 +1353,15 @@ private:
             const auto index = child_index(source_schema_.s, k);
             if (index < 0) {
                 error_ = "the source has no key column '" + k + "'";
+                return false;
+            }
+            const auto target = child_index(target_schema_.s, k);
+            if (!merge_key_type_supported(*source_schema_.s.children[index]) ||
+                (target >= 0 && !merge_key_type_supported(*target_schema_.s.children[target]))) {
+                error_ = "merge insert: key column '" + k + "' is of a type nanolance cannot match on (" +
+                         source_schema_.s.children[index]->format +
+                         "); keys may be integers, floats, booleans, dates, times, timestamps, strings, binaries, "
+                         "decimals, and lists, fixed-size lists and structs of these";
                 return false;
             }
             source_keys_.push_back(index);

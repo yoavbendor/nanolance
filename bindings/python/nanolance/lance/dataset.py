@@ -3630,7 +3630,7 @@ class MergeInsertBuilder:
                     self._ds.uri, self._on, False, False, self._delete_by_source, self._delete_condition,
                     self._fill_missing_columns(pa.RecordBatchReader.from_batches(keys.schema, keys.to_batches()),
                                                target, read_old=False),
-                    "", "delete", self._uncommitted, *self._targets(), self._ds._version)
+                    "", "delete", self._uncommitted, *self._targets(), self._ds._version, True)
             self._ds._refresh_latest("Update")
             return {k: int(v) for k, v in stats.items()}
         _check_append_schema(target, reader.schema, allow_subset=True)
@@ -3648,9 +3648,32 @@ class MergeInsertBuilder:
                 )
             if self._update_all and not self._delete_by_source and not self._update_condition:
                 return self._rewrite_columns(reader.read_all())
-        given = set(reader.schema.names)
         if len(reader.schema.names) < len(target.names):
-            reader = self._fill_missing_columns(reader, target)
+            return self._merge_partial(reader.read_all(), target, dirs, base_ids)
+        return self._merge_whole(reader, target, set(reader.schema.names), dirs, base_ids, self._ds._version, True)
+
+    def _merge_partial(self, source: pa.Table, target: pa.Schema, dirs, base_ids) -> Dict[str, int]:
+        """A merge of part of the dataset's columns. A matched row keeps its values in the columns the source
+        lacks, read from the version the merge is made from. After a commit conflict the merge is made again
+        from the latest version, re-read and re-filled: replaying the values read before would write them back
+        over the concurrent change (Lance re-runs the sparse source the same way)."""
+        given = set(source.column_names)
+        ds = self._ds
+        for attempt in range(20):
+            reader = pa.RecordBatchReader.from_batches(source.schema, source.to_batches())
+            filled = self._fill_missing_columns(reader, target, dataset=ds)
+            try:
+                return self._merge_whole(filled, target, given, dirs, base_ids, ds._version, False)
+            except (OSError, ValueError) as e:
+                if not str(e).lower().startswith("commit conflict") or attempt == 19 or self._uncommitted:
+                    raise
+            ds = ds.checkout_version(ds.latest_version)
+        raise AssertionError("unreachable")
+
+    def _merge_whole(self, reader: pa.RecordBatchReader, target: pa.Schema, given, dirs, base_ids,
+                     read_version: int, rerun_on_conflict: bool) -> Dict[str, int]:
+        """The native merge of a source with every column of the dataset (``given``: the ones the caller
+        supplied), made from ``read_version``."""
         # The source's external blob URIs, refused as Lance refuses them. A blob column the source leaves out
         # keeps the dataset's own blobs, whose links were accepted when they were written: not checked again.
         blob_columns = [i for i, f in enumerate(target) if _is_blob_v2(f) and f.name in given]
@@ -3667,7 +3690,7 @@ class MergeInsertBuilder:
             stats, _, self._transaction = _nanolance._ds_merge_insert(
                 self._ds.uri, self._on, self._update_all, self._insert_all, self._delete_by_source,
                 self._delete_condition, conformed, self._update_condition, self._when_matched, self._uncommitted,
-                dirs, base_ids, self._ds._version)
+                dirs, base_ids, read_version, rerun_on_conflict)
         self._ds._refresh_latest("Update")
         return {k: int(v) for k, v in stats.items()}
 
@@ -3748,17 +3771,19 @@ class MergeInsertBuilder:
         return Transaction(int(read_version), operation), stats
 
 
-    def _blobs_as_input(self, rows: List[int], name: str, field: pa.Field) -> pa.Array:
-        """The blobs of column `name` at scan positions `rows`, as the writer takes them: an external blob
-        is its URI (with its range, if it has one), any other blob its bytes, a null blob null. A merge
-        that leaves the column out keeps them so. Only the internal blobs' bytes are read."""
-        described = self._ds.take(rows, columns=[name]).column(name).to_pylist()
+    def _blobs_as_input(self, rows: List[int], name: str, field: pa.Field, dataset=None) -> pa.Array:
+        """The blobs of column `name` at scan positions `rows` of ``dataset`` (this builder's when None), as
+        the writer takes them: an external blob is its URI (with its range, if it has one), any other blob its
+        bytes, a null blob null. A merge that leaves the column out keeps them so. Only the internal blobs'
+        bytes are read."""
+        ds = self._ds if dataset is None else dataset
+        described = ds.take(rows, columns=[name]).column(name).to_pylist()
         n = len(described)
         data, uris, positions, sizes = [None] * n, [None] * n, [None] * n, [None] * n
         internal = [i for i, d in enumerate(described) if d is not None and d["kind"] != _BLOB_KIND_EXTERNAL]
         if internal:
             with native():
-                got = self._ds._take([rows[i] for i in internal], [name], False,
+                got = ds._take([rows[i] for i in internal], [name], False,
                                      blob_handling=_nanolance.BLOB_BINARY).column(name).to_pylist()
             for i, value in zip(internal, got):
                 data[i] = value
@@ -3777,10 +3802,11 @@ class MergeInsertBuilder:
             else struct
 
     def _fill_missing_columns(self, reader: pa.RecordBatchReader, target: pa.Schema,
-                              read_old: bool = True) -> pa.RecordBatchReader:
+                              read_old: bool = True, dataset=None) -> pa.RecordBatchReader:
         """A source with part of the dataset's columns, made whole: a matched row keeps the values
         it has in the columns the source lacks, and an inserted row gets nulls there (as Lance's
-        merge of part of the schema does)."""
+        merge of part of the schema does). The values are read from ``dataset`` (this builder's when None)."""
+        ds = self._ds if dataset is None else dataset
         source = reader.read_all()
         for k in self._on:
             if k not in source.column_names:
@@ -3792,7 +3818,7 @@ class MergeInsertBuilder:
             return pa.RecordBatchReader.from_batches(whole.schema, whole.to_batches())
         # Each source row's matching dataset row (its position in a scan), by the keys. Null keys
         # match nothing.
-        keys = self._ds.to_table(columns=self._on)
+        keys = ds.to_table(columns=self._on)
         left = pa.table({**{f"k{i}": source.column(k) for i, k in enumerate(self._on)},
                          "__source": pa.array(range(source.num_rows), pa.int64())})
         right = pa.table({**{f"k{i}": keys.column(k) for i, k in enumerate(self._on)},
@@ -3804,10 +3830,10 @@ class MergeInsertBuilder:
         at = joined.column("__target")
         matched = at.drop_null()
         if len(matched) and read_old:
-            old = self._ds.take(matched.to_pylist(), columns=missing)
+            old = ds.take(matched.to_pylist(), columns=missing)
             for n in missing:  # a blob column comes back as descriptions; the writer takes blobs
                 if _is_blob_v2(target.field(n)):
-                    blobs = self._blobs_as_input(matched.to_pylist(), n, target.field(n))
+                    blobs = self._blobs_as_input(matched.to_pylist(), n, target.field(n), ds)
                     old = old.set_column(old.schema.get_field_index(n), n, blobs)
         else:
             old = pa.table({n: pa.array([], target.field(n).type) for n in missing})

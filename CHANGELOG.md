@@ -2,6 +2,26 @@
 
 Breaking changes to the public interface, newest first.
 
+## merge_insert integrity, FTS options, zero retention
+
+- **A merge_insert source without a key column is refused** (`ValueError: ... no key column '<key>'`) before
+  anything is written, from `nanolance.lancedb` as from `nanolance.lance`; so is a list of rows where a later
+  row lacks a key. Before, the lancedb wrapper filled the key with nulls, inserted rows with null keys and,
+  with `when_not_matched_by_source_delete`, deleted every existing row. A source with the key column and no
+  rows is still a real (empty) source: a sync with it deletes every row, as LanceDB's does.
+- **`nanolance.lancedb` merge_insert keeps the columns a source leaves out** (as LanceDB does). Before, they
+  were overwritten with nulls on every matched row. An explicit null still clears a value.
+- **A key of a type with no encoding (dictionary, map, union, interval, null) is refused**: `merge insert: key
+  column '<key>' is of a type nanolance cannot match on`. List, fixed-size list and struct keys are now compared
+  by value; before, distinct ones could match each other.
+- **A partial-schema merge that loses a commit race is made again from the latest version**, so it no longer
+  writes the values it read from the older version back over the concurrent change. `MergeInsertSpec` has a
+  new member, `rerun_on_conflict` (default true: unchanged for C++ callers).
+- **`Table.optimize(cleanup_older_than=timedelta(0))` removes every old version**, as LanceDB does. Before, a
+  zero (falsy) value fell back to the 7-day default and kept them. Only `None` means the default now.
+- `create_fts_index` with LanceDB's `ngram_min_length` / `ngram_max_length` (defaults included) now builds:
+  they are passed to Lance as `min_ngram_length` / `max_ngram_length`. Before, every call was refused.
+
 ## merge_insert with repeated keys
 
 - **A dataset row that two source rows would update or delete is refused**, as Lance refuses it:

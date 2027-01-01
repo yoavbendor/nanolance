@@ -41,7 +41,7 @@ class _Builder:
         self._ef: Optional[int] = None
         self._bypass_index = False
         self._distance_range = None
-        self._fts = None
+        self._fts_query = None
         self._fts_columns = None
         self._take_offsets = None
         self._take_row_ids = None
@@ -133,8 +133,8 @@ class _Builder:
         self._distance_range = (lower_bound, upper_bound)
         return self
 
-    def _fts(self, query, columns=None):
-        self._fts = query
+    def _set_fts(self, query, columns=None):
+        self._fts_query = query
         self._fts_columns = [columns] if isinstance(columns, str) else columns
         return self
 
@@ -174,8 +174,9 @@ class _Builder:
             kw["with_row_address"] = True
         if self._take_offsets is not None or self._take_row_ids is not None:
             return self._run_take(ds)
-        if self._fts is not None:
-            query = self._fts if not self._fts_columns else {"query": self._fts, "columns": self._fts_columns}
+        if self._fts_query is not None:
+            query = self._fts_query if not self._fts_columns else {"query": self._fts_query,
+                                                                   "columns": self._fts_columns}
             kw["full_text_query"] = query
             kw["prefilter"] = self._prefilter
             limit = self._limit if self._limit_set else self._default_vector_limit
@@ -296,7 +297,7 @@ class AsyncQuery(_Builder):
     def nearest_to_text(self, query, columns=None) -> "AsyncQuery":
         if self._vector is not None:
             raise NotImplementedError("hybrid (vector + full-text) search is not supported by nanolance.lancedb")
-        return self._fts(query, columns)
+        return self._set_fts(query, columns)
 
     async def _arun(self) -> pa.Table:
         import asyncio
