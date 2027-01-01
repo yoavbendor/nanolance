@@ -159,8 +159,24 @@ passes under pylance 15 and runs in its CI step. Found while triaging, and left 
   `AND(... >= -inf)` bounds it prints; 8 expression tests and the JSON float `<` plan.
 - **Writer flag 1<<13** makes `IndexMetadata.fields` and `covering_fields` independent: Lance 15 commits
   covering fields that Lance 12 refuses (`test_c12_*`). It belongs with flags 9-17 in phase 2.
-- Smaller: NGram's case-fold tables (Unicode version), pylance 15's bf16 errors, decimal ZoneMap files,
-  multivector (XTR, refine, float16).
+- Smaller: NGram's case-fold tables (Unicode version), pylance 15's bf16 errors, decimal ZoneMap files.
+
+**Census, 2027-01-01** (whole pytest suite under pylance 15, after the FTS work): 82 failures, from 297 at the
+start of phase 1. Fixed since, behind the profile: `fast_search` adds no `_rowid`, the row version columns
+need stable row ids, Bitmap's TypeError, and two tests that pinned pylance 12 bugs pylance 15 fixed. Open:
+- **MemWAL** (19): Lance 15's MemWAL API; not started.
+- **Multivector** (28): Lance 15 replaced XTR with WARP (`io/exec/knn/warp.rs`, `refine.rs`, ~2,400 lines),
+  so distances differ from Lance 12's at every index kind.
+- **Vector build policy** (~6): a whole-table build trains at most `vectors / sample_rate` partitions (with
+  a codebook) or `vectors` (without), warning instead of refusing (`supported_num_partitions`); a build
+  without enough rows for the PQ codebook, or with `train=False`, records an empty index that trains when
+  rows arrive (`create.rs` `should_train_index`). Also `test_index_preservation` (what optimize reindexes).
+- **IVF_PQ L2** (2) and **HNSW** (3): distance and recall differences, not yet traced.
+- **delta** (1): version 0 is a valid begin; inserted and updated rows need stable row ids.
+- **Legacy blob columns** (1): written as blob v2 at file version 2.2 and later instead of refused.
+- One each: SQL projection errors, cleanup policy 3, transactions (a new field), `merge` duplicate keys,
+  append progress events, `DataFile(file_metadata_size_bytes=)`, ngram BMP case fold, the JSON float `<`
+  plan (numeric_coercion above).
 
 **Recommended core: phases 0 + 1 + 2 + 4**, about **6–8 weeks** of focused work. Phase 3 follows as soon as Lance 16's default file version is known; if 16 defaults to 2.3, phase 3 moves ahead of phase 2's blob work. Phases 5–7 can interleave, one per PR.
 
