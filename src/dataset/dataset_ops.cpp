@@ -31,6 +31,7 @@
 #include <array>
 #include <cstdio>
 #include <cstring>
+#include <optional>
 #include <map>
 #include <memory>
 #include <set>
@@ -1336,9 +1337,17 @@ private:
             }
             order_.push_back(k);
         }
-        if (source_schema_.s.n_children != target_schema_.s.n_children) {
+        const int64_t extra = spec_.address_column.empty() ? 0 : 1;
+        if (source_schema_.s.n_children != target_schema_.s.n_children + extra) {
             error_ = "the source's columns are not the dataset's";
             return false;
+        }
+        if (extra != 0) {
+            address_index_ = child_index(source_schema_.s, spec_.address_column);
+            if (address_index_ < 0 || std::strcmp(source_schema_.s.children[address_index_]->format, "L") != 0) {
+                error_ = "the source has no uint64 row address column '" + spec_.address_column + "'";
+                return false;
+            }
         }
         return read_source_batches() && find_source_keys();
     }
@@ -1477,44 +1486,81 @@ private:
     /// source row once per dataset row it replaces, as Lance does: the first copy with the batch's
     /// kept rows (`keep`), the others into `extra`. A dataset row a second source row applies to
     /// is refused, as Lance refuses an ambiguous merge.
+    /// Source row `i` of batch `sb` matched the dataset rows of its key, `addresses`; with an address column, only
+    /// the one at `only` among them (the r-th, so an UPDATE_IF pass of round r is its).
     bool merge_matched(const BatchView& view, std::size_t sb, std::size_t i,
                        const std::vector<std::uint64_t>& addresses, std::uint8_t& keep,
-                       std::vector<std::pair<int64_t, std::uint64_t>>& extra) {
-        matched_.insert(addresses.begin(), addresses.end());
+                       std::vector<std::pair<int64_t, std::uint64_t>>& extra,
+                       std::optional<std::size_t> only = std::nullopt) {
         if (spec_.when_matched == WM::Fail) {
+            matched_.insert(addresses.begin(), addresses.end());
             error_ = "Merge insert failed: a source row matches an existing row, and when_matched is fail";
             return false;
         }
-        const bool writes = spec_.when_matched == WM::UpdateAll || spec_.when_matched == WM::UpdateIf;
-        for (std::size_t r = 0; r < addresses.size(); ++r) {
-            const auto address = addresses[r];
-            const bool applies = spec_.when_matched == WM::UpdateIf ? passes_[r][sb][i] != 0U
-                                                                    : writes || spec_.when_matched == WM::Delete;
-            if (!applies) {
-                continue;
-            }
-            if (!applied_.insert(address).second) {
-                error_ = "Invalid user input: Ambiguous merge inserts are prohibited: multiple source rows match the "
-                         "same target row on (" +
-                         key_text(source_schema_.s, view.view, source_keys_, static_cast<int64_t>(i)) +
-                         "). Please ensure each target row is matched by at most one source row.";
+        const std::size_t first = only.value_or(0);
+        const std::size_t last = only ? *only + 1 : addresses.size();
+        for (std::size_t r = first; r < last; ++r) {
+            matched_.insert(addresses[r]);
+            if (!apply_match(view, sb, i, r, addresses[r], keep, extra)) {
                 return false;
-            }
-            delete_target(address);
-            ++(writes ? stats_.updated : stats_.deleted);
-            if (!writes) {
-                continue;
-            }
-            if (keep == 0U) {
-                keep = 1U;
-                if (stable_) {
-                    kept_targets_.push_back(address);
-                }
-            } else {
-                extra.emplace_back(static_cast<int64_t>(i), address);
             }
         }
         return true;
+    }
+
+    /// The when_matched clause for source row `i` of batch `sb` and the dataset row at `address`, the r-th of its key.
+    bool apply_match(const BatchView& view, std::size_t sb, std::size_t i, std::size_t r, std::uint64_t address,
+                     std::uint8_t& keep, std::vector<std::pair<int64_t, std::uint64_t>>& extra) {
+        const bool writes = spec_.when_matched == WM::UpdateAll || spec_.when_matched == WM::UpdateIf;
+        const bool applies = spec_.when_matched == WM::UpdateIf ? passes_[r][sb][i] != 0U
+                                                                : writes || spec_.when_matched == WM::Delete;
+        if (!applies) {
+            return true;
+        }
+        if (!applied_.insert(address).second) {
+            error_ = "Invalid user input: Ambiguous merge inserts are prohibited: multiple source rows match the "
+                     "same target row on (" +
+                     key_text(source_schema_.s, view.view, source_keys_, static_cast<int64_t>(i)) +
+                     "). Please ensure each target row is matched by at most one source row.";
+            return false;
+        }
+        delete_target(address);
+        ++(writes ? stats_.updated : stats_.deleted);
+        if (!writes) {
+            return true;
+        }
+        if (keep == 0U) {
+            keep = 1U;
+            if (stable_) {
+                kept_targets_.push_back(address);
+            }
+        } else {
+            extra.emplace_back(static_cast<int64_t>(i), address);
+        }
+        return true;
+    }
+
+    /// With an address column: which of `addresses` (the dataset rows of source row `i`'s key) the row names,
+    /// nullopt when it names none (null: an unmatched row); false with an error when it names another row.
+    bool addressed_match(const BatchView& view, int64_t i, const std::vector<std::uint64_t>* addresses,
+                         std::optional<std::size_t>& at) {
+        at.reset();
+        const ArrowArrayView* column = view.view.children[address_index_];
+        const int64_t row = i + view.view.offset;
+        if (ArrowArrayViewIsNull(column, row)) {
+            return true;
+        }
+        const std::uint64_t address = ArrowArrayViewGetUIntUnsafe(column, row);
+        if (addresses != nullptr) {
+            const auto it = std::find(addresses->begin(), addresses->end(), address);
+            if (it != addresses->end()) {
+                at = static_cast<std::size_t>(it - addresses->begin());
+                return true;
+            }
+        }
+        error_ = "merge insert: source row " + std::to_string(i) + " names dataset row address " +
+                 std::to_string(address) + ", which is not a row of its key at the version read";
+        return false;
     }
 
     /// Which rows of source batch `sb` are written (matched or new), then those rows written.
@@ -1531,8 +1577,14 @@ private:
             const auto row = static_cast<std::size_t>(i);
             const bool has_key = key_of(view.view, source_keys_, i, key);
             const auto it = has_key ? target_.find(key) : target_.end();
-            if (it != target_.end()) {
-                if (!merge_matched(view, sb, row, it->second, keep[row], extra)) {
+            std::optional<std::size_t> only;
+            if (address_index_ >= 0 &&
+                !addressed_match(view, i, it != target_.end() ? &it->second : nullptr, only)) {
+                return false;
+            }
+            const bool matched = address_index_ >= 0 ? only.has_value() : it != target_.end();
+            if (matched) {
+                if (!merge_matched(view, sb, row, it->second, keep[row], extra, only)) {
                     return false;
                 }
             } else if (spec_.when_not_matched_insert_all) {
@@ -1672,6 +1724,7 @@ private:
     OwnedSchema target_schema_;
     OwnedSchema source_schema_;
     std::vector<int64_t> order_;  // source column for each dataset column
+    int64_t address_index_ = -1;  // the source's row address column (MergeInsertSpec::address_column), or -1
     std::vector<std::shared_ptr<SharedBatch>> source_batches_;
     std::vector<int64_t> source_keys_;
     std::unordered_set<std::string> source_key_set_;                       // every source row's key

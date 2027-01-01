@@ -1783,9 +1783,11 @@ NB_MODULE(_nanolance, m) {
                                  const std::string& update_condition, const std::string& when_matched,
                                  bool uncommitted, const std::vector<std::string>& target_dirs,
                                  const std::vector<std::uint32_t>& target_base_ids,
-                                 std::optional<std::uint64_t> read_version, bool rerun_on_conflict) {
+                                 std::optional<std::uint64_t> read_version, bool rerun_on_conflict,
+                                 const std::string& address_column) {
         nano_lance::MergeInsertSpec spec;
         spec.rerun_on_conflict = rerun_on_conflict;
+        spec.address_column = address_column;
         nano_lance::MergeInsertSpec::Uncommitted transaction;
         if (uncommitted) {
             spec.uncommitted = &transaction;

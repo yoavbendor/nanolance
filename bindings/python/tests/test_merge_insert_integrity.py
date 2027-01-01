@@ -266,3 +266,79 @@ def test_optimize_with_zero_retention_removes_old_versions(tmp_path):
     t.optimize(cleanup_older_than=datetime.timedelta(0))
     assert len(t.list_versions()) == 1
     assert sorted(r["id"] for r in t.to_arrow().to_pylist()) == [1, 2, 3]
+
+
+# ------------------------------------------------------------------- partial merges matching several rows
+# A source row whose key is on several dataset rows updates each of them, and each keeps its own values in the
+# columns the source leaves out. Expected values: pylance 12.0.0 / lancedb 0.39.0 on the same calls.
+
+ONE_TO_MANY = pa.table({"id": [1, 1, 2, 3], "x": [0, 0, 0, 0], "y": ["p", "q", "r", "s"]})
+
+
+def _otm_dataset(tmp_path, **kwargs):
+    lance.write_dataset(ONE_TO_MANY, tmp_path / "d", **kwargs)
+    return tmp_path / "d"
+
+
+def _otm_rows(path):
+    return sorted(lance.dataset(path).to_table().to_pylist(), key=lambda r: (r["id"], str(r["y"])))
+
+
+def _stats(out):
+    return tuple(int(out[k]) for k in ("num_inserted_rows", "num_updated_rows", "num_deleted_rows"))
+
+
+UNTOUCHED = [{"id": 2, "x": 0, "y": "r"}, {"id": 3, "x": 0, "y": "s"}]
+BOTH_UPDATED = [{"id": 1, "x": 5, "y": "p"}, {"id": 1, "x": 5, "y": "q"}]
+
+
+@pytest.mark.parametrize("mode", ["auto", "rewrite_columns"])
+def test_a_partial_source_row_updates_every_row_of_its_key(tmp_path, mode):
+    d = _otm_dataset(tmp_path)
+    out = (lance.dataset(d).merge_insert("id").when_matched_update_all().write_mode(mode)
+           .execute(pa.table({"id": [1], "x": [5]})))
+    assert (_stats(out), _otm_rows(d)) == ((0, 2, 0), BOTH_UPDATED + UNTOUCHED)
+
+
+def test_a_partial_one_to_many_merge_with_inserts_and_a_sync(tmp_path):
+    d = _otm_dataset(tmp_path)
+    out = (lance.dataset(d).merge_insert("id").when_matched_update_all().when_not_matched_insert_all()
+           .execute(pa.table({"id": [1, 9], "x": [5, 6]})))
+    assert (_stats(out), _otm_rows(d)) == ((1, 2, 0), BOTH_UPDATED + UNTOUCHED + [{"id": 9, "x": 6, "y": None}])
+    e = _otm_dataset(tmp_path / "e")
+    out = (lance.dataset(e).merge_insert("id").when_matched_update_all().when_not_matched_insert_all()
+           .when_not_matched_by_source_delete().execute(pa.table({"id": [1, 9], "x": [5, 6]})))
+    assert (_stats(out), _otm_rows(e)) == ((1, 2, 2), BOTH_UPDATED + [{"id": 9, "x": 6, "y": None}])
+
+
+def test_a_partial_one_to_many_condition_is_checked_per_dataset_row(tmp_path):
+    d = _otm_dataset(tmp_path)
+    out = (lance.dataset(d).merge_insert("id").when_matched_update_all("target.y = 'q'")
+           .execute(pa.table({"id": [1], "x": [5]})))
+    assert (_stats(out), _otm_rows(d)) == ((0, 1, 0), [{"id": 1, "x": 0, "y": "p"}, {"id": 1, "x": 5, "y": "q"}]
+                                           + UNTOUCHED)
+
+
+def test_a_partial_one_to_many_merge_keeps_stable_row_ids(tmp_path):
+    d = _otm_dataset(tmp_path, enable_stable_row_ids=True)
+    out = (lance.dataset(d).merge_insert("id").when_matched_update_all()
+           .execute(pa.table({"id": [1, 2], "x": [5, 7]})))
+    assert _stats(out) == (0, 3, 0)
+    assert _otm_rows(d) == BOTH_UPDATED + [{"id": 2, "x": 7, "y": "r"}, {"id": 3, "x": 0, "y": "s"}]
+    assert lance.dataset(d).to_table(with_row_id=True).column("_rowid").to_pylist() == [3, 0, 1, 2]
+
+
+def test_two_partial_source_rows_on_one_dataset_row_are_still_ambiguous(tmp_path):
+    d = _otm_dataset(tmp_path)
+    with pytest.raises(OSError, match="Ambiguous merge inserts are prohibited"):
+        lance.dataset(d).merge_insert("id").when_matched_update_all().execute(pa.table({"id": [1, 1], "x": [5, 6]}))
+    assert lance.dataset(d).version == 1
+
+
+def test_lancedb_partial_one_to_many_merge(tmp_path):
+    t = _table(tmp_path, ONE_TO_MANY)
+    r = (t.merge_insert("id").when_matched_update_all().when_not_matched_insert_all()
+         .execute([{"id": 1, "x": 5}, {"id": 9, "x": 6}]))
+    assert (r.num_updated_rows, r.num_inserted_rows) == (2, 1)
+    assert sorted(t.to_arrow().to_pylist(), key=lambda r: (r["id"], str(r["y"]))) == (
+        BOTH_UPDATED + UNTOUCHED + [{"id": 9, "x": 6, "y": None}])

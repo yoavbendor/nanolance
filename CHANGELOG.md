@@ -19,6 +19,10 @@ Breaking changes to the public interface, newest first.
   new member, `rerun_on_conflict` (default true: unchanged for C++ callers).
 - **`Table.optimize(cleanup_older_than=timedelta(0))` removes every old version**, as LanceDB does. Before, a
   zero (falsy) value fell back to the 7-day default and kept them. Only `None` means the default now.
+- **A partial-schema merge whose source row matches several dataset rows updates all of them**, each keeping
+  its own values in the columns the source leaves out, as Lance does (rewrite_columns mode too). Before, it was
+  refused ("a source row matches more than one row of the dataset"). `MergeInsertSpec` has a new member,
+  `address_column`, that this uses: each source row names the dataset row it replaces.
 - `create_fts_index` with LanceDB's `ngram_min_length` / `ngram_max_length` (defaults included) now builds:
   they are passed to Lance as `min_ngram_length` / `max_ngram_length`. Before, every call was refused.
 
@@ -31,7 +35,8 @@ Breaking changes to the public interface, newest first.
   `when_matched`, or an UPDATE_IF condition that holds for at most one of them) are still fine.
 - **One source row matching several dataset rows now updates or deletes all of them**, a copy of the
   source row replacing each (keeping its row id), as Lance does. Before, only the last match changed and
-  the others stayed. A merge whose source lacks some of the dataset's columns still refuses this case.
+  the others stayed. A merge whose source lacks some of the dataset's columns does this too now, each
+  matched row keeping its own values in the columns the source leaves out (see the section above).
 
 ## Header and target rename
 
