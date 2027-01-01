@@ -161,8 +161,27 @@ class _Builder:
             return [row for row in arr], column, True
         return [arr], column, False
 
-    def _run(self) -> pa.Table:
-        ds = self._table._dataset()
+    def _plain(self) -> bool:
+        """No search and no take: a scan, which can be read as a stream."""
+        return (self._vector is None and self._fts_query is None and self._take_offsets is None
+                and self._take_row_ids is None)
+
+    def _reader(self, batch_size: Optional[int] = None) -> pa.RecordBatchReader:
+        """The query's batches. A plain scan is decoded as it is read, a batch at a time; a search (whose
+        result is its top rows) or a take is read whole first."""
+        if self._plain():
+            ds = self._table._dataset()
+            kw = self._scan_kwargs()
+            limit = self._limit if self._limit_set else self._default_limit
+            if limit is not None:
+                kw["limit"] = limit
+            if self._offset:
+                kw["offset"] = self._offset
+            return ds.scanner(batch_size=batch_size, **kw).to_reader()
+        t = self._run()
+        return pa.RecordBatchReader.from_batches(t.schema, t.to_batches(max_chunksize=batch_size))
+
+    def _scan_kwargs(self) -> Dict[str, Any]:
         kw: Dict[str, Any] = {}
         if self._select is not None:
             kw["columns"] = self._select
@@ -172,6 +191,11 @@ class _Builder:
             kw["with_row_id"] = True
         if self._with_row_address:
             kw["with_row_address"] = True
+        return kw
+
+    def _run(self) -> pa.Table:
+        ds = self._table._dataset()
+        kw = self._scan_kwargs()
         if self._take_offsets is not None or self._take_row_ids is not None:
             return self._run_take(ds)
         if self._fts_query is not None:
@@ -254,8 +278,7 @@ class LanceQueryBuilder(_Builder):
         return [model(**{k: v for k, v in row.items() if k in model.model_fields}) for row in self.to_list()]
 
     def to_batches(self, batch_size: Optional[int] = None, *, timeout=None) -> pa.RecordBatchReader:
-        t = self._run()
-        return pa.RecordBatchReader.from_batches(t.schema, t.to_batches(max_chunksize=batch_size))
+        return self._reader(batch_size)
 
     def explain_plan(self, verbose: bool = False) -> str:
         return self._explain()
@@ -267,23 +290,28 @@ LanceEmptyQueryBuilder = LanceQueryBuilder
 
 
 class AsyncRecordBatchReader:
-    """The batches of a finished query, as an async iterator (``async for batch in reader``)."""
+    """A query's batches as an async iterator (``async for batch in reader``); each is decoded off the event
+    loop when it is asked for."""
 
-    def __init__(self, table: pa.Table, max_batch_length: Optional[int] = None):
-        self.schema = table.schema
-        self._batches = iter(table.to_batches(max_chunksize=max_batch_length))
+    def __init__(self, reader: pa.RecordBatchReader):
+        self.schema = reader.schema
+        self._reader = reader
 
     def __aiter__(self):
         return self
 
     async def __anext__(self) -> pa.RecordBatch:
+        import asyncio
+
         try:
-            return next(self._batches)
+            return await asyncio.to_thread(self._reader.read_next_batch)
         except StopIteration:
             raise StopAsyncIteration from None
 
     async def read_all(self) -> pa.Table:
-        return pa.Table.from_batches(list(self._batches), schema=self.schema)
+        import asyncio
+
+        return await asyncio.to_thread(self._reader.read_all)
 
 
 class AsyncQuery(_Builder):
@@ -324,10 +352,14 @@ class AsyncQuery(_Builder):
 
     async def to_batches(self, *, max_batch_length: Optional[int] = None,
                          timeout: Optional[timedelta] = None) -> AsyncRecordBatchReader:
-        return AsyncRecordBatchReader((await self._arun()), max_batch_length)
+        import asyncio
+
+        return AsyncRecordBatchReader(await asyncio.to_thread(self._reader, max_batch_length))
 
     async def output_schema(self) -> pa.Schema:
-        return (await self._arun()).schema
+        import asyncio
+
+        return (await asyncio.to_thread(self._reader)).schema  # a scan decodes only its first batch
 
     async def explain_plan(self, verbose: Optional[bool] = False) -> str:
         return self._explain()

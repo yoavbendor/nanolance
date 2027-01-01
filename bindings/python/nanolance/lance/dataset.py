@@ -4839,8 +4839,51 @@ class LanceScanner(pa.dataset.Scanner):
         return out
 
     def to_reader(self) -> pa.RecordBatchReader:
+        streamed = self._streamed()
+        if streamed is not None:
+            return streamed
         table = self.to_table()
         return pa.RecordBatchReader.from_batches(table.schema, self._rebatch(table))
+
+    def _streamable(self) -> bool:
+        """A plain scan: read as a stream, batch by batch, not whole. What needs the whole result first (an
+        ordering, a search, a row-id filter, computed columns, row offsets or versions, a byte-sized batch,
+        late columns, statistics) is read whole."""
+        return (self._search_filter_error is None and not self._order_by and self._nearest is None
+                and self._fts is None and self._post_filter is None and self._expressions is None
+                and not self._include_deleted and not self._row_offset and not self._row_versions
+                and self._batch_size_bytes is None and self._args.get("scan_stats_callback") is None
+                and not (self._names is not None and not self._names
+                         and not (self._with_row_id or self._with_row_address))
+                and not self._late_columns())
+
+    def _streamed(self) -> Optional[pa.RecordBatchReader]:
+        """The scan as a reader that decodes as it is read (None when the scan must be read whole): memory
+        stays about one batch, not the result."""
+        if not self._streamable():
+            return None
+        source = pa.RecordBatchReader.from_stream(self._read(stream=True))
+        size = self._batch_size or os.environ.get("LANCE_DEFAULT_BATCH_SIZE")
+
+        def shaped(batch):
+            return _json_out(self._shape(pa.Table.from_batches([batch], schema=source.schema))).to_batches(
+                max_chunksize=int(size) if size else None)
+
+        first = []
+        for batch in source:  # the first batch gives the shaped schema; an empty scan is read whole (cheaply)
+            first = shaped(batch)
+            if first:
+                break
+        if not first:
+            table = self.to_table()
+            return pa.RecordBatchReader.from_batches(table.schema, iter(table.to_batches()))
+
+        def rest():
+            yield from first
+            for batch in source:
+                yield from shaped(batch)
+
+        return pa.RecordBatchReader.from_batches(first[0].schema, rest())
 
     def _rebatch(self, table: pa.Table, strict: bool = False) -> Iterator[pa.RecordBatch]:
         size = self._batch_size or os.environ.get("LANCE_DEFAULT_BATCH_SIZE")
@@ -4854,6 +4897,9 @@ class LanceScanner(pa.dataset.Scanner):
         return iter(table.to_batches())
 
     def to_batches(self) -> Iterator[pa.RecordBatch]:
+        streamed = self._streamed()
+        if streamed is not None:
+            return iter(streamed)
         return self._rebatch(self.to_table())
 
     def _count_from_index(self):

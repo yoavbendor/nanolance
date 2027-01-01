@@ -32,6 +32,10 @@ Breaking changes to the public interface, newest first.
   C++: `MergeInsertSpec::conflict_retries`, `retry_timeout`, `deadline`, and `MergeInsertStats::attempts`.
   `use_index` is recorded and shown by `explain_plan(verbose=True)`: nanolance's merge reads no index, so
   it is the full scan `use_index(False)` asks for either way.
+- **`to_batches` / `to_reader` stream a plain scan**, in `nanolance.lance` (dataset and scanner) and in
+  `nanolance.lancedb` queries (sync `to_batches`, async `to_batches` and `output_schema`): batches are decoded
+  as they are read, not after the whole result. A search, an ordering, a row-id filter, computed columns,
+  `batch_size_bytes` and the other shapes that need the whole result are still read whole first.
 - `create_fts_index` with LanceDB's `ngram_min_length` / `ngram_max_length` (defaults included) now builds:
   they are passed to Lance as `min_ngram_length` / `max_ngram_length`. Before, every call was refused.
 
