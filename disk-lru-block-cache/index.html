@@ -1438,8 +1438,7 @@ file on local disk. On a cache hit the block is served from local disk
 and the seekable stream it returns. Placing the cache there means:</p>
 <ul>
 <li>Any consumer of nanos3reader (not just fuselance) gets the benefit.</li>
-<li>The cache is co-located with the S3 read-ahead logic (<code>kS3ReadAheadBytes =
-  32 MiB</code>) — the same granularity becomes the natural block size.</li>
+<li>The cache is co-located with the S3 read-ahead logic (<code>kS3ReadAheadBytes = 32 MiB</code>) — the same granularity becomes the natural block size.</li>
 <li>nanolance's <code>nano_lance_external_blob.cpp</code> stays unchanged; it just calls
   <code>nanos3reader</code> as today.</li>
 </ul>

@@ -1405,10 +1405,8 @@ destructor closes it.</p>
 - Types nanolance cannot round-trip are refused at <code>write_batch</code> rather than written, each by name: a
   <code>timestamp</code> whose timezone is a UTC offset rather than an IANA name (Lance panics on those), a
   <code>fixed_size_list</code> of a list, large list or map (<code>fixed_size_list of '+l' is not supported</code>; pylance refuses
-  the type too), a <code>fixed_size_list</code> of <code>fixed_size_list</code> under a struct or list (<code>a fixed_size_list of fixed_size_list under a
-  struct or list is read but not written yet</code>; at the top level it is written, with nulls at both levels), a
-  <code>fixed_size_list</code> of structs under a struct or list (<code>a fixed_size_list of structs inside a struct or list is
-  not written yet</code>), a struct marked
+  the type too), a <code>fixed_size_list</code> of <code>fixed_size_list</code> under a struct or list (<code>a fixed_size_list of fixed_size_list under a struct or list is read but not written yet</code>; at the top level it is written, with nulls at both levels), a
+  <code>fixed_size_list</code> of structs under a struct or list (<code>a fixed_size_list of structs inside a struct or list is not written yet</code>), a struct marked
   <code>lance-encoding:packed</code> (<code>a packed struct is read but not written yet</code>), and a dictionary inside a struct
   or list with non-int32 indices (<code>writing it is not supported unless its indices are int32</code>). Top-level
   Arrow dictionaries with an integer index are written. Everything else round-trips, including

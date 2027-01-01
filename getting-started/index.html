@@ -1128,8 +1128,7 @@ itself (library, tools, tests) needs no submodule.</p>
 <a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="go">  parquet :    2.0 MiB</span>
 <a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="go">  lance   :  530.3 KiB   (3.92x smaller)</span>
 </code></pre></div>
-<p>It converts a batch at a time, so a file larger than memory is fine, and <code>nanolance inspect
-events.lance</code> prints rows, size and schema.</p>
+<p>It converts a batch at a time, so a file larger than memory is fine, and <code>nanolance inspect events.lance</code> prints rows, size and schema.</p>
 <p>Install for development: <code>pip install -e "bindings/python[test]"</code> then <code>pytest</code> in that directory. No
 hard <code>pyarrow</code> runtime dependency (uses the Arrow PyCapsule interface); does not shadow <code>import lance</code>
 (the official <code>pylance</code> SDK).</p>

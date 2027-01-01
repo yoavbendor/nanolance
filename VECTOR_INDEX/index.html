@@ -1179,9 +1179,7 @@ partition's rows of <code>auxiliary.idx</code>. Schema metadata:</p>
 </tr>
 </tbody>
 </table>
-<p><code>level_offsets</code> has <code>max_level + 1</code> entries: level <code>l</code>'s rows are <code>[level_offsets[l],
-level_offsets[l+1])</code> of the partition's rows. The manifest details carry <code>hnsw_index_config
-{ max_connections, construction_ef, max_level }</code> and <code>sq { num_bits: 8 }</code>.</p>
+<p><code>level_offsets</code> has <code>max_level + 1</code> entries: level <code>l</code>'s rows are <code>[level_offsets[l], level_offsets[l+1])</code> of the partition's rows. The manifest details carry <code>hnsw_index_config { max_connections, construction_ef, max_level }</code> and <code>sq { num_bits: 8 }</code>.</p>
 <p>pylance writes the neighbour lists with 0-bit bit-packed definition levels and no level buffer (all
 valid); nanolance's decoder reads those as all-zero levels.</p>
 <h3 id="quantization-and-distances">Quantization and distances<a class="headerlink" href="#quantization-and-distances" title="Permanent link">&para;</a></h3>
@@ -1191,8 +1189,7 @@ valid); nanolance's decoder reads those as all-zero levels.</p>
 <ul>
 <li>L2 and cosine: the query is quantized too; <code>distance = sum((a - b)^2) as f32 * scale</code> over codes.</li>
 <li>Dot: the query stays float; <code>distance = 1 - (start * sum(q) + value_scale * sum(code * q))</code>.</li>
-<li>Between two stored vectors (building), dot: <code>1 - (dim * start^2 + start * value_scale *
-  (sum(a) + sum(b)) + scale * sum(a * b))</code>.</li>
+<li>Between two stored vectors (building), dot: <code>1 - (dim * start^2 + start * value_scale * (sum(a) + sum(b)) + scale * sum(a * b))</code>.</li>
 </ul>
 <p><code>refine_factor</code> re-scores with the original vectors, as for the other indexes.</p>
 <h3 id="search_1">Search<a class="headerlink" href="#search_1" title="Permanent link">&para;</a></h3>

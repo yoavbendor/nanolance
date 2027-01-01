@@ -1031,22 +1031,22 @@ every benchmark run. The table below is the latest run's summary.
 
 <!-- bench-summary:start -->
 
-Latest run: 2026-12-26 10:55 UTC on `main` (`b28b19f`), [full results](https://yoavbendor.github.io/nanolance/bench/).
+Latest run: 2026-12-30 11:34 UTC on `main` (`8f2f525`), [full results](https://yoavbendor.github.io/nanolance/bench/).
 
 | Benchmark | Reference | nanolance speed | Faster in |
 |---|---|---:|---:|
-| Read, C++ library, all cores | pylance | 4.14× | 27 of 27 |
-| Read, C++ library, 1 core | pylance | 3.89× | 27 of 27 |
-| Write, C++ library, all cores | pylance | 2.45× | 27 of 27 |
-| Write, C++ library, 1 core | pylance | 1.90× | 26 of 27 |
-| Read, Python binding, all cores | pylance | 3.77× | 27 of 27 |
-| Write, Python binding, all cores | pylance | 2.30× | 27 of 27 |
-| Scalar indexes, build | Rust Lance | 1.85× | 5 of 5 |
-| Scalar indexes, query | Rust Lance | 4.49× | 14 of 14 |
-| Vector indexes, build | Rust Lance | 1.24× | 2 of 3 |
-| Vector indexes, search | Rust Lance | 4.07× | 12 of 12 |
+| Read, C++ library, all cores | pylance | 3.68× | 27 of 27 |
+| Read, C++ library, 1 core | pylance | 4.78× | 27 of 27 |
+| Write, C++ library, all cores | pylance | 2.05× | 27 of 27 |
+| Write, C++ library, 1 core | pylance | 1.91× | 25 of 27 |
+| Read, Python binding, all cores | pylance | 3.37× | 27 of 27 |
+| Write, Python binding, all cores | pylance | 1.95× | 26 of 27 |
+| Scalar indexes, build | Rust Lance | 1.90× | 5 of 5 |
+| Scalar indexes, query | Rust Lance | 3.91× | 14 of 14 |
+| Vector indexes, build | Rust Lance | 0.88× | 1 of 3 |
+| Vector indexes, search | Rust Lance | 3.58× | 12 of 12 |
 | Full-text index, build | Rust Lance | 1.31× | 1 of 1 |
-| Full-text index, search | Rust Lance | 23.13× | 7 of 7 |
+| Full-text index, search | Rust Lance | 12.11× | 7 of 7 |
 
 <!-- bench-summary:end -->
 
@@ -2129,6 +2129,11 @@ struct MergeInsertSpec {
     /// nano_lance_writer_set_fragment_targets). Empty: the dataset's own data directory.
     std::vector<std::string> target_dirs;
     std::vector<std::uint32_t> target_base_ids;
+    /// After a retryable commit conflict, run the merge again from the latest version with the same source
+    /// (Lance's behaviour). False: fail with "commit conflict" instead, for a caller whose source was made
+    /// from the version it read -- a partial-schema source filled with that version's values, which a re-run
+    /// against a newer version would write back over a concurrent change. That caller re-reads and retries.
+    bool rerun_on_conflict = true;
 };
 
 struct MergeInsertStats {

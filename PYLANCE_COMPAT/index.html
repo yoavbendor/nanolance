@@ -1216,9 +1216,7 @@ build options (<code>fragment_ids</code>, <code>train=False</code>, ...).
 Those a dataset already has are kept, as below.</p>
 <h3 id="vector-indexes-built-and-searched">Vector indexes: built and searched<a class="headerlink" href="#vector-indexes-built-and-searched" title="Permanent link">&para;</a></h3>
 <p><code>to_table(nearest={...})</code> (and <code>scanner(nearest=...)</code>, <code>ScannerBuilder.nearest</code>) searches a vector
-column -- a fixed-size list of floats -- as pylance does, and <code>create_index(column, "IVF_FLAT" |
-"IVF_PQ" | "IVF_HNSW_SQ", metric=..., num_partitions=..., num_sub_vectors=..., num_bits=..., m=...,
-ef_construction=..., max_level=...)</code> builds Lance's index for it. The format and the search, step for step, are in <code>docs/VECTOR_INDEX.md</code>.</p>
+column -- a fixed-size list of floats -- as pylance does, and <code>create_index(column, "IVF_FLAT" | "IVF_PQ" | "IVF_HNSW_SQ", metric=..., num_partitions=..., num_sub_vectors=..., num_bits=..., m=..., ef_construction=..., max_level=...)</code> builds Lance's index for it. The format and the search, step for step, are in <code>docs/VECTOR_INDEX.md</code>.</p>
 <ul>
 <li><strong>Searching</strong> (<code>src/index/vector/vector_search.cpp</code>) an IVF_FLAT or IVF_PQ index -- built by pylance or by
   nanolance -- gives pylance's answer: the same rows, in the same order, with the same <code>_distance</code>,
@@ -1272,8 +1270,7 @@ float16 / float64 vectors (training a model on them is supported, below).</p>
   pylance's <code>Index</code> objects) as one logical index, with Lance's replacement rules.</li>
 <li><strong>Legacy INVERTED flow</strong>: <code>create_scalar_index(..., fragment_ids=[f], index_uuid=u)</code> per fragment
   stages the parts, <code>merge_index_metadata(u, "INVERTED", progress_callback=)</code> builds the index (with
-  Lance's three progress stages), and <code>LanceDataset.commit(uri, LanceOperation.CreateIndex([...],
-  []))</code> commits it (see "Transactions" for the other operations it takes); an <code>Index</code> without
+  Lance's three progress stages), and <code>LanceDataset.commit(uri, LanceOperation.CreateIndex([...], []))</code> commits it (see "Transactions" for the other operations it takes); an <code>Index</code> without
   <code>index_details</code> gets them from its files, as Lance infers them. BTREE / vector types get Lance's
   "no longer supports merge_index_metadata".</li>
 <li><strong><code>lance.indices.IndicesBuilder</code></strong> (pylance's own module, its native calls in

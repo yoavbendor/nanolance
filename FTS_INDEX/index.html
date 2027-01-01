@@ -1185,10 +1185,10 @@ Lance does. It does not read them: it scores exhaustively, and stops early where
 (below).</p>
 <h2 id="search">Search<a class="headerlink" href="#search" title="Permanent link">&para;</a></h2>
 <p>BM25 with <code>K1 = 1.2</code> and <code>B = 0.75</code>, in f32, in Lance's operation order:</p>
-<div class="language-text highlight"><pre><span></span><code>idf(n, N)       = ln((N - n + 0.5) / (n + 0.5) + 1)
-norm(dl)        = K1 * (1 - B + B * dl / avgdl)
-doc_weight(f)   = (K1 + 1) * f / (f + norm(dl))
-score           = sum over the query's tokens (repeats included) of idf * doc_weight
+<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>idf(n, N)       = ln((N - n + 0.5) / (n + 0.5) + 1)
+<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>norm(dl)        = K1 * (1 - B + B * dl / avgdl)
+<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a>doc_weight(f)   = (K1 + 1) * f / (f + norm(dl))
+<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a>score           = sum over the query's tokens (repeats included) of idf * doc_weight
 </code></pre></div>
 <p><code>N</code>, <code>n</code> and <code>avgdl</code> are summed over every partition (and segment) of the index.</p>
 <ul>
