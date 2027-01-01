@@ -149,14 +149,18 @@ Effort is focused working time as on the recent PRs here, with the usual test an
 **Phase 1 status (2027-01-01).** Done behind the lance15 profile or fixed for both: ZoneMap v1, row-address
 indexes and flag 1<<18, the probe budget, HNSW's beam, IVF_RQ's dot estimator, JSON `target_data_type`, the
 file_audit fields, projection typing (timestamp differences, literal resolution), and the harness (moved
-classes, version-aware oracles). Found while triaging, and left for their own changes:
+classes, version-aware oracles). Since then, behind the profile: ZoneMap NaN order, the English stop words,
+the samplers, Session size and argument errors, the optimize delta segments, IVF_RQ and Hamming's stop after
+the first pass on a small prefilter, and full-text search (corpus statistics, the fuzzy vocabulary shared with
+unindexed rows, ngram AND, the code tokenizer's document length, Jieba phrase positions): every FTS test
+passes under pylance 15 and runs in its CI step. Found while triaging, and left for their own changes:
 - **Lance 15's `numeric_coercion`** (lance-datafusion, ~1,400 lines): an integer or decimal column compared
   with a float literal by exact value (`dec > 2.5` is refused by Lance 12 and answered by 15), with the
   `AND(... >= -inf)` bounds it prints; 8 expression tests and the JSON float `<` plan.
 - **Writer flag 1<<13** makes `IndexMetadata.fields` and `covering_fields` independent: Lance 15 commits
   covering fields that Lance 12 refuses (`test_c12_*`). It belongs with flags 9-17 in phase 2.
-- Smaller: NGram's case-fold tables (Unicode version), pylance 15's bf16 and session argument errors, the
-  sampler and `tokenize` surface, decimal ZoneMap files, multivector (XTR, refine, float16), FTS.
+- Smaller: NGram's case-fold tables (Unicode version), pylance 15's bf16 errors, decimal ZoneMap files,
+  multivector (XTR, refine, float16).
 
 **Recommended core: phases 0 + 1 + 2 + 4**, about **6–8 weeks** of focused work. Phase 3 follows as soon as Lance 16's default file version is known; if 16 defaults to 2.3, phase 3 moves ahead of phase 2's blob work. Phases 5–7 can interleave, one per PR.
 
