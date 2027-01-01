@@ -1147,6 +1147,7 @@ in [include/nanolance/work_stats.hpp](https://github.com/yoavbendor/nanolance/bl
 | `dictionary_blocks_decoded` | Dictionary blocks decompressed and parsed (not served from `NANOLANCE_DICT_CACHE_MB`). |
 | `dictionary_cache_hits` | Dictionary blocks served from the decoded-block cache. |
 | `merge_keys_held` | Dataset rows a merge_insert kept by key: only those whose key a source row has. |
+| `merge_keys_encoded` | Dataset rows whose key a merge_insert encoded to compare: with one integer key column, only those whose value a source row may have. |
 | `index_page_cache_misses` | BTREE index windows read from the index file. |
 | `take_cache_hits` | `take` columns served from a decoded copy (`NANOLANCE_TAKE_CACHE_MB`). |
 | `dict_rows_expanded` | Rows a dictionary page copied its values out for. |
@@ -2074,6 +2075,7 @@ bool dataset_data_stats(const std::filesystem::path& dataset_path, bool has_vers
 
 #include <nanoarrow/nanoarrow.h>
 
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <optional>
@@ -2141,12 +2143,22 @@ struct MergeInsertSpec {
     /// a caller that fills a partial-schema source from the dataset's rows writes one source row per matched
     /// dataset row, each carrying that row's own values. The column is not written.
     std::string address_column;
+    /// With rerun_on_conflict: how many times a merge that lost a commit race is made again (Lance's
+    /// conflict_retries, default 10; 0: fail on the first conflict), and for how long after the first attempt
+    /// began a new one may start (Lance's retry_timeout, default 30 s). Either exhausted: "Too many concurrent
+    /// writers. ..." as Lance words it.
+    std::uint32_t conflict_retries = 10;
+    std::chrono::milliseconds retry_timeout{30000};
+    /// Set: the merge fails with "merge insert timed out", writing nothing, if it is still running at this
+    /// time, first attempt included (LanceDB's merge_insert timeout). Checked between the merge's steps.
+    std::optional<std::chrono::steady_clock::time_point> deadline;
 };
 
 struct MergeInsertStats {
     std::uint64_t inserted = 0;
     std::uint64_t updated = 0;
     std::uint64_t deleted = 0;
+    std::uint32_t attempts = 0;  // how many times the merge was made (1 + the reruns after a conflict)
 };
 
 /// `source` is consumed (released) whatever the outcome. Its columns are the dataset's, in any order.
@@ -3318,6 +3330,7 @@ typedef struct NanoLanceWorkStats {
     uint64_t dictionary_blocks_decoded; /* dictionary blocks decompressed and parsed */
     uint64_t dictionary_cache_hits; /* dictionary blocks served from the decoded-block cache */
     uint64_t merge_keys_held; /* dataset rows a merge_insert kept by key: those a source row's key matches */
+    uint64_t merge_keys_encoded; /* dataset rows whose key a merge_insert encoded to compare with the source's */
 } NanoLanceWorkStats;
 
 void nano_lance_work_stats(NanoLanceWorkStats* out);
