@@ -1106,11 +1106,16 @@ class LanceDataset(pa.dataset.Dataset):
             table = table.select(names + [c for c in ("_rowid", "_rowaddr") if c in table.column_names])
         return table
 
-    def _row_versions(self, rows: int, table: Optional[pa.Table] = None, column: str = "_row_created_at_version"
-                      ) -> pa.Array:
+    def _row_versions(self, rows: int, table: Optional[pa.Table] = None, column: str = "_row_created_at_version",
+                      scan: bool = False) -> pa.Array:
         """`_row_created_at_version` / `_row_last_updated_at_version`: Lance keeps them per row only
         with stable row ids (from the fragments' version sequences, found by the rows' addresses in
-        `table`); without, every row reads as version 1, as in Lance."""
+        `table`); without, every row reads as version 1, as in Lance 12. Lance 15 refuses them without
+        stable row ids (lance-table-runtime rowids.rs), a take with OSError and a scan with ArrowInvalid."""
+        if not self.has_stable_row_ids and _nanolance.get_compat() == "lance15":
+            message = (f"Invalid user input: row version tracking requires stable row ids, version "
+                       f"{self._version} does not use them")
+            raise pa.ArrowInvalid("External error: " + message) if scan else OSError(message)
         if self.has_stable_row_ids:
             with native():
                 created, updated = _nanolance._ds_row_versions(self._uri, self._version,
@@ -4564,7 +4569,7 @@ class LanceScanner(pa.dataset.Scanner):
                 first += starts[self._fragment_ids[0]] if len(self._fragment_ids) == 1 else 0
             table = table.append_column("_rowoffset", pa.array(np.arange(first, first + table.num_rows, dtype=np.uint64)))
         for column in self._row_versions:
-            table = table.append_column(column, self._ds._row_versions(table.num_rows, table, column))
+            table = table.append_column(column, self._ds._row_versions(table.num_rows, table, column, scan=True))
         if self._row_versions and self._ds.has_stable_row_ids and not self._address_requested \
                 and "_rowaddr" in table.column_names:
             table = table.drop_columns(["_rowaddr"])
@@ -4752,8 +4757,8 @@ class LanceScanner(pa.dataset.Scanner):
 
     def _rowid_before_distance(self) -> bool:
         """fast_search returns `_rowid` without it being asked for, before `_distance` (pylance 12); with
-        with_row_id it is one of the row id columns that come last."""
-        return bool(self._fast_search) and not self._asked_row_id
+        with_row_id it is one of the row id columns that come last. pylance 15 adds no `_rowid` of its own."""
+        return bool(self._fast_search) and not self._asked_row_id and _nanolance.get_compat() != "lance15"
 
     def _nearest_table(self) -> pa.Table:
         """The k nearest rows. A batch (``self._nearest`` a list) runs each query in turn, its rows in query
