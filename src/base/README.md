@@ -56,6 +56,7 @@ only the standard library; the Lance format's own structures start in `io` and `
 | module | what it holds | tests |
 |---|---|---|
 | `parallel` | the thread pool and `for_each` | `nano_lance_parallel` |
+| `compat` | the compatibility profile: the Lance release nanolance behaves as where releases differ in behaviour (`NANOLANCE_COMPAT`, `set_lance_compat`) | `nano_lance_compat`, `nano_lance_compat_env` |
 | `read_safety` | read limits, checked arithmetic, byte loads, `reserve_more` | `nano_lance_read_safety` |
 | `work_stats` | process-wide work counters | `nano_lance_work_stats` |
 | `buffer_pool` | reuse of large decoded buffers across threads | `nano_lance_buffer_pool` |

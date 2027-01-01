@@ -383,6 +383,7 @@ add_library(nanolance STATIC
     src/encoding/blob_v2_layout.cpp
     src/scan/lance_table_reader.cpp
     src/scan/read_result.cpp
+    src/base/compat.cpp
     src/base/parallel.cpp
     src/encoding/repdef.cpp
     src/api/nano_lance_table_reader_c.cpp

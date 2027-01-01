@@ -28,6 +28,7 @@ public C++ API at once.
 | `vector_search.hpp` | public | nearest neighbours; IVF_FLAT / PQ / SQ / RQ and HNSW vector indexes |
 | `fts_search.hpp` | public | INVERTED full-text indexes and search |
 | `object_store.hpp` | public | `s3://` connection settings |
+| `compat.hpp` | public | the Lance release nanolance behaves as (`set_lance_compat`, `NANOLANCE_COMPAT`) |
 | `parallel.hpp` | public | the thread count (`parallel::set_threads`) |
 | `version.hpp` | public | `nanolance::library_version()` |
 | `nano_lance_writer.h` | public | the C write API |

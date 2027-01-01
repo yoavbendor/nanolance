@@ -926,8 +926,8 @@
    "cc": 17
   },
   "src/index/index_search.cpp::predicate": {
-   "lines": 118,
-   "cc": 39
+   "lines": 111,
+   "cc": 35
   },
   "src/index/index_search.cpp::prune_by_bounds": {
    "lines": 143,
@@ -1048,10 +1048,6 @@
   "src/index/vector/vector_search.cpp::pq_distances": {
    "lines": 61,
    "cc": 17
-  },
-  "src/index/vector/vector_search.cpp::probe_counts": {
-   "lines": 48,
-   "cc": 20
   },
   "src/index/vector/vector_search.cpp::rescore": {
    "lines": 91,

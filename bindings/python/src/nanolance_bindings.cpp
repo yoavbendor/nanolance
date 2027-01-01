@@ -53,6 +53,7 @@
 #include <string>
 #include <vector>
 
+#include "nanolance/compat.hpp"
 #include "nanolance/dataset.hpp"
 #include "nanolance/index_search.hpp"
 #include "nanolance/dataset_commit.hpp"
@@ -1221,6 +1222,15 @@ NB_MODULE(_nanolance, m) {
     m.def("take", &take_rows, nb::arg("path"), nb::arg("indices"), nb::arg("columns") = nb::none(),
           "Read the rows at `indices` (ascending, distinct), reading only the fragments and pages -- for "
           "large values only the rows -- that hold them.");
+    m.def("set_compat", [](const std::string& name) {
+        nano_lance::LanceCompat compat;
+        if (!nano_lance::parse_lance_compat(name, compat)) {
+            throw nb::value_error(("compat must be 'lance12' or 'lance15', got '" + name + "'").c_str());
+        }
+        nano_lance::set_lance_compat(compat);
+    }, nb::arg("name"), "The Lance release nanolance behaves as: 'lance12' (the default) or 'lance15'.");
+    m.def("get_compat", [] { return std::string(nano_lance::lance_compat_name(nano_lance::lance_compat())); },
+          "The Lance release nanolance behaves as: set_compat, else NANOLANCE_COMPAT, else 'lance12'.");
     m.def("set_threads", [](std::size_t n) { nano_lance_set_threads(n); }, nb::arg("threads"),
           "Threads nanolance may use (1: all work on the calling thread; 0: the default).");
     m.def("get_threads", [] { return nano_lance_threads(); },

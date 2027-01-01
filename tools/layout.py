@@ -23,7 +23,7 @@ LAYERS = [
 
 # Every file of src/, by its layer (a path below the layer directory where it has a sub-directory).
 FILES = {
-    "base": ["buffer_pool.cpp", "parallel.cpp", "version.cpp", "roaring_bitmap.cpp", "float16.hpp",
+    "base": ["buffer_pool.cpp", "parallel.cpp", "compat.cpp", "version.cpp", "roaring_bitmap.cpp", "float16.hpp",
              "float_text.hpp", "int128.hpp", "proto_wire.hpp", "fts_json.hpp", "shared_cache.hpp", "uuid.hpp", "utf8_path.hpp",
              "uuid.cpp", "bytes.hpp", "unicode.hpp", "unicode.cpp", "unicode_tables.inc"],
     "io": ["byte_source.cpp", "byte_sink.cpp", "external_blob.cpp", "external_blob.hpp", "s3_byte_source.cpp", "s3_byte_source.hpp", "s3_byte_sink.cpp",
@@ -66,7 +66,7 @@ FILES = {
 
 # The public headers in include/nanolance/, by layer (they stay where they are; the check reads this).
 HEADERS = {
-    "base": ["work_stats", "read_safety", "bool_bitpack", "parallel", "buffer_pool", "roaring_bitmap", "version"],
+    "base": ["work_stats", "read_safety", "bool_bitpack", "parallel", "compat", "buffer_pool", "roaring_bitmap", "version"],
     "io": ["byte_source", "byte_sink", "object_store", "path_safety"],
     "arrow": ["schema_mapper", "array_accessor", "column_values", "arrow_slice", "blob_builder", "jsonb"],
     "encoding": ["fsst", "fsst_kernel", "lz4_block", "repdef", "page_layout", "column_slice",

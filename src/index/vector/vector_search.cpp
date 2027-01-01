@@ -42,6 +42,7 @@
 #include <atomic>
 #include <bit>
 #include <cctype>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -1229,55 +1230,114 @@ bool load_ivf(const std::filesystem::path& dir, std::shared_ptr<const IvfIndex>&
 
 // ── which partitions ────────────────────────────────────────────────────────────────────────────
 
+/// Lance's Auto probe profile for a metric and k: the relative distance margin a partition may trail the
+/// nearest by, and the floor and cap on the count that gives (lance/src/io/exec/knn/adaptive_probe.rs).
+struct ProbeProfile {
+    double margin = 0.0;
+    std::size_t floor = 1;
+    std::size_t cap = 0;
+};
+
+/// Lance 12 has three k buckets (1, 10, more); Lance 15 splits the rest at 100, 200, 500, 1000 and 10000.
+int probe_bucket(std::uint64_t k, bool lance15) {
+    static constexpr std::array<std::uint64_t, 7> kUpper{1, 10, 100, 200, 500, 1000, 10000};
+    const std::size_t buckets = lance15 ? kUpper.size() : 2;
+    for (std::size_t b = 0; b < buckets; ++b) {
+        if (k <= kUpper[b]) {
+            return static_cast<int>(b);
+        }
+    }
+    return static_cast<int>(buckets);
+}
+
+/// The profile of L2, cosine and dot (Lance 12: L2 and cosine, the first three buckets; their values are
+/// Lance 15's too). False for a metric without one.
+bool probe_profile(VectorMetric metric, int bucket, ProbeProfile& out) {
+    static constexpr std::array<std::array<double, 8>, 3> kMargin{{
+        {0.2175, 0.265, 0.33, 0.375, 0.3725, 0.4175, 0.57, 0.75},
+        {0.235, 0.2875, 0.38, 0.415, 0.45, 0.47, 0.6475, 0.58},
+        {0.14, 0.055, 0.0625, 0.0675, 0.07, 0.0725, 0.0825, 0.21},
+    }};
+    static constexpr std::array<std::array<std::size_t, 8>, 3> kFloor{{
+        {5, 6, 11, 15, 22, 29, 98, 463},
+        {3, 8, 7, 18, 28, 34, 104, 738},
+        {56, 144, 200, 211, 244, 279, 517, 1009},
+    }};
+    static constexpr std::array<std::array<std::size_t, 8>, 3> kCap{{
+        {19, 24, 38, 56, 81, 93, 238, 704},
+        {50, 77, 106, 156, 192, 248, 447, 958},
+        {112, 432, 768, 833, 971, 1092, 1824, 2528},
+    }};
+    const int m = metric == VectorMetric::L2 ? 0 : metric == VectorMetric::Cosine ? 1 : metric == VectorMetric::Dot ? 2 : -1;
+    if (m < 0) {
+        return false;
+    }
+    const auto mi = static_cast<std::size_t>(m);
+    const auto bi = static_cast<std::size_t>(bucket);
+    out = ProbeProfile{kMargin[mi][bi], kFloor[mi][bi], kCap[mi][bi]};
+    return true;
+}
+
+/// Whether the first pass takes its count from the Auto profile rather than Lance's older heuristic. Lance 12
+/// used it only for float32 IVF_FLAT under L2 and cosine, with k <= 100, no maximum and no refine factor
+/// above 1; Lance 15 for every IVF index under L2, cosine and dot with k <= 100000.
+bool uses_auto_probes(const IvfIndex& index, const NearestQuery& q, bool f32_column) {
+    if (q.compat == LanceCompat::Lance15) {
+        return (index.metric == VectorMetric::L2 || index.metric == VectorMetric::Cosine ||
+                index.metric == VectorMetric::Dot) &&
+               q.k <= 100000U;
+    }
+    const bool finite_key = std::all_of(q.key.begin(), q.key.end(), [](float x) { return std::isfinite(x); });
+    return !q.maximum_nprobes && f32_column && finite_key && index.type == "IVF_FLAT" &&
+           (index.metric == VectorMetric::L2 || index.metric == VectorMetric::Cosine) && q.k <= 100U &&
+           !(q.refine_factor && *q.refine_factor > 1U);
+}
+
+/// The Auto count: the partitions whose centroid distance trails the nearest by at most the margin, relative
+/// to the nearest (dot: to the magnitude of its inner product, |1 - nearest|), within the floor and cap.
+std::size_t auto_probe_count(const std::vector<float>& sorted, VectorMetric metric, const ProbeProfile& profile) {
+    std::size_t selected = sorted.size();
+    if (sorted.empty()) {
+        selected = 0;
+    } else if (std::isfinite(sorted.front())) {
+        const double d0 = sorted.front();
+        const double scale = metric == VectorMetric::Dot ? std::abs(1.0 - d0) : d0;
+        const double gap = profile.margin * scale;
+        selected = static_cast<std::size_t>(std::partition_point(sorted.begin(), sorted.end(), [&](float d) {
+                                                return std::isfinite(d) && static_cast<double>(d) - d0 <= gap;
+                                            }) -
+                                            sorted.begin());
+    }
+    return std::min(std::max(selected, profile.floor), profile.cap);
+}
+
+/// Lance's older heuristic: the partitions within a k-dependent factor of the nearest centroid distance.
+std::size_t legacy_probe_count(const std::vector<float>& sorted, std::uint64_t k) {
+    if (sorted.empty()) {
+        return 0;
+    }
+    static const float factors[3] = {0.6F, 7.0F, 81.0F};
+    const float threshold = sorted.front() * factors[k <= 1U ? 0 : (k <= 10U ? 1 : 2)];
+    return static_cast<std::size_t>(
+        std::partition_point(sorted.begin(), sorted.end(), [&](float d) { return d <= threshold; }) - sorted.begin());
+}
+
 /// How many partitions the first pass searches (Lance's AutoProbePolicy), and at most.
 void probe_counts(const IvfIndex& index, const NearestQuery& q, bool f32_column, const std::vector<float>& sorted,
                   std::size_t& first, std::size_t& most) {
     const std::size_t P = sorted.size();
     most = q.maximum_nprobes ? std::min<std::size_t>(*q.maximum_nprobes, P) : P;
-    std::size_t minimum = q.minimum_nprobes;
+    const std::size_t minimum = q.minimum_nprobes;
     if (q.maximum_nprobes && *q.maximum_nprobes == q.minimum_nprobes) {
         first = std::min(minimum, P);
         return;
     }
-    const float nearest = sorted.empty() ? 0.0F : sorted.front();
-    const bool finite_key = std::all_of(q.key.begin(), q.key.end(), [](float x) { return std::isfinite(x); });
-    const bool adaptive = !q.maximum_nprobes && f32_column && finite_key && index.type == "IVF_FLAT" &&
-                          (index.metric == VectorMetric::L2 || index.metric == VectorMetric::Cosine) && q.k <= 100U &&
-                          !(q.refine_factor && *q.refine_factor > 1U);
-    const int bucket = q.k <= 1U ? 0 : (q.k <= 10U ? 1 : 2);
-    if (adaptive) {
-        static const float margins[2][3] = {{0.2175F, 0.265F, 0.33F}, {0.235F, 0.2875F, 0.38F}};
-        static const std::size_t floors[2][3] = {{5, 6, 11}, {3, 8, 7}};
-        static const std::size_t caps[2][3] = {{19, 24, 38}, {50, 77, 106}};
-        const int m = index.metric == VectorMetric::Cosine ? 1 : 0;
-        std::size_t selected = P;
-        if (std::isfinite(nearest)) {
-            const double d0 = nearest;
-            const double gap = static_cast<double>(margins[m][bucket]) * d0;
-            selected = static_cast<std::size_t>(std::partition_point(sorted.begin(), sorted.end(), [&](float d) {
-                                                    return std::isfinite(d) && static_cast<double>(d) - d0 <= gap;
-                                                }) -
-                                                sorted.begin());
-        } else if (sorted.empty()) {
-            selected = 0;
-        }
-        selected = std::min(std::max(selected, floors[m][bucket]), caps[m][bucket]);
-        first = std::min({std::max(minimum, selected), most, P});
-        return;
-    }
-    static const float factors[3] = {0.6F, 7.0F, 81.0F};
-    std::size_t selected = 0;
-    if (!sorted.empty()) {
-        const float threshold = nearest * factors[bucket];
-        selected = static_cast<std::size_t>(
-            std::partition_point(sorted.begin(), sorted.end(), [&](float d) { return d <= threshold; }) -
-            sorted.begin());
-    }
-    first = std::max(minimum, selected);
-    if (q.maximum_nprobes) {
-        first = std::min<std::size_t>(first, *q.maximum_nprobes);
-    }
-    first = std::min(first, P);
+    ProbeProfile profile;
+    const bool by_profile = uses_auto_probes(index, q, f32_column) &&
+                            probe_profile(index.metric, probe_bucket(q.k, q.compat == LanceCompat::Lance15), profile);
+    const std::size_t selected =
+        by_profile ? auto_probe_count(sorted, index.metric, profile) : legacy_probe_count(sorted, q.k);
+    first = std::min({std::max(minimum, selected), most, P});
 }
 
 // ── rows that may be returned ───────────────────────────────────────────────────────────────────
@@ -2187,6 +2247,14 @@ std::size_t late_parallelism(const NearestQuery& q) {
 /// One HNSW partition's best `kk` rows (Lance's HNSW::search), with any distance: the rows that may
 /// come back (the prefilter: deletions, a filter); all of them -- a plain search; under 10% -- every
 /// one of them, exactly; otherwise the graph search, keeping only those.
+/// The search beam when the query names none: 1.5 times the candidates kept, and from Lance 15 at least
+/// 256 (lance-index's DEFAULT_MIN_EF).
+std::size_t default_hnsw_ef(const NearestQuery& q, std::size_t kk) {
+    constexpr std::size_t kLance15MinEf = 256;
+    const std::size_t ef = kk + kk / 2U;
+    return q.compat == LanceCompat::Lance15 ? std::max(ef, kLance15MinEf) : ef;
+}
+
 template <typename Dist>
 bool hnsw_search_partition(const Partition& part, const Dist& dist, const NearestQuery& q, const RowMask& mask,
                            std::size_t kk, std::vector<Candidate>& local, std::string& why) {
@@ -2197,7 +2265,7 @@ bool hnsw_search_partition(const Partition& part, const Dist& dist, const Neares
             passing.push_back(static_cast<std::uint32_t>(r));
         }
     }
-    const std::size_t ef = q.ef.value_or(kk + kk / 2U);
+    const std::size_t ef = q.ef.value_or(default_hnsw_ef(q, kk));
     if (ef < kk) {
         why = "ef must be greater than or equal to k";
         return false;

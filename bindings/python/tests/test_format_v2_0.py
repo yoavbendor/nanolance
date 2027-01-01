@@ -21,6 +21,7 @@ import pytest
 import nanolance.lance as nl
 from nanolance.lance import file as nl_file
 from tests.support import require_pylance
+from tests.test_vector_search import _assert_same_up_to_ties
 
 
 @pytest.fixture(scope="module")
@@ -310,9 +311,24 @@ def _query_ids(lib, path: str, op: str) -> list:
         return sorted(ds.to_table(filter="id >= 40 and id < 90", columns=["id"]).column("id").to_pylist())
     if op == "inverted":
         return sorted(ds.to_table(full_text_query="word3", columns=["id"]).column("id").to_pylist())
+    return _nearest(ds).column("id").to_pylist()
+
+
+def _nearest(ds) -> pa.Table:
     q = _rows([17]).column("vec")[0].as_py()
-    return ds.to_table(nearest={"column": "vec", "q": q, "k": 10, "nprobes": 4},
-                       columns=["id"]).column("id").to_pylist()
+    return ds.to_table(nearest={"column": "vec", "q": q, "k": 10, "nprobes": 4}, columns=["id"])
+
+
+def _same_query_answer(path: str, op: str, lance) -> None:
+    """nanolance answers the index query as pylance does. The vectors repeat with a period of about 17 ids
+    (sin of id * 0.37), so rows 0, 17, 34, ... are as good as tied under PQ, and which of them comes first
+    depends on float rounding: rows are compared per tie, as in test_vector_search.py."""
+    if op != "ivf_pq":
+        assert _query_ids(nl, path, op) == _query_ids(lance, path, op)
+        return
+    ref, got = _nearest(lance.dataset(path)), _nearest(nl.dataset(path))
+    _assert_same_up_to_ties(ref["_distance"].to_numpy(), ref["id"].to_pylist(), got["_distance"].to_numpy(),
+                            got["id"].to_pylist())
 
 
 @pytest.mark.parametrize("version", ["2.0", "2.1"])
@@ -348,7 +364,7 @@ def test_operation_on_an_older_dataset(lance, tmp_path, version, op):
         for key in paths:
             assert lance.dataset(paths[key]).describe_indices(), f"no index on the {key} copy"
             assert _query_ids(lance, paths[key], op)
-            assert _query_ids(nl, paths[key], op) == _query_ids(lance, paths[key], op), key
+            _same_query_answer(paths[key], op, lance)
     else:
         assert ours.to_table().sort_by("id").equals(lance.dataset(paths["pl"]).to_table().sort_by("id"))
 

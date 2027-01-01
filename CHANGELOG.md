@@ -2,6 +2,22 @@
 
 Breaking changes to the public interface, newest first.
 
+## Lance 15's HNSW beam under the lance15 profile
+
+- **Under `lance15` an HNSW search without `ef` uses a beam of at least 256**, as Lance 15 does (lance-index's
+  `DEFAULT_MIN_EF`); Lance 12, and the default `lance12` profile, use 1.5 times the candidates kept.
+
+## Compatibility profile; Lance 15's vector probe budget (phase 1 of notes/LANCE_CATCHUP_PLAN.md)
+
+- **New: `nano_lance::set_lance_compat` / `nanolance.set_compat("lance12" | "lance15")`**, and the environment
+  variable `NANOLANCE_COMPAT` (`compat.hpp`): the Lance release nanolance behaves as where releases differ in
+  behaviour, not in format. The default stays `lance12`; nothing changes unless it is set. `NearestQuery`
+  gains a `compat` field, taken from the setting when the query is made.
+- **Under `lance15` a vector search without `nprobes` probes as Lance 15 does.** Lance 15 applies its calibrated
+  probe budget to every IVF index type and to dot (at least 56 partitions at k = 1), and to k up to 100000;
+  Lance 12 only to IVF_FLAT under L2 and cosine with k <= 100. nanolance answered as pylance 12 where
+  pylance 15 searched more partitions: different tail rows, and for dot different nearest rows.
+
 ## Lance 15 row-address indexes (phase 1 of notes/LANCE_CATCHUP_PLAN.md)
 
 - **nanolance answers correctly through the scalar indexes pylance 15 builds on a stable-row-id dataset.**
