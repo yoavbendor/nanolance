@@ -2,6 +2,19 @@
 
 Breaking changes to the public interface, newest first.
 
+## Vector index details from the manifest; Lance 15's untrained vector indexes
+
+- **`describe_indices()` details** of a vector index come from the manifest's `VectorIndexDetails`, as
+  pylance reads them: `metric_type` in capitals (`COSINE`, `DOT`, where nanolance gave `Cosine`, `Dot`),
+  `target_partition_size` when recorded, the HNSW settings and every compression (`sq`, `rq` as well as `pq`).
+  Measured equal to pylance 12's and pylance 15's for eight index kinds built by either engine.
+- **An untrained vector index** pylance 15 records (`train=False`, or too few vectors for the codebook: a
+  definition in the manifest and no files) is described and searched (every row, exactly), and
+  `optimize_indices` trains it once the table has the vectors, from its recorded definition; before, both
+  failed looking for the index file. Under both profiles, since it is reading what pylance 15 wrote.
+- **Under lance15**, a whole-table vector build given a partition count records the partition size it gave
+  (`ceil(vectors / partitions)`), as pylance 15 does.
+
 ## Lance 15's system columns under the lance15 profile
 
 Measured against pylance 15.0.0; the lance12 profile is unchanged.

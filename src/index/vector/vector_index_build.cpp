@@ -2633,6 +2633,13 @@ std::vector<std::uint8_t> VectorIndexBuild::details_message() const {
     if (!options.num_partitions) {
         put_key(details, 2, 0);
         put_varint(details, options.target_partition_size.value_or(default_partition_size(options.type)));
+    } else if (lance_compat() == LanceCompat::Lance15 && target == nullptr && !multi && partitions > 0U &&
+               data.n > 0U) {
+        // Lance 15 records the size a partition count gave a whole-table build (vector.rs
+        // build_vector_index): the vectors indexed over the partitions trained, rounded up; a target
+        // given with the count wins.
+        put_key(details, 2, 0);
+        put_varint(details, options.target_partition_size.value_or((data.n + partitions - 1U) / partitions));
     }
     put_quantizer_details(details);
     put_hints(details);

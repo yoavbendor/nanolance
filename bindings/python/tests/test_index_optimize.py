@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import importlib.metadata
 import shutil
+from pathlib import Path
 
 import numpy as np
 import pyarrow as pa
@@ -129,9 +130,10 @@ def test_optimize_after_append(lance, tmp_path, builder):
 
     ds = lance.dataset(ours)
     frags = sorted(f.fragment_id for f in ds.get_fragments())
-    # pylance 15 keeps a delta segment for the appended fragments of a vector index it built itself;
-    # pylance 12 folds every index into one segment. The comparison with its own result covers both.
-    vector_delta = builder == "pylance" and int(importlib.metadata.version("pylance").split(".")[0]) >= 15
+    # pylance 15 keeps a delta segment for the appended fragments of a vector index whose details record a
+    # partition size, which its builds given a partition count do, and nanolance's under lance15; pylance 12
+    # folds every index into one segment. The comparison with pylance's own result covers both.
+    vector_delta = int(importlib.metadata.version("pylance").split(".")[0]) >= 15
     for name, segments in _segments(lance, ours).items():
         if not (vector_delta and name in ("flat_idx", "pq_idx")):
             assert segments == [frags], name
@@ -300,3 +302,61 @@ def test_optimize_plans_on_stored_sizes_as_lance(lance, tmp_path, trial):
     a = lance.dataset(theirs).to_table(nearest={"column": "vec", "q": key, "k": 5}, columns=["id"])
     b = nl.dataset(ours).to_table(nearest={"column": "vec", "q": key, "k": 5}, columns=["id"])
     assert np.allclose(a.column("_distance").to_numpy(), b.column("_distance").to_numpy(), rtol=1e-5)
+
+
+# ── A vector index Lance 15 recorded without training ───────────────────────────────────────────────────
+# pylance 15 records an index created with train=False, or without enough vectors for its codebook, as a
+# definition in the manifest and no files; optimize trains it once the table has the rows. The dataset is
+# pylance 15's, from the compat corpus (600 rows, IVF_PQ with 2 sub-vectors, train=False).
+
+UNTRAINED = Path(__file__).parent / "compat_corpus" / "pylance-15.0.0" / "untrained_vector_index.lance"
+
+
+def _untrained_copy(tmp_path) -> str:
+    path = str(tmp_path / "untrained.lance")
+    shutil.copytree(UNTRAINED, path)
+    return path
+
+
+def test_an_untrained_vector_index_is_described_and_searched(tmp_path):
+    ds = nl.dataset(_untrained_copy(tmp_path))
+    [index] = ds.describe_indices()
+    assert (index.name, index.num_rows_indexed, index.segments[0].fragment_ids) == ("vec_idx", 0, set())
+    assert index.details["metric_type"] == "L2"
+    assert index.details["compression"] == {"type": "pq", "num_bits": 8, "num_sub_vectors": 2}
+    q = np.linspace(-1, 1, 8).astype(np.float32)
+    nearest = {"column": "vec", "q": q, "k": 7}
+    exact = ds.to_table(nearest={**nearest, "use_index": False}, columns=["id"])
+    assert ds.to_table(nearest=nearest, columns=["id"]).equals(exact)  # no index data: every row, exactly
+
+
+def test_optimize_leaves_an_untrained_index_while_the_rows_are_too_few(tmp_path):
+    path = _untrained_copy(tmp_path)
+    nl.dataset(path).delete("id >= 200")  # 200 vectors, fewer than the 256 an 8-bit codebook needs
+    before = nl.dataset(path).version
+    nl.dataset(path).optimize.optimize_indices()
+    ds = nl.dataset(path)
+    assert ds.version == before  # nothing committed
+    assert [(i.name, i.num_rows_indexed) for i in ds.describe_indices()] == [("vec_idx", 0)]
+
+
+def test_optimize_trains_an_untrained_index_as_pylance_15_does(tmp_path):
+    path = _untrained_copy(tmp_path)
+    nl.dataset(path).optimize.optimize_indices()
+    ds = nl.dataset(path)
+    [index] = ds.describe_indices()
+    assert (index.name, index.num_rows_indexed, index.segments[0].fragment_ids) == ("vec_idx", 600, {0, 1, 2})
+    assert index.details["compression"] == {"type": "pq", "num_bits": 8, "num_sub_vectors": 2}
+    lance = require_pylance()
+    if int(lance.__version__.split(".")[0]) < 15:
+        return  # the dataset is pylance 15's: an older pylance is not expected to open it
+    theirs = _untrained_copy(tmp_path / "p")
+    lance.dataset(theirs).optimize.optimize_indices()
+    ours_stats = lance.dataset(path).stats.index_stats("vec_idx")
+    theirs_stats = lance.dataset(theirs).stats.index_stats("vec_idx")
+    assert ours_stats["num_indexed_rows"] == theirs_stats["num_indexed_rows"] == 600
+    assert ours_stats["indices"][0]["num_partitions"] == theirs_stats["indices"][0]["num_partitions"]
+    q = np.linspace(-1, 1, 8).astype(np.float32)
+    nearest = {"column": "vec", "q": q, "k": 7, "nprobes": 64, "refine_factor": 100}
+    assert lance.dataset(path).to_table(nearest=nearest, columns=["id"]).column("id").to_pylist() == \
+        nl.dataset(path).to_table(nearest=nearest, columns=["id"]).column("id").to_pylist()
