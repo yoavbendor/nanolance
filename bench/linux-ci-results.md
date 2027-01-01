@@ -1,6 +1,6 @@
 # Linux CI results (auto-generated — do not edit)
 
-_2027-01-01 09:58:27 UTC · commit `fa6dd37`_
+_2027-01-01 11:02:55 UTC · commit `deae020`_
 
 ## Environment
 ```
@@ -11,9 +11,9 @@ cmake version 4.5.2
 
 ## Tests
 ```
-smoke                =   8.92 sec*proc (140 tests)
+smoke                =   7.45 sec*proc (140 tests)
 
-Total Test time (real) =   8.97 sec
+Total Test time (real) =   7.57 sec
 ```
 
 ## Benchmark (parquet vs rust lance vs nanolance)
@@ -21,38 +21,38 @@ Total Test time (real) =   8.97 sec
 
 ========== pcap_ref  (200000 rows, 3 cols) ==========
 engine           write(core) write(proc)    B/row   read ms  read(lance)
-parquet (zstd)         21.27       21.27    4.189      4.14                (1.00x vs pq)
-rust lance             10.31       10.31    3.472      4.81                (0.83x vs pq)
-nanolance (cli)         8.64       16.05    3.465      0.73         5.85   (0.83x vs pq)
-nanolance (py)          3.53        3.53    3.465      0.68                (0.83x vs pq)
+parquet (zstd)         16.77       16.77    4.189      3.05                (1.00x vs pq)
+rust lance              9.42        9.42    3.472      3.73                (0.83x vs pq)
+nanolance (cli)         8.41       16.70    3.465      0.58         4.02   (0.83x vs pq)
+nanolance (py)          2.04        2.04    3.465      0.44                (0.83x vs pq)
 
 ========== wide_int  (200000 rows, 4 cols) ==========
 engine           write(core) write(proc)    B/row   read ms  read(lance)
-parquet (zstd)         22.91       22.91    5.211      3.01                (1.00x vs pq)
-rust lance              4.34        4.34    8.485      2.52                (1.63x vs pq)
-nanolance (cli)         3.98        6.45    8.488      0.79         2.22   (1.63x vs pq)
-nanolance (py)          2.90        2.90    8.488      1.05                (1.63x vs pq)
+parquet (zstd)         17.55       17.55    5.211      2.55                (1.00x vs pq)
+rust lance              3.56        3.56    8.485      1.62                (1.63x vs pq)
+nanolance (cli)         3.54        6.13    8.488      0.85         1.67   (1.63x vs pq)
+nanolance (py)          2.46        2.46    8.488      0.93                (1.63x vs pq)
 
 ========== high_card  (200000 rows, 2 cols) ==========
 engine           write(core) write(proc)    B/row   read ms  read(lance)
-parquet (zstd)         26.29       26.29   15.482      6.51                (1.00x vs pq)
-rust lance             19.31       19.31   18.892      4.94                (1.22x vs pq)
-nanolance (cli)        21.10       25.10   17.989      5.56         7.59   (1.16x vs pq)
-nanolance (py)         24.62       24.62   17.989      5.47                (1.16x vs pq)
+parquet (zstd)         21.40       21.40   15.482      5.12                (1.00x vs pq)
+rust lance             15.47       15.47   18.885      3.89                (1.22x vs pq)
+nanolance (cli)        19.78       24.39   17.989      4.43         6.30   (1.16x vs pq)
+nanolance (py)         20.49       20.49   17.989      4.53                (1.16x vs pq)
 
 ========== float_smooth  (200000 rows, 2 cols) ==========
 engine           write(core) write(proc)    B/row   read ms  read(lance)
-parquet (zstd)         25.53       25.53   14.600      2.88                (1.00x vs pq)
-rust lance              8.09        8.09    8.686      4.50                (0.59x vs pq)
-nanolance (cli)         5.44        7.89    8.609      0.86         3.36   (0.59x vs pq)
-nanolance (py)          4.46        4.46    8.609      0.75                (0.59x vs pq)
+parquet (zstd)         21.79       21.79   14.600      2.12                (1.00x vs pq)
+rust lance              5.24        5.24    8.686      3.08                (0.59x vs pq)
+nanolance (cli)         4.81        7.37    8.609      0.81         2.72   (0.59x vs pq)
+nanolance (py)          3.73        3.73    8.609      0.53                (0.59x vs pq)
 
 ========== bool_flags  (200000 rows, 1 cols) ==========
 engine           write(core) write(proc)    B/row   read ms  read(lance)
-parquet (zstd)          3.11        3.11    0.134      1.47                (1.00x vs pq)
-rust lance              1.28        1.28    0.129      1.32                (0.97x vs pq)
-nanolance (cli)         0.62        1.81    0.127      0.04         1.18   (0.95x vs pq)
-nanolance (py)          0.21        0.21    0.127      0.06                (0.95x vs pq)
+parquet (zstd)          2.37        2.37    0.134      1.02                (1.00x vs pq)
+rust lance              1.22        1.22    0.129      0.87                (0.97x vs pq)
+nanolance (cli)         0.68        2.03    0.127      0.07         0.91   (0.95x vs pq)
+nanolance (py)          0.30        0.30    0.127      0.09                (0.95x vs pq)
 
 note: best of 5 writes / 7 reads. parquet, rust lance and nanolance (py) write and read in this Python process, from the Arrow table in memory: compare these three. nanolance (cli) runs arrowipc2lance and nlbench as subprocesses: write(core)=ingest+encode+commit in a fresh process (its first-touch page faults included), write(proc)=its whole wall clock (process start + Arrow IPC parse from stdin + write); read ms=nlbench; read(lance)=rust lance reading the file nanolance wrote.
 ```
@@ -65,9 +65,9 @@ Profile data file '/tmp/cg.out' (creator: callgrind-3.26.0)
 I1 cache: 
 D1 cache: 
 LL cache: 
-Timerange: Basic block 0 - 13925484
+Timerange: Basic block 0 - 13925529
 Trigger: Program termination
-Profiled target:  build/nlbench /tmp/nlb/pcap_ref_nl.lance 1 (PID 10485, part 1)
+Profiled target:  build/nlbench /tmp/nlb/pcap_ref_nl.lance 1 (PID 9395, part 1)
 Events recorded:  Ir
 Events shown:     Ir
 Event sort order: Ir
@@ -79,7 +79,7 @@ Auto-annotation:  on
 --------------------------------------------------------------------------------
 Ir                  
 --------------------------------------------------------------------------------
-21,213,706 (100.0%)  PROGRAM TOTALS
+21,213,919 (100.0%)  PROGRAM TOTALS
 
 --------------------------------------------------------------------------------
 Ir                   file:function
