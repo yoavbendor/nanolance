@@ -2566,6 +2566,10 @@ struct ScalarIndexOptions {
     /// profile, with target_index_version 0). False rebuilds an index whose details record none as they were:
     /// the type is then inferred from the rows, and a guess is never recorded as fact (Lance's rule).
     bool json_record_type = true;
+    /// ZONEMAP: the file version written. 0 is seven columns, a zone's NaNs marked by a NaN maximum (Lance 12 and
+    /// earlier read only this); 1 adds negative_nan_count and keeps NaNs out of the bounds (Lance 15 writes it,
+    /// Lance 12 refuses it). Unset: 1 under the Lance 15 profile (compat.hpp), else 0.
+    std::optional<std::uint32_t> zonemap_index_version;
 };
 
 /// Index `column` (a top-level column or a `struct.child` path) of the latest version, committed as
