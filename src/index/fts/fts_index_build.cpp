@@ -291,14 +291,14 @@ struct Built {
     std::vector<std::uint32_t> doc_index;
 };
 
-/// One document: its tokens (already positioned) given their row address and, for a list-element
-/// index, the element's position. Ids and postings follow in document order.
-void append_document(Built& b, std::vector<fts::Token>& tokens, std::uint64_t row_id, std::uint32_t element,
-                     std::vector<std::pair<std::uint32_t, std::uint32_t>>& counts) {
+/// One document: its tokens (already positioned) and length (Analyzer::document_length) given their row
+/// address and, for a list-element index, the element's position. Ids and postings follow in document order.
+void append_document(Built& b, std::vector<fts::Token>& tokens, std::uint32_t length, std::uint64_t row_id,
+                     std::uint32_t element, std::vector<std::pair<std::uint32_t, std::uint32_t>>& counts) {
     const auto doc = static_cast<std::uint32_t>(b.row_ids.size());
     b.row_ids.push_back(row_id);
-    b.num_tokens.push_back(static_cast<std::uint32_t>(tokens.size()));
-    b.total_tokens += tokens.size();
+    b.num_tokens.push_back(length);
+    b.total_tokens += length;
     if (b.elements) {
         b.doc_index.push_back(element);
     }
@@ -379,7 +379,7 @@ bool add_element_documents(const ArrowArrayView* text, const std::vector<const A
             return false;
         }
         const std::uint64_t row_id = to_row_id(ArrowArrayViewGetUIntUnsafe(addr, elements[i].row));
-        append_document(b, tokens[i], row_id, elements[i].k, counts);
+        append_document(b, tokens[i], analyzer.document_length(tokens[i]), row_id, elements[i].k, counts);
     }
     return true;
 }
@@ -451,8 +451,8 @@ bool add_documents(const ArrowSchema& schema, std::vector<ArrowArray>& batches, 
                 error = "more than 2^32 documents";
                 return false;
             }
-            append_document(b, tokens[r], to_row_id(ArrowArrayViewGetUIntUnsafe(addr, view.offset + static_cast<std::int64_t>(r))),
-                            0U, counts);
+            const std::uint64_t row_id = to_row_id(ArrowArrayViewGetUIntUnsafe(addr, view.offset + static_cast<std::int64_t>(r)));
+            append_document(b, tokens[r], analyzer.document_length(tokens[r]), row_id, 0U, counts);
         }
         ArrowArrayViewReset(&view);
         if (batch_done != nullptr && rows > 0) {

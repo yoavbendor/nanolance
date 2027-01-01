@@ -255,11 +255,12 @@ def test_element_prefilter_and_limit(lance, tmp_path, list_type):
         assert ref and all(i < 50 for i, _, _ in ref)
         for mod, path in ((nl, paths["pylance"]), (lance, paths["nanolance"]), (nl, paths["nanolance"])):
             _same_elements(ref, hits(mod, path, **kwargs))
-    # A limit keeps the best scores (rows tied at the cut may differ).
-    ref_scores = [score for _, _, score in hits(lance, paths["pylance"], limit=3)]
+    # A limit keeps the best scores (rows tied at the cut may differ: pylance 15 picks among them at
+    # random, so the scores are compared best first, not in row order).
+    ref_scores = sorted((score for _, _, score in hits(lance, paths["pylance"], limit=3)), reverse=True)
     assert len(ref_scores) == 3
     for mod, path in ((nl, paths["pylance"]), (lance, paths["nanolance"]), (nl, paths["nanolance"])):
-        assert [score for _, _, score in hits(mod, path, limit=3)] == ref_scores
+        assert sorted((score for _, _, score in hits(mod, path, limit=3)), reverse=True) == ref_scores
 
 
 @pytest.mark.parametrize("list_type", LIST_TYPES)
