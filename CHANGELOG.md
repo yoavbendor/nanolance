@@ -2,6 +2,14 @@
 
 Breaking changes to the public interface, newest first.
 
+## Lance 15 zone maps (phase 1 of notes/LANCE_CATCHUP_PLAN.md)
+
+- **nanolance reads the ZoneMap index pylance 15 writes** (version 1: a `negative_nan_count` column, and min
+  and max that leave NaNs out). It failed with `zonemap.lance is not min, max, ...`. A zone holding NaNs is
+  always kept, since NaN sorts above every number and version 1's bounds do not show it.
+- **`optimize_indices` no longer labels a rebuilt zone map with a version nanolance did not write.** It kept
+  the replaced segment's version 1 on its version 0 file, and pylance 15 then refused the index as corrupt.
+
 ## Lance 15 interoperability (phase 0 of notes/LANCE_CATCHUP_PLAN.md)
 
 - **A dataset pylance 15 indexed stays readable by pylance 15 after nanolance writes to it.** pylance 15
