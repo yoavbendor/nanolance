@@ -2145,16 +2145,18 @@ Value read_scalar(const ArrowArrayView* view, int64_t at, ArrowType type, ArrowT
     }
 }
 
-/// Floats as Lance's filters order them (scan, BTree and Bitmap alike): IEEE total order with
-/// the zeros equal -- -NaN < -inf < ... < -0 = +0 < ... < +inf < +NaN.
+/// Floats as Lance's filters order them (scan and every index alike): Lance 12 uses IEEE total order with
+/// the zeros equal -- -NaN < -inf < ... < -0 = +0 < ... < +inf < +NaN; Lance 15 puts every NaN above +inf,
+/// whatever its sign bit (the lance15 profile).
 int float_way(double x, double y) {
     const bool x_nan = std::isnan(x);
     const bool y_nan = std::isnan(y);
     if (!x_nan && !y_nan) {
         return x < y ? -1 : (x > y ? 1 : 0);
     }
-    const int rx = x_nan ? (std::signbit(x) ? -1 : 1) : 0;
-    const int ry = y_nan ? (std::signbit(y) ? -1 : 1) : 0;
+    const bool signed_nans = lance_compat() != LanceCompat::Lance15;
+    const int rx = x_nan ? (signed_nans && std::signbit(x) ? -1 : 1) : 0;
+    const int ry = y_nan ? (signed_nans && std::signbit(y) ? -1 : 1) : 0;
     return rx < ry ? -1 : (rx > ry ? 1 : 0);
 }
 

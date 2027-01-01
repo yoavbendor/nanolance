@@ -915,6 +915,7 @@ struct Zone {
     std::uint64_t length = 0;
     std::uint32_t nulls = 0;
     std::uint32_t nans = 0;
+    std::uint32_t negative_nans = 0;  // NaNs with the sign bit set (ZoneMap version 1 stores the split)
     std::uint32_t min = kNoPick;  // the item holding the minimum (kNoPick: no value)
     std::uint32_t max = kNoPick;  // the item holding the maximum
     std::uint32_t nan = kNoPick;  // an item that is NaN
@@ -958,8 +959,10 @@ void zone_extrema(const Items& items, const std::vector<std::uint32_t>& zone_of,
         if (items.is_null(k)) {
             continue;
         }
-        if (floating && std::isnan(ArrowArrayViewGetDoubleUnsafe(items.views[items.view[k]], items.index[k]))) {
+        const double as_double = floating ? ArrowArrayViewGetDoubleUnsafe(items.views[items.view[k]], items.index[k]) : 0;
+        if (floating && std::isnan(as_double)) {
             ++z.nans;
+            z.negative_nans += std::signbit(as_double) ? 1U : 0U;
             if (z.nan == kNoPick) {
                 z.nan = item;
             }
@@ -1057,30 +1060,38 @@ bool all_null_array(const ArrowSchema& type, std::int64_t n, ArrowArray& out, st
     return true;
 }
 
-/// zonemap.lance: min, max (the column's type), null_count, nan_count, fragment_id, zone_start,
-/// zone_length; the null rows' addresses as global buffer 1 (rows_per_zone, null_bitmap in the
-/// schema metadata). A zone whose values are all NaN has no minimum, and its maximum is NaN, as
-/// Lance writes it (zonemap.rs's max_value_from_stats).
+/// One zonemap.lance column per statistic, a row per zone (min and max as the items holding them).
+struct ZoneColumns {
+    std::vector<std::uint32_t> mins, maxs, nulls, nans, negative_nans;
+    std::vector<std::uint64_t> fragments, starts, lengths;
+};
+
+/// Version 0 marks a zone with NaNs by a NaN max; version 1 keeps NaNs out of the bounds.
+ZoneColumns zone_columns(const std::vector<Zone>& zones, bool floating, bool version1) {
+    ZoneColumns c;
+    for (const auto& z : zones) {
+        c.mins.push_back(z.min);
+        c.maxs.push_back(floating && z.nans > 0 && !version1 ? z.nan : z.max);
+        c.nulls.push_back(z.nulls);
+        c.nans.push_back(z.nans);
+        c.negative_nans.push_back(z.negative_nans);
+        c.fragments.push_back(z.fragment);
+        c.starts.push_back(z.start);
+        c.lengths.push_back(z.length);
+    }
+    return c;
+}
+
+/// zonemap.lance: min, max (the column's type), null_count, nan_count, [negative_nan_count,] fragment_id,
+/// zone_start, zone_length; the null rows' addresses as global buffer 1 (rows_per_zone, null_bitmap in the
+/// schema metadata). Version 0: a zone with NaNs has a NaN maximum, as Lance 12 writes it (zonemap.rs's
+/// max_value_from_stats). Version 1 (Lance 15): the bounds hold no NaN, and negative_nan_count is the
+/// fifth column.
 bool write_zonemap(const std::filesystem::path& dir, const ArrowSchema& type, const Items& items,
                    const std::vector<Zone>& zones, bool floating, bool nested, std::uint64_t rows_per_zone,
-                   std::vector<WrittenFile>& files, std::string& error) {
+                   bool version1, std::vector<WrittenFile>& files, std::string& error) {
     const auto n = static_cast<std::int64_t>(zones.size());
-    std::vector<std::uint32_t> mins;
-    std::vector<std::uint32_t> maxs;
-    std::vector<std::uint32_t> nulls;
-    std::vector<std::uint32_t> nans;
-    std::vector<std::uint64_t> fragments;
-    std::vector<std::uint64_t> starts;
-    std::vector<std::uint64_t> lengths;
-    for (const auto& z : zones) {
-        mins.push_back(z.min);
-        maxs.push_back(floating && z.nans > 0 ? z.nan : z.max);
-        nulls.push_back(z.nulls);
-        nans.push_back(z.nans);
-        fragments.push_back(z.fragment);
-        starts.push_back(z.start);
-        lengths.push_back(z.length);
-    }
+    const ZoneColumns c = zone_columns(zones, floating, version1);
     std::vector<std::uint64_t> null_addrs;
     for (std::size_t k = 0; k < items.size(); ++k) {
         if (items.is_null(k)) {
@@ -1096,6 +1107,7 @@ bool write_zonemap(const std::filesystem::path& dir, const ArrowSchema& type, co
     OwnedArray max_array;
     OwnedArray null_array;
     OwnedArray nan_array;
+    OwnedArray negative_nan_array;
     OwnedArray fragment_array;
     OwnedArray start_array;
     OwnedArray length_array;
@@ -1104,21 +1116,29 @@ bool write_zonemap(const std::filesystem::path& dir, const ArrowSchema& type, co
     extras.schema_metadata["rows_per_zone"] = bytes_of(std::to_string(rows_per_zone));
     extras.schema_metadata["null_bitmap"] = bytes_of("1");
     extras.global_buffers.push_back(null_bitmap);
-    if (!type_schema(NANOARROW_TYPE_UINT32, u32.s) || !type_schema(NANOARROW_TYPE_UINT64, u64.s) ||
-        !struct_schema({{"min", &type, true}, {"max", &type, true}, {"null_count", &u32.s, false},
-                        {"nan_count", &u32.s, false}, {"fragment_id", &u64.s, false},
-                        {"zone_start", &u64.s, false}, {"zone_length", &u64.s, false}},
-                       schema.s, error) ||
+    if (!type_schema(NANOARROW_TYPE_UINT32, u32.s) || !type_schema(NANOARROW_TYPE_UINT64, u64.s)) {
+        return (error = "out of memory", false);
+    }
+    std::vector<std::tuple<const char*, const ArrowSchema*, bool>> fields{{"min", &type, true},          {"max", &type, true},
+                                    {"null_count", &u32.s, false}, {"nan_count", &u32.s, false},
+                                    {"fragment_id", &u64.s, false}, {"zone_start", &u64.s, false},
+                                    {"zone_length", &u64.s, false}};
+    std::vector<ArrowArray*> columns{&min_array.a,      &max_array.a,   &null_array.a,  &nan_array.a,
+                                           &fragment_array.a, &start_array.a, &length_array.a};
+    if (version1) {
+        fields.insert(fields.begin() + 4, {"negative_nan_count", &u32.s, false});
+        columns.insert(columns.begin() + 4, &negative_nan_array.a);
+    }
+    if (!struct_schema(fields, schema.s, error) ||
+        (version1 && !uint_array(NANOARROW_TYPE_UINT32, c.negative_nans.data(), n, 4, negative_nan_array.a, error)) ||
         !(nested ? all_null_array(type, n, min_array.a, error) && all_null_array(type, n, max_array.a, error)
-                 : gather(type, items, mins, min_array.a, error) && gather(type, items, maxs, max_array.a, error)) ||
-        !uint_array(NANOARROW_TYPE_UINT32, nulls.data(), n, 4, null_array.a, error) ||
-        !uint_array(NANOARROW_TYPE_UINT32, nans.data(), n, 4, nan_array.a, error) ||
-        !uint_array(NANOARROW_TYPE_UINT64, fragments.data(), n, 8, fragment_array.a, error) ||
-        !uint_array(NANOARROW_TYPE_UINT64, starts.data(), n, 8, start_array.a, error) ||
-        !uint_array(NANOARROW_TYPE_UINT64, lengths.data(), n, 8, length_array.a, error) ||
-        !struct_batch({&min_array.a, &max_array.a, &null_array.a, &nan_array.a, &fragment_array.a, &start_array.a,
-                       &length_array.a},
-                      n, batch.a, error)) {
+                 : gather(type, items, c.mins, min_array.a, error) && gather(type, items, c.maxs, max_array.a, error)) ||
+        !uint_array(NANOARROW_TYPE_UINT32, c.nulls.data(), n, 4, null_array.a, error) ||
+        !uint_array(NANOARROW_TYPE_UINT32, c.nans.data(), n, 4, nan_array.a, error) ||
+        !uint_array(NANOARROW_TYPE_UINT64, c.fragments.data(), n, 8, fragment_array.a, error) ||
+        !uint_array(NANOARROW_TYPE_UINT64, c.starts.data(), n, 8, start_array.a, error) ||
+        !uint_array(NANOARROW_TYPE_UINT64, c.lengths.data(), n, 8, length_array.a, error) ||
+        !struct_batch(columns, n, batch.a, error)) {
         return error.empty() ? (error = "out of memory", false) : false;
     }
     return write_file(dir, "zonemap.lance", schema.s, batch.a, std::move(extras), files, error);
@@ -1631,6 +1651,9 @@ struct ScalarBuild {
     // A JSON index: the values at its path, typed as Lance types them.
     bool json = false;
     std::optional<JsonTarget> json_target;  // recorded, else what the values were decoded to
+    // ZONEMAP: the file version written (ScalarIndexOptions::zonemap_index_version).
+    std::uint32_t zonemap_version =
+        options.zonemap_index_version.value_or(lance_compat() == LanceCompat::Lance15 ? 1U : 0U);
     OwnedSchema json_type;
     OwnedBatches json_values;
 
@@ -2013,8 +2036,9 @@ bool write_by_type(ScalarBuild& sb, const std::filesystem::path& dir) {
         const bool written =
             write_zonemap(dir, *sb.key_type, sb.items, sb.zones,
                           sb.kind == KeyKind::Float16 || sb.kind == KeyKind::Float32 || sb.kind == KeyKind::Float64,
-                          sb.no_extrema, sb.rows_per_zone, sb.files, sb.error);
+                          sb.no_extrema, sb.rows_per_zone, sb.zonemap_version == 1, sb.files, sb.error);
         sb.details = "/lance.table.ZoneMapIndexDetails";
+        sb.index_version = sb.zonemap_version;
         return written;
     }
     case ScalarIndexType::NGram: {

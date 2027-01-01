@@ -2,6 +2,15 @@
 
 Breaking changes to the public interface, newest first.
 
+## ZoneMap version 1 and Lance 15's NaN order under the lance15 profile
+
+- **A new ZoneMap index is version 1 under lance15**, as Lance 15 writes it: a `negative_nan_count` column
+  and bounds without NaNs. Lance 12 refuses version 1, so the lance12 profile (the default) still writes
+  version 0. `ScalarIndexOptions::zonemap_index_version` picks one explicitly. Optimize upgrades a version 0
+  segment under lance15, as pylance 15 does, and keeps a version 1 segment version 1 under either profile.
+- **Every NaN sorts above +inf in a filter under lance15**, whatever its sign bit, as Lance 15 answers by
+  scan and through every scalar index; Lance 12 (and the lance12 profile) puts a negative NaN below -inf.
+
 ## Lance 15's projection typing under the lance15 profile
 
 - **`timestamp - timestamp` is a duration in the finer unit** (Lance 15's DataFusion keeps every digit);

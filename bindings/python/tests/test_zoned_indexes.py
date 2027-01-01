@@ -9,6 +9,7 @@ compaction, optimize) keeps the results the same on both engines.
 from __future__ import annotations
 
 import glob
+import importlib.metadata
 import os
 import random
 import shutil
@@ -16,6 +17,7 @@ import shutil
 import pyarrow as pa
 import pytest
 
+import nanolance
 import nanolance.lance as nl
 from tests.support import require_pylance
 
@@ -122,17 +124,8 @@ def test_zonemap_files_match_pylance(lance, tmp_path, column):
     theirs, theirs_meta = _zone_table(lance, paths["pylance"])
     ours, ours_meta = _zone_table(lance, paths["nanolance"])
     assert ours_meta == theirs_meta == {"rows_per_zone": "8192", "null_bitmap": "1"}
-    if "negative_nan_count" in theirs.schema.names:
-        # Lance 15 writes version 1 (nanolance writes 0): the same columns plus negative_nan_count, and a
-        # zone with NaNs keeps its largest number as max where version 0 puts NaN.
-        theirs = theirs.drop_columns(["negative_nan_count"])
-        mine, other = ours.to_pylist(), theirs.to_pylist()
-        for a, b in zip(mine, other):
-            if a["nan_count"]:
-                a["max"] = b["max"] = None
-        assert ours.schema.remove_metadata() == theirs.schema.remove_metadata()
-        assert repr(mine) == repr(other)
-        return
+    # The profile follows the installed pylance: version 0 for Lance 12, version 1 (negative_nan_count, bounds
+    # without NaNs) for Lance 15, so the files are the same either way.
     assert ours.schema == theirs.schema
     assert repr(ours.to_pylist()) == repr(theirs.to_pylist())  # NaN is no equal to itself
 
@@ -178,7 +171,10 @@ def test_zonemap_rows_per_zone_spans_and_nulls(lance, tmp_path):
 
 
 def test_zonemap_nan_and_null_statistics_match_pylance(lance, tmp_path):
-    table = pa.table({"x": pa.array([1.0, float("nan"), None, 3.0], pa.float64())})
+    import struct
+
+    neg_nan = struct.unpack("<d", struct.pack("<Q", 0xFFF8000000000000))[0]
+    table = pa.table({"x": pa.array([1.0, float("nan"), None, 3.0, neg_nan], pa.float64())})
     ours = _fresh(tmp_path, "nan_nano.lance")
     theirs = _fresh(tmp_path, "nan_lance.lance")
     nl.write_dataset(table, ours)
@@ -188,14 +184,51 @@ def test_zonemap_nan_and_null_statistics_match_pylance(lance, tmp_path):
     a, _ = _zone_table(lance, ours)
     b, _ = _zone_table(lance, theirs)
     (za,), (zb,) = a.to_pylist(), b.to_pylist()
-    assert (za["min"], za["null_count"], za["nan_count"]) == (zb["min"], zb["null_count"], zb["nan_count"]) == (1.0, 1, 1)
-    assert str(za["max"]) == "nan"  # nanolance writes version 0: a zone with NaNs has NaN as its max
+    assert (za["min"], za["null_count"], za["nan_count"]) == (zb["min"], zb["null_count"], zb["nan_count"]) == (1.0, 1, 2)
     if "negative_nan_count" in zb:  # Lance 15 writes version 1: bounds without NaNs, and their sign split
-        assert (zb["max"], zb["negative_nan_count"]) == (3.0, 0)
-    else:
-        assert str(zb["max"]) == "nan"
-    assert nl.dataset(ours).to_table(filter="x > 2.0", columns=["x"]).num_rows == 2  # 3.0 and NaN
-    assert nl.dataset(theirs).to_table(filter="x > 2.0", columns=["x"]).num_rows == 2
+        assert (za["max"], za["negative_nan_count"]) == (zb["max"], zb["negative_nan_count"]) == (3.0, 1)
+    else:  # version 0: a zone with NaNs has NaN as its max
+        assert "negative_nan_count" not in za
+        assert str(za["max"]) == str(zb["max"]) == "nan"
+    # 3.0 and the NaNs above it: both under Lance 15's order, only +NaN under Lance 12's (total order)
+    above = 3 if nanolance.get_compat() == "lance15" else 2
+    for read, path in ((nl, ours), (nl, theirs), (lance, ours)):
+        assert read.dataset(path).to_table(filter="x > 2.0", columns=["x"]).num_rows == above
+
+
+def _zonemap_versions(path):
+    return [s.index_version for i in nl.dataset(path).describe_indices() for s in i.segments]  # noqa: E741
+
+
+@pytest.mark.parametrize("profile, version", [("lance12", 0), ("lance15", 1)])
+def test_zonemap_version_follows_the_profile(lance, tmp_path, profile, version):
+    """lance12 writes version 0, which every pylance reads; lance15 writes version 1, as Lance 15 does (Lance 12
+    refuses it). Optimize upgrades a version 0 segment under lance15, as pylance 15 does, and never downgrades a
+    version 1 one: its file has the fifth column."""
+    table = pa.table({"x": pa.array([1.0, float("nan"), 3.0] * 10, pa.float64())})
+    before = nanolance.get_compat()
+    try:
+        nanolance.set_compat(profile)
+        path = _fresh(tmp_path, "profile.lance")
+        nl.write_dataset(table, path)
+        nl.dataset(path).create_scalar_index("x", "ZONEMAP")
+        assert _zonemap_versions(path) == [version]
+        zones, _ = _zone_table(lance, path)
+        assert ("negative_nan_count" in zones.schema.names) == (version == 1)
+        nl.write_dataset(table, path, mode="append")
+        nl.dataset(path).optimize.optimize_indices()
+        assert _zonemap_versions(path) == [version]
+        assert nl.dataset(path).to_table(filter="x > 2.0").num_rows == 40  # 3.0 and NaN
+        if version == 1:
+            nanolance.set_compat("lance12")  # a version 1 segment stays version 1 under either profile
+            nl.write_dataset(table, path, mode="append")
+            nl.dataset(path).optimize.optimize_indices()
+            assert _zonemap_versions(path) == [1]
+            assert nl.dataset(path).to_table(filter="x > 2.0").num_rows == 60
+    finally:
+        nanolance.set_compat(before)
+    if version == 0 or int(importlib.metadata.version("pylance").split(".")[0]) >= 15:
+        assert lance.dataset(path).to_table(filter="x > 2.0").num_rows == (40 if version == 0 else 60)
 
 
 def test_nanolance_answers_through_the_zonemap_pylance_wrote(lance, tmp_path):

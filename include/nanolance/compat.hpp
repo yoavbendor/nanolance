@@ -9,8 +9,11 @@
 //
 // Today it selects the IVF probe budget of a vector search (Lance 15 calibrated it for every index type
 // and distance), the default HNSW beam (Lance 15: at least 256), IVF_RQ's dot estimator, and for a JSON index
-// whether its target type is recorded and an array or object path refused. The default stays Lance 12 until a
-// major release says otherwise.
+// whether its target type is recorded and an array or object path refused. Filters: where a NaN sorts (Lance 15:
+// above +inf, whatever its sign bit), a decimal column against a fractional literal (Lance 15 compares exactly,
+// Lance 12 refuses), and projection types (timestamp differences, literal typing). And one format: a new ZoneMap
+// is version 1 (Lance 15; Lance 12 refuses it), else version 0. The default stays Lance 12 until a major
+// release says otherwise.
 
 #include <string_view>
 

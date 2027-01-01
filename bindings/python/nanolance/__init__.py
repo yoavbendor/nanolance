@@ -381,14 +381,17 @@ def count_rows(path: Union[str, os.PathLike]) -> int:
 
 
 def set_compat(name: str) -> None:
-    """The Lance release nanolance behaves as where releases differ in behaviour, not in format:
+    """The Lance release nanolance behaves as where releases differ:
     ``"lance12"`` (the default) or ``"lance15"``. Process-wide; ``NANOLANCE_COMPAT`` sets it at start-up.
 
     Today it picks the partition count a vector search probes when ``nprobes`` is not given: Lance 15
     calibrated it for every IVF index and for dot, so under ``"lance15"`` nanolance answers as pylance 15 --
     the HNSW beam when ``ef`` is not given (Lance 15: at least 256), IVF_RQ's dot scores (Lance 15 changed
     the estimator), and for a new JSON index whether its target type is recorded and an array or object path
-    refused (Lance 15 does both).
+    refused (Lance 15 does both). In filters: every NaN sorts above +inf (Lance 12: a NaN with its sign bit set
+    is below -inf), and a decimal column compares exactly with a fractional literal (Lance 12 refuses it).
+    And one file format: a new ZoneMap index is version 1, which pylance 12 cannot read (``"lance12"`` writes
+    version 0, which every pylance reads).
     What datasets hold is read and kept whatever the setting.
     """
     _nanolance.set_compat(str(name))
