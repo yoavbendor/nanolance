@@ -210,7 +210,7 @@ test exists and that every module has a test of its own.
 <!-- spec-summary:start -->
 | layer | done | partial | missing | n/a | modules with a test in their layer |
 |---|---|---|---|---|---|
-| [base](src/base/README.md#spec-coverage) | 14 | 0 | 0 | 1 | 17/17 |
+| [base](src/base/README.md#spec-coverage) | 14 | 0 | 0 | 1 | 18/18 |
 | [io](src/io/README.md#spec-coverage) | 7 | 2 | 2 | 0 | 5/7 |
 | [arrow](src/arrow/README.md#spec-coverage) | 18 | 3 | 0 | 1 | 8/8 |
 | [encoding](src/encoding/README.md#spec-coverage) | 22 | 8 | 4 | 1 | 21/24 |
