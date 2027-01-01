@@ -24,12 +24,20 @@ CASES = [
 ]
 
 
+def _engine_serializer(engine):
+    """The engine's serialize_row_addrs: public in its dataset module (pylance 12, nanolance), private in
+    pylance 15 (``lance.lance._serialize_row_addrs``, the same bytes)."""
+    import importlib
+
+    dataset = importlib.import_module(engine.__name__ + ".dataset")
+    if hasattr(dataset, "serialize_row_addrs"):
+        return dataset.serialize_row_addrs
+    return importlib.import_module(engine.__name__ + ".lance")._serialize_row_addrs
+
+
 @pytest.fixture(scope="module")
 def pylance_serialize():
-    require_pylance()
-    from lance.dataset import serialize_row_addrs as official
-
-    return official
+    return _engine_serializer(require_pylance())
 
 
 @pytest.mark.parametrize("addrs", CASES, ids=lambda a: f"n={len(a)}")
@@ -89,10 +97,8 @@ def _addrs(ds):
 
 
 def _mask(engine, addrs):
-    """serialize_row_addrs of the engine under test (its dataset module; `lance.dataset` is a function on pylance)."""
-    import importlib
-
-    return importlib.import_module(engine.__name__ + ".dataset").serialize_row_addrs(addrs)
+    """serialize_row_addrs of the engine under test (`lance.dataset` is a function on pylance)."""
+    return bytes(_engine_serializer(engine)(addrs))
 
 
 def test_mask_scan_keeps_only_allowed_rows(engine, tmp_path) -> None:
