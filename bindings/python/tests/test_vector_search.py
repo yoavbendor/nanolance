@@ -8,6 +8,7 @@ by quantized distances, so rows of equal distance may come in another order ther
 
 from __future__ import annotations
 
+import importlib.metadata
 import shutil
 
 import numpy as np
@@ -364,9 +365,7 @@ def test_build_defaults_and_maintenance(lance, tmp_path):
     (1000, {"index_type": "IVF_PQ", "num_partitions": 4}, (ValueError, "num_sub_vectors are required")),
     (1000, {"index_type": "IVF_PQ", "num_partitions": 4, "num_sub_vectors": 5},
      (ValueError, r"dimension \(16\) must be divisible by num_sub_vectors \(5\)")),
-    (100, {"index_type": "IVF_FLAT", "num_partitions": 200}, (RuntimeError, "KMeans cannot train 200 centroids")),
-    (100, {"index_type": "IVF_PQ", "num_partitions": 2, "num_sub_vectors": 4},
-     (RuntimeError, "Not enough rows to train PQ")),
+    # Too few vectors for the partitions or the PQ codebook: test_vector_build_policy.py (pylance 15 builds).
     (1000, {"index_type": "IVF_PQ", "num_partitions": 4, "num_sub_vectors": 4, "num_bits": 3},
      (RuntimeError, "num_bits 3 not supported")),
     (1000, {"index_type": "IVF_XYZ", "num_partitions": 4}, (NotImplementedError, "index types supported")),
@@ -410,9 +409,10 @@ def test_vector_index_reader_matches_pylance(lance, tmp_path, builder, kind, kw)
     ref_reader = pylance_name(lance, "VectorIndexReader")
     ref = ref_reader(ref_ds, ref_ds.describe_indices()[0].name)
     got = NanoVectorIndexReader(got_ds, got_ds.describe_indices()[0].name)
-    # pylance 15 trains fewer IVF_PQ partitions than asked on so few rows (3 of 6 here); nanolance reads its count
-    assert got.num_partitions() == ref.num_partitions()
-    assert ref.num_partitions() == 6 or (builder == "pylance" and "PQ" in kind)
+    # Lance 15 trains fewer IVF_PQ partitions than asked when a partition would fit its centroid on fewer than
+    # sample_rate (256) vectors: 900 // 256 = 3 of 6 here, whichever engine builds under pylance 15.
+    lance15 = int(importlib.metadata.version("pylance").split(".")[0]) >= 15
+    assert got.num_partitions() == ref.num_partitions() == (3 if lance15 and "PQ" in kind else 6)
     for with_vector in (False, True):
         for a, b in zip(_partitions(ref, with_vector), _partitions(got, with_vector)):
             assert b.schema.equals(a.schema, check_metadata=False), (b.schema, a.schema)

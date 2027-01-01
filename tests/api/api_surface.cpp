@@ -128,6 +128,7 @@ static_assert(std::is_same_v<decltype(nl::FtsSearchResult::row_ids), std::vector
 static_assert(std::is_same_v<decltype(nl::NearestQuery::key), std::vector<float>>);
 static_assert(std::is_same_v<decltype(nl::NearestQuery::use_index), bool>);
 static_assert(std::is_same_v<decltype(nl::VectorIndexOptions::num_sub_vectors), std::uint32_t>);
+static_assert(std::is_same_v<decltype(nl::VectorIndexOptions::train), bool>);
 static_assert(std::is_same_v<decltype(nl::MergeInsertSpec::on), std::vector<std::string>>);
 static_assert(std::is_same_v<decltype(nl::MergeInsertStats::inserted), std::uint64_t>);
 static_assert(std::is_same_v<decltype(nl::MergeInsertStats::updated), std::uint64_t>);

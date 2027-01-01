@@ -132,7 +132,8 @@ struct VectorIndexOptions {
     VectorMetric metric = VectorMetric::L2;
     bool replace = false;
     /// Partitions: as given, else rows / target_partition_size (Lance's 4096 for IVF_FLAT, 8192 for
-    /// IVF_PQ, 1 << 20 for IVF_HNSW_SQ), at least 1 and at most 4096.
+    /// IVF_PQ, 1 << 20 for IVF_HNSW_SQ), at least 1 and at most 4096. Under lance15 a given count is capped
+    /// at what the vectors support, as Lance 15's supported_num_partitions caps it.
     std::optional<std::uint32_t> num_partitions;
     std::optional<std::uint32_t> target_partition_size;
     std::uint32_t num_sub_vectors = 0;  // IVF_PQ: required; must divide the dimension
@@ -159,6 +160,10 @@ struct VectorIndexOptions {
     std::function<void(int event, const char* stage, std::uint64_t total, const char* unit,
                        std::uint64_t completed)>
         progress;
+    /// False: record the index without training it, as a definition in the manifest and no files (Lance 15's
+    /// train=False; lance15 profile only). Under lance15 a whole-table build also records it so when the
+    /// table has no vectors, or fewer than an IVF_PQ codebook needs; optimize trains it later.
+    bool train = true;
 };
 
 /// Build an IVF_FLAT / IVF_SQ / IVF_PQ / IVF_HNSW_FLAT / IVF_HNSW_SQ / IVF_HNSW_PQ index on `column` (a fixed-size list of float32) in Lance's format --

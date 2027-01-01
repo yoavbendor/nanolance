@@ -1554,6 +1554,7 @@ struct VectorIndexBuild {
     OwnedSchema scanned;
     OwnedBatches batches;
     bool multi = false;
+    bool untrained = false;  // Lance 15: recorded as a definition, with no files and no fragments
     std::string item;
     bool half_storage = false;
     std::size_t dim = 0;
@@ -1606,6 +1607,8 @@ struct VectorIndexBuild {
     bool load_dataset(std::string& error);
     bool scan_column(const ArrowSchema*& type, std::string& error);
     bool unwrap_multivector(const ArrowSchema*& type, std::string& error);
+    bool defer_training() const;
+    std::size_t supported_partitions(std::size_t requested) const;
     bool check_column_type(const ArrowSchema* type, std::string& error);
     bool check_item_metric(std::string& error) const;
     bool check_model_shape(std::string& error) const;
@@ -1915,9 +1918,39 @@ bool VectorIndexBuild::collect_vectors(std::string& error) {
     return true;
 }
 
+/// Lance 15 (create.rs should_train_index): a whole-table build with train=False, over no vectors, or with
+/// fewer vectors than its PQ codebook's 2^num_bits codes is recorded untrained.
+bool VectorIndexBuild::defer_training() const {
+    if (lance_compat() != LanceCompat::Lance15 || target != nullptr || model != nullptr) {
+        return false;
+    }
+    const bool codebook_short = k.pq && options.pq_codebook.empty() && data.n < (std::size_t{1} << options.num_bits);
+    return !options.train || data.n == 0U || codebook_short;
+}
+
+/// Lance 15 (vector.rs supported_num_partitions): a whole-table build given a partition count trains at most
+/// as many as its vectors support: vectors / sample_rate with a PQ codebook to fit, else one per vector.
+std::size_t VectorIndexBuild::supported_partitions(std::size_t requested) const {
+    if (lance_compat() != LanceCompat::Lance15 || target != nullptr || !options.ivf_centroids.empty()) {
+        return requested;
+    }
+    const std::size_t per = k.pq && options.pq_codebook.empty() ? std::max<std::size_t>(options.sample_rate, 1U) : 0U;
+    if (data.n >= requested * std::max<std::size_t>(per, 1U)) {
+        return requested;
+    }
+    if (per != 0U) {
+        return std::min(requested, std::clamp<std::size_t>(data.n / per, 1U, kMaxPartitions));
+    }
+    return std::max<std::size_t>(std::min(requested, data.n), 1U);
+}
+
 bool VectorIndexBuild::choose_partitions(std::string& error) {
+    if (defer_training()) {
+        untrained = true;
+        return true;
+    }
     if (options.num_partitions) {
-        partitions = *options.num_partitions;
+        partitions = supported_partitions(*options.num_partitions);
     } else {
         const std::size_t size = options.target_partition_size.value_or(default_partition_size(options.type));
         partitions = std::clamp<std::size_t>(data.n / std::max<std::size_t>(size, 1U), 1U, kMaxPartitions);
@@ -2630,7 +2663,12 @@ std::vector<std::uint8_t> VectorIndexBuild::details_message() const {
                             : options.metric == VectorMetric::Hamming ? 3U
                                                                       : 2U);
     }
-    if (!options.num_partitions) {
+    if (untrained) {
+        if (options.target_partition_size) {  // what a definition records: only a target it was given
+            put_key(details, 2, 0);
+            put_varint(details, *options.target_partition_size);
+        }
+    } else if (!options.num_partitions) {
         put_key(details, 2, 0);
         put_varint(details, options.target_partition_size.value_or(default_partition_size(options.type)));
     } else if (lance_compat() == LanceCompat::Lance15 && target == nullptr && !multi && partitions > 0U &&
@@ -2649,6 +2687,9 @@ std::vector<std::uint8_t> VectorIndexBuild::details_message() const {
 /// The fragments the entry claims: the segment's, else every fragment of the version.
 std::vector<std::uint32_t> VectorIndexBuild::covered_fragments() const {
     std::vector<std::uint32_t> fragment_ids;
+    if (untrained) {
+        return fragment_ids;  // an untrained index covers nothing
+    }
     if (target != nullptr && (target->coverage != nullptr || target->fragments != nullptr)) {
         for (const auto id : target->coverage != nullptr ? *target->coverage : *target->fragments) {
             fragment_ids.push_back(static_cast<std::uint32_t>(id));
@@ -2787,6 +2828,10 @@ void VectorIndexBuild::encode_storage() {
 bool VectorIndexBuild::run(std::uint64_t& new_version, std::string& error) {
     if (!prepare(error)) {
         return false;
+    }
+    if (untrained) {
+        m = options.num_sub_vectors;  // the definition's PQ shape
+        return commit_entry(new_version, error);
     }
     if (!train_and_assign()) {
         return true;

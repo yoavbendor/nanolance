@@ -538,8 +538,8 @@
    "cc": 58
   },
   "src/expr/expr.cpp::coerce": {
-   "lines": 101,
-   "cc": 55
+   "lines": 99,
+   "cc": 49
   },
   "src/expr/expr.cpp::compare": {
    "lines": 59,
@@ -895,11 +895,11 @@
   },
   "src/index/fts/fts_search.cpp::scan_flat": {
    "lines": 138,
-   "cc": 41
+   "cc": 39
   },
   "src/index/fts/fts_tokenizer.cpp::init": {
-   "lines": 80,
-   "cc": 35
+   "lines": 70,
+   "cc": 33
   },
   "src/index/fts/fts_tokenizer.cpp::is_code_operator_char": {
    "lines": 9,
@@ -958,8 +958,8 @@
    "cc": 25
   },
   "src/index/scalar/scalar_index.cpp::extract_json_values": {
-   "lines": 121,
-   "cc": 29
+   "lines": 113,
+   "cc": 28
   },
   "src/index/scalar/scalar_index.cpp::gather": {
    "lines": 130,
@@ -1044,10 +1044,6 @@
   "src/index/vector/vector_search.cpp::partition": {
    "lines": 98,
    "cc": 29
-  },
-  "src/index/vector/vector_search.cpp::pq_distances": {
-   "lines": 61,
-   "cc": 17
   },
   "src/index/vector/vector_search.cpp::rescore": {
    "lines": 91,
