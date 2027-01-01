@@ -386,7 +386,9 @@ def set_compat(name: str) -> None:
 
     Today it picks the partition count a vector search probes when ``nprobes`` is not given: Lance 15
     calibrated it for every IVF index and for dot, so under ``"lance15"`` nanolance answers as pylance 15 --
-    and the HNSW beam when ``ef`` is not given (Lance 15: at least 256).
+    the HNSW beam when ``ef`` is not given (Lance 15: at least 256), IVF_RQ's dot scores (Lance 15 changed
+    the estimator), and for a new JSON index whether its target type is recorded and an array or object path
+    refused (Lance 15 does both).
     What datasets hold is read and kept whatever the setting.
     """
     _nanolance.set_compat(str(name))

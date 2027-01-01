@@ -1617,6 +1617,7 @@ struct RqQuery {
     bool packed = true;  // the index's binary codes are packed (else row-major: skip_transpose)
     bool gate = false;   // Lance's top-k lower-bound gate: raw_query with num_bits > 1, not approx Fast
     ApproxMode approx = ApproxMode::Normal;  // pylance's approx_mode (Fast: 1-bit scores only)
+    bool lance15 = false;  // Lance 15's dot estimator (rq_query_terms)
     // Lance's default (Normal) binary inner products of the full 32-row blocks come from the table
     // quantized to u8 (affine over [qmin, qmax]) and the integer sums, dequantized as
     // sum * range + segments * qmin. The remaining rows are exact. `exact_only` is Lance's fallback
@@ -1854,13 +1855,24 @@ void rq_unpack_ex(unsigned bits, const std::uint8_t* row, std::size_t padded, st
     }
 }
 
+/// One IVF_RQ partition's query terms (Lance's RabitQueryFactors): a row's stored add factor A enters its
+/// distance as add_scale * (A - add_offset), then `factor` is added; `error` is the query's side of the
+/// lower-bound gate.
+struct RqTerms {
+    float factor = 0.0F;
+    float error = 0.0F;
+    float add_scale = 1.0F;
+    float add_offset = 0.0F;
+    float add(float stored) const { return add_scale * (stored - add_offset); }
+};
+
 /// Lance's raw-query distance of one row (RabitDistCalculator::raw_query_multi_bit_exact_distance for
 /// num_bits > 1, raw_query_binary_distance for num_bits 1), L2 terms: the binary inner product, the
 /// extended dot and the factors of the row. `ex_values` is scratch of `q.ex_query.size()` bytes.
 float rq_distance(const IvfIndex& index, const RqQuery& q, const Partition& part, std::size_t id,
-                  float query_factor, float binary_ip, std::uint8_t* ex_values) {
+                  const RqTerms& t, float binary_ip, std::uint8_t* ex_values) {
     if (index.rq_bits <= 1U || q.approx == ApproxMode::Fast) {
-        return (binary_ip - 0.5F * q.sum_q) * part.rq_scale[id] + part.rq_add[id] + query_factor;
+        return (binary_ip - 0.5F * q.sum_q) * part.rq_scale[id] + t.add(part.rq_add[id]) + t.factor;
     }
     const unsigned ex_bits = index.rq_bits - 1U;
     rq_unpack_ex(ex_bits, part.rq_ex.data() + id * index.rq_ex_len, q.ex_query.size(), ex_values);
@@ -1872,34 +1884,56 @@ float rq_distance(const IvfIndex& index, const RqQuery& q, const Partition& part
     const auto levels = static_cast<float>(1U << ex_bits);
     const float code_bias = -(levels - 0.5F);
     const float full_dot = levels * binary_ip + ex_dot + code_bias * q.sum_q;
-    return full_dot * part.rq_ex_scale[id] + part.rq_ex_add[id] + query_factor;
+    return full_dot * part.rq_ex_scale[id] + t.add(part.rq_ex_add[id]) + t.factor;
 }
 
 /// Lance's raw-query terms of one partition: the query factor and the query error (raw_query_factor,
 /// raw_query_error). L2: the squared distance to the centroid. Cosine: that distance, with no -1 (measured:
 /// pylance's cosine distances are one more than Lance's raw_query_factor Cosine branch gives). Dot: the
-/// rotated query against the rotated centroid (`rotated_centroid`), which Lance's search always has.
-void rq_query_terms(const IvfIndex& index, const RqQuery& q, float dist_q_c, const float* rotated_centroid,
-                    float& factor, float& error) {
+/// rotated query against the rotated centroid (`rotated_centroid`), which Lance's search always has: Lance 12
+/// adds the stored factor as it is, less q.c, with the error ||q - c||; Lance 15 (q.lance15) scales it by the
+/// projection alpha = q.c / ||c||^2, as alpha * (A - 1) + 1 - q.c, with the error ||q - alpha c|| (in f64,
+/// rounded up), so that the score is linear in q (RabitQuantizationStorage::raw_query_factors).
+RqTerms rq_query_terms(const IvfIndex& index, const RqQuery& q, float dist_q_c, const float* rotated_centroid) {
     const std::size_t dim = index.dim;
-    if (index.metric == VectorMetric::Dot) {
-        factor = -dot(q.rotated.data(), rotated_centroid, dim);
-        error = std::sqrt(l2(q.rotated.data(), rotated_centroid, dim));
-        return;
+    RqTerms t;
+    if (index.metric == VectorMetric::Dot && q.lance15) {
+        const float ip = dot(q.rotated.data(), rotated_centroid, dim);
+        const float alpha = ip / dot(rotated_centroid, rotated_centroid, dim);
+        t.add_scale = std::isfinite(alpha) ? alpha : 0.0F;
+        t.add_offset = 1.0F;
+        t.factor = 1.0F - ip;
+        double norm_square = 0.0;
+        for (std::size_t j = 0; j < dim; ++j) {
+            const double r = static_cast<double>(q.rotated[j]) -
+                             static_cast<double>(t.add_scale) * static_cast<double>(rotated_centroid[j]);
+            norm_square += r * r;
+        }
+        const double norm = std::sqrt(norm_square);
+        const auto rounded = static_cast<float>(norm);
+        t.error = static_cast<double>(rounded) < norm ? std::nextafter(rounded, std::numeric_limits<float>::max())
+                                                      : rounded;
+        return t;
     }
-    factor = dist_q_c;
-    error = dist_q_c > 0.0F ? std::sqrt(dist_q_c) : 0.0F;
+    if (index.metric == VectorMetric::Dot) {
+        t.factor = -dot(q.rotated.data(), rotated_centroid, dim);
+        t.error = std::sqrt(l2(q.rotated.data(), rotated_centroid, dim));
+        return t;
+    }
+    t.factor = dist_q_c;
+    t.error = dist_q_c > 0.0F ? std::sqrt(dist_q_c) : 0.0F;
+    return t;
 }
 
-/// One IVF_RQ partition's distances to the query. `query_factor` as rq_query_terms gives it.
-void rq_distances(const IvfIndex& index, const RqQuery& q, const Partition& part, float query_factor,
+/// One IVF_RQ partition's distances to the query, with its terms from rq_query_terms.
+void rq_distances(const IvfIndex& index, const RqQuery& q, const Partition& part, const RqTerms& t,
                   std::vector<float>& d) {
     const std::size_t n = part.ids.size();
     d.resize(n);
     const std::size_t code_len = index.dim / 8U;
     std::vector<std::uint8_t> ex_values(q.ex_query.size());
     for (std::size_t r = 0; r < n; ++r) {
-        d[r] = rq_distance(index, q, part, r, query_factor, rq_binary_ip(q, part.codes.data(), n, code_len, r),
+        d[r] = rq_distance(index, q, part, r, t, rq_binary_ip(q, part.codes.data(), n, code_len, r),
                            ex_values.data());
     }
 }
@@ -2340,8 +2374,8 @@ bool hnsw_search_partition(const Partition& part, const Dist& dist, const Neares
 /// replaces the worst one when it is smaller. `query_error` is sqrt of the squared distance to the
 /// centroid (raw_query_error, L2). Upper and lower bounds are f32 max and min: nothing is cut by them.
 template <typename Heap>
-void rq_gate_partition(const IvfIndex& index, const RqQuery& q, const Partition& part, float query_factor,
-                       float query_error, const RowMask& mask, std::size_t k, Heap& heap) {
+void rq_gate_partition(const IvfIndex& index, const RqQuery& q, const Partition& part, const RqTerms& t,
+                       const RowMask& mask, std::size_t k, Heap& heap) {
     if (k == 0U) {
         return;
     }
@@ -2356,13 +2390,13 @@ void rq_gate_partition(const IvfIndex& index, const RqQuery& q, const Partition&
         }
         const float binary_ip = rq_binary_ip(q, part.codes.data(), n, code_len, r);
         if (q.gate) {
-            const float binary = (binary_ip - 0.5F * q.sum_q) * part.rq_scale[r] + part.rq_add[r] + query_factor;
-            const float lower = binary - part.rq_err[r] * query_error;
+            const float binary = (binary_ip - 0.5F * q.sum_q) * part.rq_scale[r] + t.add(part.rq_add[r]) + t.factor;
+            const float lower = binary - part.rq_err[r] * t.error;
             if (lower >= top || (heap.size() >= k && lower >= heap.peek().d)) {
                 continue;
             }
         }
-        const float d = rq_distance(index, q, part, r, query_factor, binary_ip, ex_values.data());
+        const float d = rq_distance(index, q, part, r, t, binary_ip, ex_values.data());
         if (d < -top || d >= top) {
             continue;
         }
@@ -2437,10 +2471,7 @@ public:
             // partition in probe order into one heap of kk entries, rows gated against it. The first
             // `first` partitions always; then more, one at a time, only while fewer than k rows were found.
             return heap_search([&](std::size_t p, const Partition& part, auto& heap) {
-                float factor = 0.0F;
-                float error = 0.0F;
-                rq_terms(p, factor, error);
-                rq_gate_partition(index_, rq_, part, factor, error, mask_, kk_, heap);
+                rq_gate_partition(index_, rq_, part, rq_terms(p), mask_, kk_, heap);
             });
         }
         return search_partitions();
@@ -2506,6 +2537,7 @@ private:
     void prepare_tables() {
         if (index_.storage == Storage::Rq) {
             rq_ = rq_prepare(index_, key_.data(), q_.approx_mode);
+            rq_.lance15 = q_.compat == LanceCompat::Lance15;
             if (index_.metric == VectorMetric::Dot) {
                 rq_rotated_centroids_.resize(P_ * dim_);
                 for (std::size_t p = 0; p < P_; ++p) {
@@ -2519,10 +2551,10 @@ private:
         }
     }
 
-    /// IVF_RQ: partition p's query factor and error (rq_query_terms).
-    void rq_terms(std::size_t p, float& factor, float& error) const {
-        rq_query_terms(index_, rq_, to_centroid_[p],
-                       rq_rotated_centroids_.empty() ? nullptr : rq_rotated_centroids_.data() + p * dim_, factor, error);
+    /// IVF_RQ: partition p's query terms (rq_query_terms).
+    RqTerms rq_terms(std::size_t p) const {
+        return rq_query_terms(index_, rq_, to_centroid_[p],
+                              rq_rotated_centroids_.empty() ? nullptr : rq_rotated_centroids_.data() + p * dim_);
     }
 
     /// IVF_PQ: the distance of each of the partition's `n` rows, from the query's residual table (or, for
@@ -2552,10 +2584,7 @@ private:
                 d[r] = dist(static_cast<std::uint32_t>(r));
             }
         } else if (index_.storage == Storage::Rq) {
-            float factor = 0.0F;
-            float error = 0.0F;
-            rq_terms(p, factor, error);
-            rq_distances(index_, rq_, part, factor, d);
+            rq_distances(index_, rq_, part, rq_terms(p), d);
         } else {
             d.resize(n);
             for (std::size_t r = 0; r < n; ++r) {

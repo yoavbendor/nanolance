@@ -2,6 +2,14 @@
 
 Breaking changes to the public interface, newest first.
 
+## Lance 15's IVF_RQ dot estimator under the lance15 profile
+
+- **Under `lance15` an IVF_RQ search with the dot metric scores rows as Lance 15 does.** Lance 15 scales a
+  row's stored add factor by the projection of the query onto the partition's centroid
+  (alpha = q.c / ||c||^2: alpha * (A - 1) + 1 - q.c, where Lance 12 adds A - q.c), and bounds its error by
+  ||q - alpha c||. Distances for the same row differed slightly, and so did rows near the cut. L2 and
+  cosine, and the default `lance12` profile, are unchanged.
+
 ## Lance 15's JSON index details (`target_data_type`)
 
 - **nanolance describes the JSON indexes pylance 15 builds.** Lance 15 records the type a JSON index's values

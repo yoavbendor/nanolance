@@ -50,7 +50,7 @@ The fix is small and contained in nanolance:
 
 | cause | tests | kind |
 |---|---|---|
-| Vector search answers differ from pylance's (IVF_RQ, multivector, HNSW, float16, IVF_PQ) | ~80 | **investigate**. Lance changed the search itself (adaptive probing, recall calibration, RQ kernels, index v4 in the row-address domain). Some of it may be nanolance misreading pylance-15-built indexes. |
+| Vector search answers differ from pylance's (IVF_RQ, multivector, HNSW, float16, IVF_PQ) | ~80 | **investigate**. Done behind the lance15 profile: the probe budget, HNSW's beam (ef >= 256), IVF_RQ's dot estimator (`test_ivf_rq.py` passes under pylance 15). Lance changed the search itself (adaptive probing, recall calibration, RQ kernels, index v4 in the row-address domain). Some of it may be nanolance misreading pylance-15-built indexes. |
 | The manifest field-23 panic above | 21 | **bug in nanolance** (Phase 0) |
 | Test oracle uses pylance-12 API that 15 removed (`VectorIndexReader`, `serialize_row_addrs`, `lance.dataset.Index`) | ~35 | test harness |
 | Feature-flag tests expect pylance to refuse bits that pylance 15 now supports | 19 | test harness |
