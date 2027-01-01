@@ -8,6 +8,7 @@ path is compared by building a btree index on decimal128 columns and filtering w
 from __future__ import annotations
 
 import datetime as dt
+import importlib.metadata
 import glob
 import math
 import os
@@ -153,6 +154,10 @@ def test_arrow_cast_rounding_is_exact_text_not_double(tmp_path):
     assert _rows(ours, "v = arrow_cast(2.545, 'Decimal128(10, 2)')") == ("rows", [0])
 
 
+def _pylance_major() -> int:
+    return int(importlib.metadata.version("pylance").split(".")[0])
+
+
 @pytest.mark.parametrize(
     "flt, message",
     [
@@ -162,12 +167,22 @@ def test_arrow_cast_rounding_is_exact_text_not_double(tmp_path):
         ("v IN (2, 2.5)", "could not convert to literal of type 'Decimal128"),
         ("w = 2.55", "could not convert to literal of type 'Decimal256"),
         ("w < 1.5", "could not convert to literal of type 'Decimal256"),
+        # Exact, not rounded to the column's scale: 2.545 rounded would be 2.55 and drop row 0.
+        ("v > 2.545", "could not convert to literal of type 'Decimal128"),
+        ("v >= -0.005", "could not convert to literal of type 'Decimal128"),
+        ("v BETWEEN 1.005 AND 2.5", "could not convert to literal of type 'Decimal128"),
+        ("v NOT IN (2.50, 1e0)", "could not convert to literal of type 'Decimal128"),
     ],
 )
-def test_bare_float_literal_against_decimal_errors(tmp_path, flt, message):
+def test_bare_float_literal_against_decimal(tmp_path, flt, message):
+    # Lance 12 refuses a bare fractional literal against a decimal column; Lance 15 reads it as the exact
+    # decimal it was written as and compares by value (nanolance's lance15 profile does the same).
     lance = require_pylance()
     ours, theirs = _datasets(lance, tmp_path, _table())
     mine = _rows(ours, flt)
+    if _pylance_major() >= 15:
+        assert mine[0] == "rows" and mine == _rows(theirs, flt)
+        return
     assert mine[0] == "error" and message in mine[1]
     assert _rows(theirs, flt)[0] == "error"
 
