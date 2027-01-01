@@ -2119,21 +2119,16 @@ class LanceDataset(pa.dataset.Dataset):
         }
 
     def _index_details(self, index: dict) -> dict:
-        """What an index's build recorded: a vector index's metric, PQ compression and runtime hints, an
-        INVERTED index's analyzer settings; {} for the other index types."""
+        """What an index's build recorded, as pylance reads it from the manifest: a vector index's metric,
+        partition size, HNSW and compression settings and runtime hints, an INVERTED index's analyzer
+        settings; {} for the other index types."""
         if index["type_url"] == "/lance.table.InvertedIndexDetails":
             return self._inverted_details(bytes(index["details"]))
         if index["type_url"] == "/lance.index.pb.JsonIndexDetails":
             return _json_index_details(bytes(index["details"]))
         if index["type_url"] != "/lance.index.pb.VectorIndexDetails":
             return {}
-        with native():
-            built = _nanolance._ds_vector_index_details(os.path.join(self._uri, "_indices", index["uuid"]))
-        details = {"metric_type": {"l2": "L2", "cosine": "Cosine", "dot": "Dot",
-                                   "hamming": "HAMMING"}[built["metric"]]}
-        if built["pq"]:
-            details["compression"] = {"type": "pq", "num_bits": built["num_bits"],
-                                      "num_sub_vectors": built["num_sub_vectors"]}
+        details = _vector_index_details(bytes(index["details"]))
         with native():
             hints = _nanolance._vector_index_runtime_hints(index["details"])
         if hints:
@@ -3988,11 +3983,69 @@ class DatasetOptimizer:
         if unknown:
             raise unsupported(f"optimize_indices options {unknown}")
         names = [index_names] if isinstance(index_names, str) else list(index_names or [])
+        untrained = self._train_untrained(names)
+        if untrained:  # still too few rows: left as recorded, as Lance 15 leaves them
+            names = [n for n in (names or self._index_names()) if n not in untrained]
+            if not names:
+                return
         with native():
             _nanolance._ds_optimize_indices(self._ds.uri, names,
                                             None if num_indices_to_merge is None else int(num_indices_to_merge),
                                             bool(retrain), self._ds._version)
         self._ds._refresh_latest("CreateIndex")
+
+
+    def _index_names(self) -> List[str]:
+        with native():
+            indices = _nanolance._ds_list_indices(self._ds.uri, self._ds._version)
+        return list(dict.fromkeys(i["name"] for i in indices))
+
+    def _train_untrained(self, names: List[str]) -> set:
+        """Lance 15 records a vector index it cannot train yet (``train=False``, or too few vectors for its
+        codebook) as a definition without files; optimize trains it once the table has the rows
+        (create.rs ``should_train_index``), the partition count from its target_partition_size. Trains
+        each such index that now can be; returns the names of those that still cannot."""
+        ds = self._ds
+        with native():
+            indices = _nanolance._ds_list_indices(ds.uri, ds._version)
+        waiting = set()
+        for index in indices:
+            if (names and index["name"] not in names) or not _untrained_vector_index(ds.uri, index):
+                continue
+            details = _vector_index_details(bytes(index["details"]))
+            column = index["fields"][0]
+            compression = details.get("compression", {})
+            minimum = 1 << compression["num_bits"] if compression.get("type") == "pq" else 1
+            quoted = ".".join(f"`{part}`" for part in column.split("."))
+            vectors = ds.count_rows(filter=f"{quoted} IS NOT NULL")
+            if vectors < minimum:
+                waiting.add(index["name"])
+                continue
+            ds.create_index(column, index["type"], name=index["name"], replace=True,
+                            **_definition_options(details))
+        return waiting
+
+
+def _untrained_vector_index(uri: str, index: dict) -> bool:
+    """A vector index segment Lance 15 recorded without training: no fragments and no index file."""
+    return (index["type_url"] == "/lance.index.pb.VectorIndexDetails" and not index["fragment_ids"]
+            and not os.path.exists(os.path.join(uri, "_indices", index["uuid"], "index.idx")))
+
+
+def _definition_options(details: dict) -> dict:
+    """create_index options that rebuild the definition a vector index's details record."""
+    options = {"metric": details["metric_type"].lower()}
+    compression = details.get("compression", {})
+    if compression.get("type") == "pq":
+        options.update(num_sub_vectors=compression["num_sub_vectors"], num_bits=compression["num_bits"])
+    elif compression.get("type") in ("sq", "rq"):
+        options["num_bits"] = compression["num_bits"]
+    if "hnsw" in details:
+        options.update(m=details["hnsw"]["max_connections"], ef_construction=details["hnsw"]["construction_ef"],
+                       max_level=details["hnsw"]["max_level"])
+    if "target_partition_size" in details:
+        options["target_partition_size"] = details["target_partition_size"]
+    return options
 
 
 class IndexSegmentDescription:
@@ -4050,6 +4103,38 @@ class LanceStats:
 
 
 _JSON_TARGET_NAMES = {1: "boolean", 2: "int64", 3: "float64", 4: "utf8", 5: "large_binary"}
+
+_VECTOR_METRICS = {0: "L2", 1: "COSINE", 2: "DOT", 3: "HAMMING"}
+_VECTOR_COMPRESSION = {4: "pq", 5: "sq", 6: "rq"}  # 8, FlatCompression: no compression key
+
+
+def _vector_index_details(raw: bytes) -> dict:
+    """VectorIndexDetails (lance index.proto) as pylance's ``details``: metric_type (1); target_partition_size
+    (2) when set; hnsw (3: max_connections, construction_ef, max_level); compression (4 pq: num_bits,
+    num_sub_vectors; 5 sq: num_bits; 6 rq: num_bits, rotation_type). The runtime hints (9) are added apart.
+    An index Lance 15 recorded without training has these and no files."""
+    from nanolance.lance._transactions import _fields
+
+    out: dict = {"metric_type": "L2"}
+    for number, _, value in _fields(raw):
+        if number == 1:
+            out["metric_type"] = _VECTOR_METRICS.get(value, str(value))
+        elif number == 2 and value:
+            out["target_partition_size"] = value
+        elif number == 3:
+            sub = {n: v for n, _, v in _fields(value)}
+            out["hnsw"] = {"max_connections": sub.get(1, 0), "construction_ef": sub.get(2, 0),
+                           "max_level": sub.get(3, 0)}
+        elif number in _VECTOR_COMPRESSION:
+            sub = {n: v for n, _, v in _fields(value)}
+            kind = _VECTOR_COMPRESSION[number]
+            compression = {"type": kind, "num_bits": sub.get(1, 0)}
+            if kind == "pq":
+                compression["num_sub_vectors"] = sub.get(2, 0)
+            elif kind == "rq":
+                compression["rotation_type"] = "matrix" if sub.get(2, 0) == 1 else "fast"
+            out["compression"] = compression
+    return out
 
 
 def _json_index_details(raw: bytes) -> dict:

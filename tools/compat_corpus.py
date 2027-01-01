@@ -12,7 +12,8 @@ its sorted rows), row count, index names and file format version, as the writing
 reads each dataset to the same digest, modifies a copy (append, delete, update, merge_insert, a new index),
 and the pylance installed in that test job reopens the copy and agrees. A new corpus directory is added for
 each Lance release nanolance catches up with and for each nanolance release (notes/LANCE_CATCHUP_PLAN.md);
-one is never regenerated in place, since it stands for what that writer wrote.
+one is never regenerated in place, since it stands for what that writer wrote. ``--add`` writes only the
+shapes added to SHAPES since, into the directory of the same writer and version.
 """
 
 from __future__ import annotations
@@ -72,32 +73,52 @@ SHAPES = [
         ("optimize.compact_files", (), {"target_rows_per_fragment": N, "defer_index_remap": True})]),
     ("stable_row_ids_indexed", {"enable_stable_row_ids": True}, [
         ("create_scalar_index", ("id", "BTREE")), ("delete", ("id % 10 = 3",))]),
+    # Lance 15 records a vector index it does not train as a definition without files (pylance 12 and
+    # nanolance refuse train=False, so their directories have no such dataset).
+    ("untrained_vector_index", {}, [
+        ("create_index", ("vec", "IVF_PQ"), {"num_partitions": 2, "num_sub_vectors": 2, "train": False})]),
 ]
 
 
-def generate(lance, engine: str, version: str, out: Path) -> Path:
+def write_shape(lance, path: Path, options: dict, steps: list) -> dict:
+    """One shape's dataset at `path`, and its expected facts as the writer reads them back."""
+    lance.write_dataset(table(), str(path), max_rows_per_file=N // 3, **options)
+    for step in steps:
+        method, args, kwargs = (step + ({},))[:3]
+        target_object = lance.dataset(str(path))
+        for part in method.split("."):
+            target_object = getattr(target_object, part)
+        target_object(*args, **kwargs)
+    ds = lance.dataset(str(path))
+    rows = ds.to_table()
+    return {
+        "rows": rows.num_rows, "digest": digest(rows), "indices": index_names(ds),
+        "data_storage_version": getattr(ds, "data_storage_version", None),
+        "stable_row_ids": bool(options.get("enable_stable_row_ids")),
+    }
+
+
+def generate(lance, engine: str, version: str, out: Path, add: bool = False) -> Path:
+    """Every shape into a new directory; with `add`, only the shapes an existing directory of this writer
+    lacks (a shape added to SHAPES later). A shape the writer refuses (NotImplementedError) is left out."""
     target = out / f"{engine}-{version}"
-    if target.exists():
+    if target.exists() and not add:
         sys.exit(f"{target} exists: a corpus directory stands for what its writer wrote, and is never rewritten")
-    target.mkdir(parents=True)
-    expected = {"writer": engine, "version": version, "datasets": {}}
+    target.mkdir(parents=True, exist_ok=add)
+    manifest = target / "expected.json"
+    expected = json.loads(manifest.read_text()) if add and manifest.exists() else \
+        {"writer": engine, "version": version, "datasets": {}}
     for name, options, steps in SHAPES:
         path = target / f"{name}.lance"
-        lance.write_dataset(table(), str(path), max_rows_per_file=N // 3, **options)
-        for step in steps:
-            method, args, kwargs = (step + ({},))[:3]
-            target_object = lance.dataset(str(path))
-            for part in method.split("."):
-                target_object = getattr(target_object, part)
-            target_object(*args, **kwargs)
-        ds = lance.dataset(str(path))
-        rows = ds.to_table()
-        expected["datasets"][name] = {
-            "rows": rows.num_rows, "digest": digest(rows), "indices": index_names(ds),
-            "data_storage_version": getattr(ds, "data_storage_version", None),
-            "stable_row_ids": bool(options.get("enable_stable_row_ids")),
-        }
-    (target / "expected.json").write_text(json.dumps(expected, indent=1, sort_keys=True) + "\n")
+        if name in expected["datasets"] or path.exists():
+            continue
+        try:
+            expected["datasets"][name] = write_shape(lance, path, options, steps)
+        except NotImplementedError:
+            import shutil
+
+            shutil.rmtree(path, ignore_errors=True)
+    manifest.write_text(json.dumps(expected, indent=1, sort_keys=True) + "\n")
     return target
 
 
@@ -105,6 +126,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--engine", choices=["lance", "nanolance"], required=True)
     ap.add_argument("--out", type=Path, required=True)
+    ap.add_argument("--add", action="store_true", help="write only the shapes this writer's directory lacks")
     args = ap.parse_args()
     if args.engine == "lance":
         import lance
@@ -113,7 +135,7 @@ def main() -> None:
         import nanolance
         import nanolance.lance as lance
         engine, version = "nanolance", nanolance.__version__
-    print(generate(lance, engine, version, args.out))
+    print(generate(lance, engine, version, args.out, add=args.add))
 
 
 if __name__ == "__main__":

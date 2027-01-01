@@ -45,6 +45,15 @@
    "rows": 540,
    "stable_row_ids": true
   },
+  "untrained_vector_index": {
+   "data_storage_version": "2.2",
+   "digest": "dbbc44942cc7d255b9f8ee0499532f1032c4d5331a3a48bbf72fb570a8ddf541",
+   "indices": [
+    "vec_idx"
+   ],
+   "rows": 600,
+   "stable_row_ids": false
+  },
   "vector_index": {
    "data_storage_version": "2.2",
    "digest": "dbbc44942cc7d255b9f8ee0499532f1032c4d5331a3a48bbf72fb570a8ddf541",
