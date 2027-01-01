@@ -14,6 +14,7 @@
 //             (distance, row id).
 
 #include "nanolance/base_paths.hpp"
+#include "nanolance/compat.hpp"
 #include "nanolance/vector_search.hpp"
 #include "index/vector/rabitq_build.hpp"
 #include "nanolance/work_stats.hpp"
@@ -1471,6 +1472,64 @@ void pq_table(const IvfIndex& index, const float* query, std::vector<float>& tab
 }
 
 /// Every row's PQ distance in a partition of `n` rows, as Lance computes it (k_hint: rows kept).
+/// 4-bit PQ as Lance 12 sums it: exact for the first max(200, k) rows and the last n % 16, the rest from a
+/// u8-quantized table, summed with saturation, then mapped back.
+void pq4_distances_lance12(const IvfIndex& index, const std::vector<float>& table, const std::vector<std::uint8_t>& codes,
+                           std::size_t n, std::size_t k_hint, std::vector<float>& d) {
+    const auto exact = [&](std::size_t from, std::size_t to) {
+        for (std::size_t j = 0; j < index.code_bytes; ++j) {
+            const float* lo = table.data() + 2U * j * 16U;
+            const float* hi = table.data() + (2U * j + 1U) * 16U;
+            const std::uint8_t* c = codes.data() + j * n;
+            for (std::size_t r = from; r < to; ++r) {
+                d[r] += lo[c[r] & 0x0FU];
+                d[r] += hi[c[r] >> 4U];
+            }
+        }
+    };
+    const std::size_t flat_num = std::min(std::max<std::size_t>(200U, k_hint), n);
+    exact(0, flat_num);
+    const float qmax = *std::max_element(d.begin(), d.begin() + static_cast<std::ptrdiff_t>(flat_num),
+                                         [](float a, float b) { return a < b || (std::isnan(b) && !std::isnan(a)); });
+    const float qmin = *std::min_element(table.begin(), table.end());
+    const float factor = 255.0F / (qmax - qmin);
+    std::vector<std::uint8_t> quantized(table.size());
+    for (std::size_t i = 0; i < table.size(); ++i) {
+        const float v = std::round((table[i] - qmin) * factor);
+        quantized[i] = !(v > 0.0F) ? 0 : (v >= 255.0F ? 255 : static_cast<std::uint8_t>(v));
+    }
+    const std::size_t remainder = n % 16U;
+    const std::size_t full = n - remainder;
+    const float range = (qmax - qmin) / 255.0F;
+    for (std::size_t r = flat_num; r < full; ++r) {
+        unsigned sum = 0;
+        for (std::size_t j = 0; j < index.code_bytes; ++j) {
+            const std::uint8_t c = codes[j * n + r];
+            sum = std::min(255U, sum + quantized[2U * j * 16U + (c & 0x0FU)]);
+            sum = std::min(255U, sum + quantized[(2U * j + 1U) * 16U + (c >> 4U)]);
+        }
+        d[r] = static_cast<float>(sum) * range + qmin;
+    }
+    if (remainder != 0U) {
+        exact(std::max(full, flat_num), n);
+    }
+}
+
+/// 4-bit PQ as Lance 15 sums it (lance-linalg dist_table.rs f32_row_sum): every row exactly, each column's
+/// two entries added first, from -0.0, so the sums are bit-identical to Lance's.
+void pq4_distances_lance15(const IvfIndex& index, const std::vector<float>& table, const std::vector<std::uint8_t>& codes,
+                           std::size_t n, std::vector<float>& d) {
+    std::fill(d.begin(), d.end(), -0.0F);
+    for (std::size_t j = 0; j < index.code_bytes; ++j) {
+        const float* lo = table.data() + 2U * j * 16U;
+        const float* hi = table.data() + (2U * j + 1U) * 16U;
+        const std::uint8_t* c = codes.data() + j * n;
+        for (std::size_t r = 0; r < n; ++r) {
+            d[r] += lo[c[r] & 0x0FU] + hi[c[r] >> 4U];
+        }
+    }
+}
+
 void pq_distances(const IvfIndex& index, const std::vector<float>& table, const std::vector<std::uint8_t>& codes,
                   std::size_t n, std::size_t k_hint, std::vector<float>& d) {
     d.assign(n, 0.0F);
@@ -1485,46 +1544,10 @@ void pq_distances(const IvfIndex& index, const std::vector<float>& table, const 
                 d[r] += t[c[r]];
             }
         }
+    } else if (lance_compat() == LanceCompat::Lance15) {
+        pq4_distances_lance15(index, table, codes, n, d);
     } else {
-        // 4 bits: exact sums for the first max(200, k) rows and the last n % 16; the rest from a
-        // u8-quantized table, summed with saturation, then mapped back.
-        const auto exact = [&](std::size_t from, std::size_t to) {
-            for (std::size_t j = 0; j < index.code_bytes; ++j) {
-                const float* lo = table.data() + 2U * j * 16U;
-                const float* hi = table.data() + (2U * j + 1U) * 16U;
-                const std::uint8_t* c = codes.data() + j * n;
-                for (std::size_t r = from; r < to; ++r) {
-                    d[r] += lo[c[r] & 0x0FU];
-                    d[r] += hi[c[r] >> 4U];
-                }
-            }
-        };
-        const std::size_t flat_num = std::min(std::max<std::size_t>(200U, k_hint), n);
-        exact(0, flat_num);
-        const float qmax = *std::max_element(d.begin(), d.begin() + static_cast<std::ptrdiff_t>(flat_num),
-                                             [](float a, float b) { return a < b || (std::isnan(b) && !std::isnan(a)); });
-        const float qmin = *std::min_element(table.begin(), table.end());
-        const float factor = 255.0F / (qmax - qmin);
-        std::vector<std::uint8_t> quantized(table.size());
-        for (std::size_t i = 0; i < table.size(); ++i) {
-            const float v = std::round((table[i] - qmin) * factor);
-            quantized[i] = !(v > 0.0F) ? 0 : (v >= 255.0F ? 255 : static_cast<std::uint8_t>(v));
-        }
-        const std::size_t remainder = n % 16U;
-        const std::size_t full = n - remainder;
-        const float range = (qmax - qmin) / 255.0F;
-        for (std::size_t r = flat_num; r < full; ++r) {
-            unsigned sum = 0;
-            for (std::size_t j = 0; j < index.code_bytes; ++j) {
-                const std::uint8_t c = codes[j * n + r];
-                sum = std::min(255U, sum + quantized[2U * j * 16U + (c & 0x0FU)]);
-                sum = std::min(255U, sum + quantized[(2U * j + 1U) * 16U + (c >> 4U)]);
-            }
-            d[r] = static_cast<float>(sum) * range + qmin;
-        }
-        if (remainder != 0U) {
-            exact(std::max(full, flat_num), n);
-        }
+        pq4_distances_lance12(index, table, codes, n, k_hint, d);
     }
     if (index.metric == VectorMetric::Dot) {
         const float diff = static_cast<float>(index.m) - 1.0F;
