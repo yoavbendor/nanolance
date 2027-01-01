@@ -409,3 +409,33 @@ def test_use_index_is_recorded_and_the_merge_is_the_same(tmp_path):
     assert "use_index=False" in builder.explain_plan(verbose=True)
     assert builder.execute(pa.table({"id": [2], "x": [5]}))["num_updated_rows"] == 1
     assert lance.dataset(tmp_path / "d").to_table().to_pylist() == [{"id": 1, "x": 0}, {"id": 2, "x": 5}]
+
+
+# ------------------------------------------------------------------- integer keys: the value prefilter
+# A merge on one integer-valued key column tests each dataset row's value before it builds the key string. It
+# must never pass over a row a source key matches, whatever the integer type.
+
+INTEGER_KEYS = [
+    ("int8", pa.array([-128, -1, 0, 127], pa.int8())),
+    ("uint8", pa.array([0, 1, 200, 255], pa.uint8())),
+    ("int32", pa.array([-(2 ** 31), -5, 5, 2 ** 31 - 1], pa.int32())),
+    ("uint64", pa.array([0, 2 ** 63 - 1, 2 ** 63, 2 ** 64 - 1], pa.uint64())),
+    ("int64", pa.array([-(2 ** 63), -1, 1, 2 ** 63 - 1], pa.int64())),
+    ("timestamp", pa.array([0, 1, 1_700_000_000_000_000, -5], pa.timestamp("us"))),
+    ("date32", pa.array([0, 1, 19_000, -3], pa.date32())),
+]
+
+
+@pytest.mark.parametrize("name,keys", INTEGER_KEYS, ids=[k for k, _ in INTEGER_KEYS])
+def test_an_integer_key_merge_matches_every_key_of_its_type(tmp_path, name, keys):
+    lance.write_dataset(pa.table({"k": keys, "v": [0, 0, 0, 0]}), tmp_path / "d", max_rows_per_file=2)
+    # the source updates keys 0, 2 and 3 (two batches) and inserts a null key, which matches nothing
+    source = pa.Table.from_batches([
+        pa.record_batch({"k": keys.take([3]), "v": [3]}),
+        pa.record_batch({"k": pa.concat_arrays([keys.take([0, 2]), pa.nulls(1, keys.type)]), "v": [1, 2, 9]}),
+    ])
+    out = (lance.dataset(tmp_path / "d").merge_insert("k").when_matched_update_all().when_not_matched_insert_all()
+           .execute(source))
+    assert (out["num_updated_rows"], out["num_inserted_rows"]) == (3, 1)
+    got = {r["k"]: r["v"] for r in lance.dataset(tmp_path / "d").to_table().to_pylist() if r["k"] is not None}
+    assert got == dict(zip(keys.to_pylist(), [1, 0, 2, 3]))

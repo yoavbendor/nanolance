@@ -657,6 +657,62 @@ void append_key_value(const ArrowArrayView* v, int64_t at, std::string& key) {
 
 /// A row's key over `columns` of a viewed batch, as bytes that compare equal exactly when the values
 /// are equal (append_key_value). False when a key value is null (a null inside a list or struct is a value).
+/// A key of one integer-valued column (the integer types, and dates, times, timestamps, durations by their
+/// storage): its value can
+/// be tested against the source's before the key string is built.
+bool integer_key(const ArrowArrayView& batch, const std::vector<int64_t>& columns) {
+    if (columns.size() != 1U) {
+        return false;
+    }
+    static constexpr std::array<ArrowType, 8> kIntegers = {
+        NANOARROW_TYPE_INT8,  NANOARROW_TYPE_UINT8,  NANOARROW_TYPE_INT16, NANOARROW_TYPE_UINT16,
+        NANOARROW_TYPE_INT32, NANOARROW_TYPE_UINT32, NANOARROW_TYPE_INT64, NANOARROW_TYPE_UINT64};
+    const ArrowType type = batch.children[columns[0]]->storage_type;  // a date or timestamp's is its integer
+    return std::find(kIntegers.begin(), kIntegers.end(), type) != kIntegers.end();
+}
+
+/// A set of integers for the test "could this dataset row's key be a source key": open addressing, a lookup a
+/// multiply and a probe or two. It may say yes to a value no source row has under the same type (an int64 and a
+/// uint64 of equal bits); the key string decides then. It never says no to a source key.
+class IntKeyFilter {
+public:
+    void build(const std::vector<std::int64_t>& values) {
+        std::size_t capacity = 16;
+        while (capacity < values.size() * 2U) {
+            capacity *= 2U;
+        }
+        mask_ = capacity - 1U;
+        slots_.assign(capacity, 0);
+        used_.assign(capacity, 0U);
+        for (const auto v : values) {
+            std::size_t at = slot(v);
+            while (used_[at] != 0U && slots_[at] != v) {
+                at = (at + 1U) & mask_;
+            }
+            slots_[at] = v;
+            used_[at] = 1U;
+        }
+    }
+    bool may_contain(std::int64_t v) const {
+        for (std::size_t at = slot(v);; at = (at + 1U) & mask_) {
+            if (used_[at] == 0U) {
+                return false;
+            }
+            if (slots_[at] == v) {
+                return true;
+            }
+        }
+    }
+
+private:
+    std::size_t slot(std::int64_t v) const {
+        return static_cast<std::size_t>((static_cast<std::uint64_t>(v) * 0x9E3779B97F4A7C15ULL) >> 20U) & mask_;
+    }
+    std::vector<std::int64_t> slots_;
+    std::vector<std::uint8_t> used_;
+    std::size_t mask_ = 0;
+};
+
 bool key_of(const ArrowArrayView& batch, const std::vector<int64_t>& columns, int64_t row, std::string& key) {
     key.clear();
     for (const auto c : columns) {
@@ -1442,18 +1498,46 @@ private:
     /// a large dataset then holds a few keys, not one heap string per dataset row.
     bool collect_source_key_set() {
         std::string key;
+        std::vector<std::int64_t> integers;
+        std::size_t rows = 0;
+        for (const auto& batch : source_batches_) {
+            rows += static_cast<std::size_t>(batch->array.length);
+        }
+        source_key_set_.reserve(rows);
+        target_.reserve(rows);
         for (const auto& batch : source_batches_) {
             BatchView view;
             if (!view.set(source_schema_.s, batch->array, error_)) {
                 return false;
             }
+            const bool integer = integer_key(view.view, source_keys_);
+            source_integer_keys_ = integer;
             for (int64_t i = 0; i < batch->array.length; ++i) {
                 if (key_of(view.view, source_keys_, i, key)) {
                     source_key_set_.insert(key);
+                    if (integer) {
+                        integers.push_back(ArrowArrayViewGetIntUnsafe(view.view.children[source_keys_[0]],
+                                                                      i + view.view.offset));
+                    }
                 }
             }
         }
+        if (source_integer_keys_) {
+            source_key_filter_.build(integers);
+        }
         return true;
+    }
+
+    /// Whether dataset row `i` of `view` may have a source row's key (false: it surely has not). With one integer
+    /// key column on both sides, a test of its value; otherwise true, and the key string decides.
+    bool may_match(const ArrowArrayView& view, const std::vector<int64_t>& keys, bool integer, int64_t i) const {
+        if (!integer) {
+            return true;
+        }
+        const ArrowArrayView* column = view.children[keys[0]];
+        const int64_t at = i + view.offset;
+        return !ArrowArrayViewIsNull(column, at) &&
+               source_key_filter_.may_contain(ArrowArrayViewGetIntUnsafe(column, at));
     }
 
     /// The row addresses of the dataset rows whose key a source row has (every lookup in target_ is by a source
@@ -1474,6 +1558,7 @@ private:
             keys.push_back(child_index(schema.s, k));
         }
         std::string key;
+        std::uint64_t encoded = 0;
         for (const auto& b : batches.v) {
             BatchView view;
             if (!view.set(schema.s, b, error_)) {
@@ -1484,13 +1569,19 @@ private:
             if (spec_.when_not_matched_by_source_delete) {
                 all_targets_.insert(all_targets_.end(), values, values + b.length);
             }
+            const bool integer = source_integer_keys_ && integer_key(view.view, keys);
             for (int64_t i = 0; i < b.length; ++i) {
+                if (!may_match(view.view, keys, integer, i)) {
+                    continue;
+                }
+                ++encoded;
                 if (key_of(view.view, keys, i, key) && source_key_set_.count(key) != 0U) {
                     target_[key].push_back(values[i]);
                     work_stats::add(work_stats::counters().merge_keys_held, 1U);
                 }
             }
         }
+        work_stats::add(work_stats::counters().merge_keys_encoded, encoded);
         return true;
     }
 
@@ -1550,7 +1641,9 @@ private:
         const std::size_t first = only.value_or(0);
         const std::size_t last = only ? *only + 1 : addresses.size();
         for (std::size_t r = first; r < last; ++r) {
-            matched_.insert(addresses[r]);
+            if (spec_.when_not_matched_by_source_delete) {
+                matched_.insert(addresses[r]);
+            }
             if (!apply_match(view, sb, i, r, addresses[r], keep, extra)) {
                 return false;
             }
@@ -1778,11 +1871,13 @@ private:
     std::vector<std::shared_ptr<SharedBatch>> source_batches_;
     std::vector<int64_t> source_keys_;
     std::unordered_set<std::string> source_key_set_;                       // every source row's key
+    bool source_integer_keys_ = false;  // one integer-valued key column: source_key_filter_ holds its values
+    IntKeyFilter source_key_filter_;
     std::unordered_map<std::string, std::vector<std::uint64_t>> target_;  // source key -> its dataset rows' addresses
     std::vector<std::uint64_t> all_targets_;
     // UPDATE_IF: per round (the r-th dataset row of a key), per source row, whether the pair meets the condition
     std::vector<std::vector<std::vector<std::uint8_t>>> passes_;
-    std::set<std::uint64_t> matched_;
+    std::unordered_set<std::uint64_t> matched_;  // dataset rows a source row matched (kept for a delete by source)
     std::unordered_set<std::uint64_t> applied_;  // dataset rows a source row updated or deleted
     std::map<std::uint64_t, std::vector<std::uint32_t>> deletions_;
     StagedFiles staged_;

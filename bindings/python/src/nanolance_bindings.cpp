@@ -1260,6 +1260,7 @@ NB_MODULE(_nanolance, m) {
         d["dictionary_blocks_decoded"] = w.dictionary_blocks_decoded;
         d["dictionary_cache_hits"] = w.dictionary_cache_hits;
         d["merge_keys_held"] = w.merge_keys_held;
+        d["merge_keys_encoded"] = w.merge_keys_encoded;
         return d;
     }, "Counters of the work done since the last reset (tests and diagnostics; not a stable API).");
     m.def("_reset_work_stats", [] { nano_lance_reset_work_stats(); });

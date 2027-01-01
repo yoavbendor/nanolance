@@ -37,6 +37,7 @@ struct Counters {
     std::atomic<std::uint64_t> dictionary_blocks_decoded{0};  // dictionary blocks decompressed and parsed
     std::atomic<std::uint64_t> dictionary_cache_hits{0};      // dictionary blocks served from the decoded-block cache
     std::atomic<std::uint64_t> merge_keys_held{0};  // dataset rows a merge_insert kept by key (those a source key matches)
+    std::atomic<std::uint64_t> merge_keys_encoded{0};  // dataset rows whose key a merge_insert encoded to compare
 };
 
 inline Counters& counters() {
@@ -60,7 +61,8 @@ inline void reset() {
                     &c.fragment_reads, &c.parallel_column_writes, &c.write_buffered_bytes, &c.buffer_pool_hits,
                     &c.buffer_pool_misses, &c.take_cache_hits, &c.indexed_fragments, &c.index_evaluations,
                     &c.dict_rows_expanded, &c.index_page_cache_hits, &c.index_page_cache_misses,
-                    &c.dictionary_blocks_decoded, &c.dictionary_cache_hits, &c.merge_keys_held}) {
+                    &c.dictionary_blocks_decoded, &c.dictionary_cache_hits, &c.merge_keys_held,
+                    &c.merge_keys_encoded}) {
         x->store(0, std::memory_order_relaxed);
     }
 }

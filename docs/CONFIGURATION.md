@@ -39,6 +39,7 @@ in [include/nanolance/work_stats.hpp](https://github.com/yoavbendor/nanolance/bl
 | `dictionary_blocks_decoded` | Dictionary blocks decompressed and parsed (not served from `NANOLANCE_DICT_CACHE_MB`). |
 | `dictionary_cache_hits` | Dictionary blocks served from the decoded-block cache. |
 | `merge_keys_held` | Dataset rows a merge_insert kept by key: only those whose key a source row has. |
+| `merge_keys_encoded` | Dataset rows whose key a merge_insert encoded to compare: with one integer key column, only those whose value a source row may have. |
 | `index_page_cache_misses` | BTREE index windows read from the index file. |
 | `take_cache_hits` | `take` columns served from a decoded copy (`NANOLANCE_TAKE_CACHE_MB`). |
 | `dict_rows_expanded` | Rows a dictionary page copied its values out for. |

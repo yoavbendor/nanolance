@@ -684,3 +684,19 @@ def test_a_scan_read_batch_by_batch_decodes_only_what_was_asked_for(tmp_path, pa
     assert batch.to_pydict() == {"id": list(range(1000)), "v": [float(i) for i in range(1000)]}
     assert stats["fragment_reads"] <= 2, stats  # measured 1 (the old code: 4)
     assert stats["data_bytes_read"] < 2_000_000, stats  # measured 979 KB of 4.0 MB
+
+
+def test_a_merge_on_an_integer_key_encodes_only_the_rows_a_source_key_may_match(tmp_path):
+    # A merge built a key string for every dataset row to compare it with the source's (a 100k-row upsert into
+    # 2M rows spent 75% of its 315 ms there). With one integer key column, a dataset row whose value no source
+    # row has is passed over before its key is built.
+    n = 200_000
+    nl.write_dataset(pa.table({"id": np.arange(n), "a": np.arange(n)}), tmp_path / "d", max_rows_per_file=50_000)
+    source = pa.table({"id": [5, 7, 7_777, n + 1], "a": [-1, -2, -3, -4]})
+    nanolance._reset_work_stats()
+    out = (nl.dataset(tmp_path / "d").merge_insert("id").when_matched_update_all().when_not_matched_insert_all()
+           .execute(source))
+    assert (out["num_updated_rows"], out["num_inserted_rows"]) == (3, 1)
+    stats = nanolance._work_stats()
+    assert stats["merge_keys_encoded"] <= 100, stats  # measured 3 (the old code: 200,000)
+    assert stats["merge_keys_held"] == 3

@@ -32,6 +32,11 @@ Breaking changes to the public interface, newest first.
   C++: `MergeInsertSpec::conflict_retries`, `retry_timeout`, `deadline`, and `MergeInsertStats::attempts`.
   `use_index` is recorded and shown by `explain_plan(verbose=True)`: nanolance's merge reads no index, so
   it is the full scan `use_index(False)` asks for either way.
+- **Large upserts on an integer key are about 3x faster.** A merge built a key string for every dataset row
+  to compare it with the source's; with one integer-valued key column it now tests the value first and builds
+  the string only for the rows a source key may match. A 100k-row upsert into 2M rows: 315 ms to 95 ms (full
+  schema; pylance 69 ms), 358 ms to 155 ms (partial schema; pylance 226 ms); a 3-row one: 49 ms to 19 ms.
+  New work counter `merge_keys_encoded` (`work_stats.hpp`, `NanoLanceWorkStats`, `_work_stats()`).
 - **`to_batches` / `to_reader` stream a plain scan**, in `nanolance.lance` (dataset and scanner) and in
   `nanolance.lancedb` queries (sync `to_batches`, async `to_batches` and `output_schema`): batches are decoded
   as they are read, not after the whole result. A search, an ordering, a row-id filter, computed columns,
