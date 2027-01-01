@@ -185,11 +185,18 @@ def committed(uri: str, *, read_version: int, committed_version: int, operation:
             ("detached", "true" if detached else "false"), ("operation", _q(operation))))
 
 
-def file_audit(mode: str, kind: str, path: str) -> None:
-    """A file of the dataset was created: ``kind`` is data, manifest or deletion."""
+def file_audit(mode: str, kind: str, path: str, size_bytes: Optional[int] = None,
+               version: Optional[int] = None) -> None:
+    """A file of the dataset was created: ``kind`` is data, manifest or deletion. Lance 15 adds a
+    manifest's size and version, which are logged under the lance15 profile."""
     if enabled(FILE_AUDIT):
-        emit(FILE_AUDIT, "info", _fields(("target", _q("lance::file_audit")), ("mode", _q(mode)),
-                                         ("type", _q(kind)), ("path", _q(path))))
+        pairs = [("target", _q("lance::file_audit")), ("mode", _q(mode)), ("type", _q(kind)), ("path", _q(path))]
+        if size_bytes is not None and version is not None:
+            from nanolance import _nanolance
+
+            if _nanolance.get_compat() == "lance15":
+                pairs += [("size_bytes", str(size_bytes)), ("version", str(version))]
+        emit(FILE_AUDIT, "info", _fields(*pairs))
 
 
 def debug(target: str, message: str) -> None:
@@ -219,7 +226,12 @@ def new_versions(uri: str, dataset_path: str, before: int, after: int, operation
     transaction's read version defaults to ``before``."""
     if after <= before or not enabled(DATASET_EVENTS):
         return
-    file_audit("create", "manifest", manifest_name(dataset_path, after))
+    name = manifest_name(dataset_path, after)
+    try:
+        size = os.path.getsize(os.path.join(dataset_path, "_versions", name))
+    except OSError:  # an object store: no local file to measure
+        size = None
+    file_audit("create", "manifest", name, size, after)
     committed(uri, read_version=before if read_version is None else read_version,
               committed_version=after, operation=operation)
 

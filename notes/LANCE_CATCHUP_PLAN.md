@@ -50,7 +50,7 @@ The fix is small and contained in nanolance:
 
 | cause | tests | kind |
 |---|---|---|
-| Vector search answers differ from pylance's (IVF_RQ, multivector, HNSW, float16, IVF_PQ) | ~80 | **investigate**. Lance changed the search itself (adaptive probing, recall calibration, RQ kernels, index v4 in the row-address domain). Some of it may be nanolance misreading pylance-15-built indexes. |
+| Vector search answers differ from pylance's (IVF_RQ, multivector, HNSW, float16, IVF_PQ) | ~80 | **investigate**. Done behind the lance15 profile: the probe budget, HNSW's beam (ef >= 256), IVF_RQ's dot estimator (`test_ivf_rq.py` passes under pylance 15). Lance changed the search itself (adaptive probing, recall calibration, RQ kernels, index v4 in the row-address domain). Some of it may be nanolance misreading pylance-15-built indexes. |
 | The manifest field-23 panic above | 21 | **bug in nanolance** (Phase 0) |
 | Test oracle uses pylance-12 API that 15 removed (`VectorIndexReader`, `serialize_row_addrs`, `lance.dataset.Index`) | ~35 | test harness |
 | Feature-flag tests expect pylance to refuse bits that pylance 15 now supports | 19 | test harness |
@@ -82,7 +82,7 @@ The fix is small and contained in nanolance:
 | ZoneMap v1 statistics and write seeds (1<<16) | 15 | read v1 ✅ (write seeds not yet) |
 | Tagged fragment-reuse history (FRI v1+) | 13–15 | write the version pylance 15 accepts |
 | Vector index v4 (`_rowaddr`), v5 (IVF_RQ with PCA), IVF_HNSW_RQ | 14–16 | read v4; v5 and HNSW_RQ later |
-| JSON index `target_data_type` | 14 | read and write |
+| JSON index `target_data_type` | 14 | ✅ read; kept by `optimize_indices`; written under the lance15 profile; array/object paths refused under it |
 | Transaction V2 (action based) | 15 (wire format) | decode, so conflict checks against concurrent Lance 15/16 writers stay right |
 | **File format 2.3 stabilised** (#12246): planar layout; MonotonicDelta, Range, AxisDelta, ALP, Pcodec, IntegerBitpacking, 128-bit bitpacking; decimal32/64 | 16 rc | today nanolance reads only 2.3's sparse layout. Lance 15 still writes 2.2 by default; 16's default is **not stated** in the notes. |
 | Compaction index remap default is now "compact" | 16 | conflict and remap rules |

@@ -23,7 +23,7 @@ import pytest
 
 import nanolance.lance as nl
 from nanolance.lance.indices import IndicesBuilder, IvfModel, PqModel
-from tests.support import require_pylance
+from tests.support import pylance_name, require_pylance
 
 pytestmark = pytest.mark.filterwarnings("ignore:The 'list_indices' method is deprecated")
 
@@ -89,7 +89,7 @@ def _fts(ds, query) -> dict:
 
 def _pylance_index(lance, index):
     """A nanolance ``Index`` as pylance's own dataclass."""
-    from lance.dataset import Index, IndexFile
+    Index, IndexFile = pylance_name(lance, "Index"), pylance_name(lance, "IndexFile")
 
     return Index(uuid=index.uuid, name=index.name, fields=list(index.fields),
                  dataset_version=index.dataset_version, fragment_ids=set(index.fragment_ids),

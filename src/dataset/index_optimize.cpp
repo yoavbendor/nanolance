@@ -358,11 +358,16 @@ struct OptimizeOne {
         if (ends_with(last.details_type_url, "JsonIndexDetails")) {
             // The new segment's values are extracted at the path, from the rows of every fragment it covers.
             std::string path;
-            if (!index_location::json_index_path(last.details_value, path)) {
+            // A recorded target type (Lance 15) is the new segment's too: its values are decoded to it, not
+            // inferred from the rows it covers, and the type and target_index_version are recorded again.
+            if (!index_location::json_index_path(last.details_value, path) ||
+                !index_location::json_index_target(last.details_value, o.json_target_data_type,
+                                                   o.json_target_index_version)) {
                 error = "index '" + last.name + "': malformed JsonIndexDetails";
                 return false;
             }
             o.json_path = path;
+            o.json_record_type = false;  // details that record no type are rebuilt as they were
         }
         const ScalarIndexType type = kind == Kind::BTree    ? ScalarIndexType::BTree
                                      : kind == Kind::Bitmap ? ScalarIndexType::Bitmap

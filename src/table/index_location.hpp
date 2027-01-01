@@ -9,6 +9,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -19,6 +20,11 @@ const pb::Field* find_field(const pb::Manifest& manifest, const std::string& pat
 
 /// The path of a JsonIndexDetails (its field 1; empty when absent). False on a malformed message.
 bool json_index_path(const std::vector<std::uint8_t>& details, std::string& path);
+
+/// The target type a JsonIndexDetails records (its field 3, Lance 15's JsonTargetDataType; 0 when absent) and
+/// its target_index_version (field 4), when recorded. False on a malformed message.
+bool json_index_target(const std::vector<std::uint8_t>& details, std::uint32_t& type,
+                       std::optional<std::uint32_t>& version);
 
 /// Creates the directory `dir` an index's files go in (its parents included). Nothing on an object store,
 /// which has no directories (io::is_object_store_output).

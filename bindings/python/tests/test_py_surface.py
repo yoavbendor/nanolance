@@ -20,6 +20,8 @@ from unittest import mock
 
 import pytest
 
+import nanolance
+
 from tests.support import require_pylance
 
 ENGINES = ("pylance", "nanolance")
@@ -53,6 +55,8 @@ def _run(engine: str, code: str, *args: str, env: dict | None = None) -> subproc
     run_env = {"PATH": os.environ.get("PATH", "")}
     if engine == "nanolance":
         run_env["PYTHONPATH"] = str(NANOLANCE_PATH)
+    if engine == "nanolance":  # the profile conftest chose for the installed pylance
+        run_env["NANOLANCE_COMPAT"] = nanolance.get_compat()
     run_env.update(env or {})
     result = subprocess.run([sys.executable, "-c", PRELUDE[engine] + code, *args],
                             capture_output=True, env=run_env, timeout=300)
@@ -70,6 +74,7 @@ def _events(text: bytes | str, *targets: str) -> list:
         if match and match.group(3) in targets:
             body = re.sub(r'uri="[^"]*"', 'uri="U"', match.group(4))
             body = re.sub(r'path="[^"]*"', 'path="P"', body)
+            body = re.sub(r"size_bytes=\d+", "size_bytes=N", body)  # the two engines' manifests differ in size
             out.append(f"{match.group(2)} {match.group(3)} {body}")
     return out
 

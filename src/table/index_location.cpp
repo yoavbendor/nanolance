@@ -103,4 +103,20 @@ bool json_index_path(const std::vector<std::uint8_t>& details, std::string& path
     return reader.ok();
 }
 
+bool json_index_target(const std::vector<std::uint8_t>& details, std::uint32_t& type,
+                       std::optional<std::uint32_t>& version) {
+    type = 0;
+    version.reset();
+    proto_wire::Reader reader(details.data(), details.size());
+    proto_wire::Field f;
+    while (reader.next(f)) {
+        if (f.number == 3U && f.wire == 0U) {
+            type = static_cast<std::uint32_t>(f.value);
+        } else if (f.number == 4U && f.wire == 0U) {
+            version = static_cast<std::uint32_t>(f.value);
+        }
+    }
+    return reader.ok();
+}
+
 }  // namespace nano_lance::index_location

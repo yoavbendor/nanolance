@@ -1485,7 +1485,8 @@ class LanceDataset(pa.dataset.Dataset):
                 raise ValueError(f"a JSON index needs the parameter {key}")
         target = str(config["target_index_type"])
         if target.lower() == "json":
-            raise ValueError("Invalid user input: A JSON index can only be created on a Binary or LargeBinary field.")
+            fields = "JSON, Binary or LargeBinary" if _nanolance.get_compat() == "lance15" else "Binary or LargeBinary"
+            raise ValueError(f"Invalid user input: A JSON index can only be created on a {fields} field.")
         if target.lower() in self._JSON_REFUSED_TARGETS:
             raise NotSupportedError(f"target_index_type '{target}' is not supported yet (supported: btree)")
         if target.lower() != "btree":
@@ -4043,9 +4044,14 @@ class LanceStats:
         return DataStatistics(fields=[FieldStatistics(id=i, bytes_on_disk=b) for i, b in stats])
 
 
+_JSON_TARGET_NAMES = {1: "boolean", 2: "int64", 3: "float64", 4: "utf8", 5: "large_binary"}
+
+
 def _json_index_details(raw: bytes) -> dict:
     """JsonIndexDetails (lance index.proto): the path (field 1); the target's details (field 2, an Any), which
-    a BTREE target leaves empty."""
+    a BTREE target leaves empty; the recorded target type (field 3, Lance 15), which pylance 15 shows as
+    ``target_data_type`` and pylance 12 does not know -- so it is shown under the lance15 profile; and the
+    target_index_version (field 4), which neither shows."""
     def varint(i: int) -> Tuple[int, int]:
         value, shift = 0, 0
         while True:
@@ -4056,16 +4062,23 @@ def _json_index_details(raw: bytes) -> dict:
             if byte < 0x80:
                 return value, i
 
-    fields: Dict[int, bytes] = {}
+    fields: Dict[int, Any] = {}
     i = 0
     while i < len(raw):
         key, i = varint(i)
-        if key & 7 != 2:
+        if key & 7 == 0:
+            fields[key >> 3], i = varint(i)
+        elif key & 7 == 2:
+            size, i = varint(i)
+            fields[key >> 3] = raw[i:i + size]
+            i += size
+        else:
             raise ValueError("JsonIndexDetails: unexpected protobuf field")
-        size, i = varint(i)
-        fields[key >> 3] = raw[i:i + size]
-        i += size
-    return {"path": fields.get(1, b"").decode("utf-8"), "target_details": {}}
+    out = {"path": fields.get(1, b"").decode("utf-8"), "target_details": {}}
+    recorded = fields.get(3, 0)
+    if recorded and _nanolance.get_compat() == "lance15" and recorded in _JSON_TARGET_NAMES:
+        out["target_data_type"] = _JSON_TARGET_NAMES[recorded]
+    return out
 
 
 def _index_statistics(ds: "LanceDataset", index_name: str) -> Dict[str, Any]:

@@ -9,6 +9,7 @@
 #include "base/float_text.hpp"
 #include "index/scalar/scalar_segment.hpp"
 #include "index/segment.hpp"
+#include "nanolance/compat.hpp"
 #include "nanolance/base_paths.hpp"
 #include "nanolance/frag_reuse.hpp"
 #include "nanolance/scalar_index.hpp"
@@ -42,6 +43,7 @@
 #include "nanolance/jsonb.hpp"
 
 #include <array>
+#include <optional>
 #include <cctype>
 #include <cmath>
 #include <chrono>
@@ -1382,8 +1384,9 @@ bool json_value_at(const ArrowArrayView* column, std::int64_t row, const std::ve
 }
 
 /// Writes the JsonIndexDetails of a JSON index (lance index.proto): path = 1, target_details = 2, an Any
-/// naming the BTree details (which are empty).
-std::vector<std::uint8_t> json_index_details(const std::string& path) {
+/// naming the BTree details (which are empty); target_data_type = 3 and target_index_version = 4 when set.
+std::vector<std::uint8_t> json_index_details(const std::string& path, std::uint32_t target_type,
+                                             std::optional<std::uint32_t> target_version) {
     const auto put_len = [](std::vector<std::uint8_t>& out, std::uint32_t field, std::string_view bytes) {
         std::uint64_t v = (static_cast<std::uint64_t>(field) << 3U) | 2U;
         const auto varint = [&](std::uint64_t x) {
@@ -1404,16 +1407,77 @@ std::vector<std::uint8_t> json_index_details(const std::string& path) {
         put_len(out, 1, path);
     }
     put_len(out, 2, std::string_view(reinterpret_cast<const char*>(any.data()), any.size()));
+    const auto put_varint = [&](std::uint32_t field, std::uint64_t value) {
+        out.push_back(static_cast<std::uint8_t>(field << 3U));
+        while (value >= 0x80U) {
+            out.push_back(static_cast<std::uint8_t>((value & 0x7FU) | 0x80U));
+            value >>= 7U;
+        }
+        out.push_back(static_cast<std::uint8_t>(value));
+    };
+    if (target_type != 0U) {
+        put_varint(3, target_type);
+    }
+    if (target_version) {
+        put_varint(4, *target_version);
+    }
     return out;
 }
 
-/// The values of a JSON index, one array per scanned batch, typed as Lance types the path: the first
-/// non-null value's type, Int64 values allowed in a Float64 path, Utf8 when every value is null. The
-/// values are checked in row order and the first mismatch is the error, as Lance words it.
+/// Lance 15's JsonTargetDataType of a target, and back (5, large binary, for an array or object path).
+std::uint32_t json_target_enum(JsonTarget t) {
+    switch (t) {
+    case JsonTarget::Boolean: return 1;
+    case JsonTarget::Int64: return 2;
+    case JsonTarget::Float64: return 3;
+    case JsonTarget::String: return 4;
+    case JsonTarget::Binary: return 5;
+    }
+    return 0;
+}
+
+bool json_target_of_enum(std::uint32_t value, std::optional<JsonTarget>& out, std::string& error) {
+    static constexpr std::array<JsonTarget, 5> kTargets{JsonTarget::Boolean, JsonTarget::Int64, JsonTarget::Float64,
+                                                        JsonTarget::String, JsonTarget::Binary};
+    out.reset();
+    if (value == 0U) {
+        return true;
+    }
+    if (value > kTargets.size()) {
+        error = "the JSON index records a target data type this build does not know (" + std::to_string(value) + ")";
+        return false;
+    }
+    out = kTargets[value - 1U];
+    return true;
+}
+
+/// Pass 1 of extract_json_values on one value at `row`: the first decides the type unless it is recorded
+/// (`scalar_only`: an array or object is refused, as Lance 15 refuses it); each must fit the type.
+bool check_json_value(JsonbType actual, const std::string& path, std::int64_t row, bool scalar_only,
+                      std::optional<JsonTarget>& target, std::string& error) {
+    if (!target && scalar_only && (actual == JsonbType::Array || actual == JsonbType::Object)) {
+        error = "Invalid user input: Cannot create a JSON index for JSON path '" + path + "' with JSON type " +
+                jsonb_name(actual) + "; only scalar values are supported";
+        return false;
+    }
+    if (!target) {
+        target = target_of(actual);
+    } else if (!json_compatible(*target, actual)) {
+        error = "Invalid user input: JSON path '" + path + "' expected " + target_name(*target) + ", but batch row " +
+                std::to_string(row) + " has JSON type " + jsonb_name(actual);
+        return false;
+    }
+    return true;
+}
+
+/// The values of a JSON index, one array per scanned batch, typed as Lance types the path: `target` when it is
+/// recorded, else the first non-null value's type (set in `target`), Int64 values allowed in a Float64 path,
+/// Utf8 when every value is null. The values are checked in row order and the first mismatch is the error, as
+/// Lance words it. `scalar_only` (Lance 15, a new index): an array or object is refused, as Lance 15 does.
 bool extract_json_values(const std::vector<ArrowArray>& batches, const std::vector<std::size_t>& path_index,
                          const ArrowSchema& column_type, const std::vector<std::string>& names,
-                         const std::string& path, OwnedSchema& type, std::vector<ArrowArray>& out,
-                         std::string& error) {
+                         const std::string& path, std::optional<JsonTarget>& target, bool scalar_only,
+                         OwnedSchema& type, std::vector<ArrowArray>& out, std::string& error) {
     const auto column_of = [&](const ArrowArray& batch) {
         const ArrowArray* arr = batch.children[0];
         for (const auto c : path_index) {
@@ -1434,8 +1498,7 @@ bool extract_json_values(const std::vector<ArrowArray>& batches, const std::vect
         views.v.push_back(std::move(view));
         return views.v.back().get();
     };
-    // Pass 1: the type, and every value checked.
-    std::optional<JsonTarget> target;
+    // Pass 1: the type (unless recorded), and every value checked.
     for (const auto& batch : batches) {
         const ArrowArray* arr = column_of(batch);
         const ArrowArrayView* view = view_of(arr, column_type);
@@ -1449,14 +1512,7 @@ bool extract_json_values(const std::vector<ArrowArray>& batches, const std::vect
             if (!json_value_at(view, r, names, item, actual, has, error)) {
                 return false;
             }
-            if (!has) {
-                continue;
-            }
-            if (!target) {
-                target = target_of(actual);
-            } else if (!json_compatible(*target, actual)) {
-                error = "Invalid user input: JSON path '" + path + "' expected " + target_name(*target) + ", but batch row " +
-                        std::to_string(r) + " has JSON type " + jsonb_name(actual);
+            if (has && !check_json_value(actual, path, r, scalar_only, target, error)) {
                 return false;
             }
         }
@@ -1574,6 +1630,7 @@ struct ScalarBuild {
 
     // A JSON index: the values at its path, typed as Lance types them.
     bool json = false;
+    std::optional<JsonTarget> json_target;  // recorded, else what the values were decoded to
     OwnedSchema json_type;
     OwnedBatches json_values;
 
@@ -1703,7 +1760,9 @@ bool apply_json_path(ScalarBuild& sb) {
     const bool binary = sb.col_view.storage_type == NANOARROW_TYPE_BINARY ||
                         sb.col_view.storage_type == NANOARROW_TYPE_LARGE_BINARY;
     if (!binary) {
-        sb.error = "Invalid user input: A JSON index can only be created on a Binary or LargeBinary field.";
+        sb.error = lance_compat() == LanceCompat::Lance15
+                       ? "Invalid user input: A JSON index can only be created on a JSON, Binary or LargeBinary field."
+                       : "Invalid user input: A JSON index can only be created on a Binary or LargeBinary field.";
         return false;
     }
     if (sb.col_view.extension_name.data == nullptr ||
@@ -1712,12 +1771,32 @@ bool apply_json_path(ScalarBuild& sb) {
         sb.error = "a JSON index needs a JSON column; '" + sb.column + "' is " + ArrowTypeString(sb.col_view.type);
         return false;
     }
+    if (!json_target_of_enum(sb.options.json_target_data_type, sb.json_target, sb.error)) {
+        return false;
+    }
+    const bool scalar_only = !sb.json_target && lance_compat() == LanceCompat::Lance15;
     if (!extract_json_values(sb.batches.v, sb.path_index, *sb.col_type, json_names, *sb.options.json_path,
-                             sb.json_type, sb.json_values.v, sb.error)) {
+                             sb.json_target, scalar_only, sb.json_type, sb.json_values.v, sb.error)) {
         return false;
     }
     sb.col_type = &sb.json_type.s;
     return true;
+}
+
+/// The details of a JSON index being built: a recorded type and version are kept; a new index records what
+/// its values were decoded to, and target_index_version 0, under the Lance 15 profile (Lance 15 always does;
+/// Lance 12 records neither, and ignores them). A rebuild of details that record none records none.
+std::vector<std::uint8_t> json_details_to_write(const ScalarBuild& sb) {
+    const bool lance15 = lance_compat() == LanceCompat::Lance15 && sb.options.json_record_type;
+    std::uint32_t type = sb.options.json_target_data_type;
+    if (type == 0U && lance15) {  // every value null: Utf8, as the values were built
+        type = json_target_enum(sb.json_target.value_or(JsonTarget::String));
+    }
+    std::optional<std::uint32_t> version = sb.options.json_target_index_version;
+    if (!version && lance15) {
+        version = 0U;
+    }
+    return json_index_details(*sb.options.json_path, type, version);
 }
 
 /// The scanned column's array in batch `batch`: the JSON values, or the column below its struct path.
@@ -1914,7 +1993,7 @@ bool write_by_type(ScalarBuild& sb, const std::filesystem::path& dir) {
         const bool written = write_btree(dir, *sb.key_type, sb.items, sb.sorted, sb.files, sb.error);
         sb.details = sb.json ? "/lance.index.pb.JsonIndexDetails" : "/lance.table.BTreeIndexDetails";
         if (sb.json) {
-            sb.details_value = json_index_details(*sb.options.json_path);
+            sb.details_value = json_details_to_write(sb);
         }
         return written;
     }

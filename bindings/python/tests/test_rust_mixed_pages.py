@@ -41,6 +41,14 @@ def _write_rust(lance_mod, table, path, batch=65_536):
                             data_storage_version="2.2")
 
 
+def _mixes_pages(lance_mod) -> bool:
+    """Whether the installed pylance writes these mixed shapes. pylance 12 does; pylance 15 bit-packs every
+    page of the float column and gives every page of the nullable one its levels. Under 15 the tests still
+    check that nanolance reads what pylance wrote; the shapes themselves are pylance 12's, checked by the
+    main CI job (the files are 16 MB and 2.6 MB each, too large to keep in tests/compat_corpus)."""
+    return int(lance_mod.__version__.split(".")[0]) < 15
+
+
 def _same(path, lance_mod, table):
     got = pa.table(nanolance.read_table(path))
     got.validate(full=True)
@@ -56,7 +64,8 @@ def test_bitpacked_pages_then_a_flat_one(lance_mod, tmp_path):
     path = tmp_path / "f64.lance"
     _write_rust(lance_mod, table, path)
     kinds = {re.search(r"(InlineBitpacking|Flat)\(", e).group(1) for e in _page_encodings(path)}
-    assert kinds == {"InlineBitpacking", "Flat"}, f"pylance no longer mixes page encodings here: {kinds}"
+    if _mixes_pages(lance_mod):
+        assert kinds == {"InlineBitpacking", "Flat"}, f"pylance no longer mixes page encodings here: {kinds}"
     _same(path, lance_mod, table)
     got = pa.table(nanolance.read_table(path, offset=1_950_000, length=30_000))
     assert got.to_pydict() == table.slice(1_950_000, 30_000).to_pydict()
@@ -74,7 +83,8 @@ def test_pages_without_levels_in_a_nullable_column(lance_mod, tmp_path, nulls_wh
     path = tmp_path / f"{nulls_where}.lance"
     _write_rust(lance_mod, table, path)
     layers = [("NullableItem" in e) for e in _page_encodings(path)]
-    assert any(layers) and not all(layers), "expected pages both with and without definition levels"
+    if _mixes_pages(lance_mod):
+        assert any(layers) and not all(layers), "expected pages both with and without definition levels"
     _same(path, lance_mod, table)
     assert pa.table(nanolance.read_table(path)).column("x").null_count == int(mask.sum())
 

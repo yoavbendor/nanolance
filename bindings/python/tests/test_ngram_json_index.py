@@ -340,6 +340,43 @@ JSON_CASES = {
 }
 
 
+# Lance 15 refuses a JSON index over an array or object (Lance 12 indexed its JSONB bytes), and records the
+# type the values were decoded to (JsonIndexDetails.target_data_type), which describe_indices shows.
+# nanolance does both under the lance15 profile, which conftest sets when pylance 15 is installed.
+NOT_SCALAR_IN_LANCE15 = {"array", "object", "dollar_root"}
+TARGET_TYPE = {"int": "int64", "float_with_ints": "float64", "float_then_ints": "float64", "string": "utf8",
+               "bool": "boolean", "all_null": "utf8", "big_unsigned": "float64", "missing_path": "utf8",
+               "dotted_path": "int64", "nested_dotted": "int64", "empty_path_scalar_root": "int64",
+               "dollar_dot": "int64"}
+
+
+def _lance15() -> bool:
+    import nanolance
+    return nanolance.get_compat() == "lance15"
+
+
+def _json_details(path, case):
+    details = {"path": path, "target_details": {}}
+    if _lance15():
+        details["target_data_type"] = TARGET_TYPE[case]
+    return details
+
+
+def _refused_as_pylance(lance, tmp_path, case) -> bool:
+    """Under Lance 15 an array or object path is refused, by both engines with the same message."""
+    if not (_lance15() and case in NOT_SCALAR_IN_LANCE15):
+        return False
+    values, path = JSON_CASES[case]
+    errors = {}
+    for engine in ("pylance", "nanolance"):
+        ds = _module(engine, lance).write_dataset(_json_table(values), _fresh(tmp_path, f"{engine}.lance"))
+        with pytest.raises(ValueError) as caught:
+            ds.create_scalar_index("j", _json_config(engine, path), name="j_idx")
+        errors[engine] = re.sub(r", /\S+\.rs:\d+:\d+$", "", str(caught.value))
+    assert errors["nanolance"] == errors["pylance"]
+    return True
+
+
 def _json_table(values):
     return pa.table({
         "j": pa.array(values, pa.json_()),
@@ -389,6 +426,8 @@ def _build_json_pair(lance, tmp_path, values, path, name="j_idx"):
 
 @pytest.mark.parametrize("case", list(JSON_CASES))
 def test_json_index_pages_equal_pylance(lance, tmp_path, case):
+    if _refused_as_pylance(lance, tmp_path, case):
+        return
     values, path = JSON_CASES[case]
     paths = _build_json_pair(lance, tmp_path, values, path)
     assert _page_rows(paths["nanolance"]) == _page_rows(paths["pylance"])
@@ -397,6 +436,8 @@ def test_json_index_pages_equal_pylance(lance, tmp_path, case):
 
 @pytest.mark.parametrize("case", list(JSON_CASES))
 def test_json_index_describe_and_stats_equal_pylance(lance, tmp_path, case):
+    if _refused_as_pylance(lance, tmp_path, case):
+        return
     values, path = JSON_CASES[case]
     paths = _build_json_pair(lance, tmp_path, values, path)
     seen = {}
@@ -404,7 +445,7 @@ def test_json_index_describe_and_stats_equal_pylance(lance, tmp_path, case):
         ds = _module(engine, lance).dataset(paths[engine])
         (d,) = ds.describe_indices()
         seen[engine] = (d.name, d.type_url, d.index_type, d.details, d.fields, d.field_names, d.num_rows_indexed,
-                        [s.index_version for s in d.segments], d.details == {"path": path, "target_details": {}})
+                        [s.index_version for s in d.segments], d.details == _json_details(path, case))
         stats = ds.stats.index_stats("j_idx")
         seen[engine] += (stats["index_type"], stats["indices"], stats["segments"], stats["num_indexed_rows"])
     assert seen["nanolance"] == seen["pylance"]
@@ -431,7 +472,7 @@ def test_each_engine_reads_the_others_json_index(lance, tmp_path, writer):
         module = _module(reader, lance)
         ds = module.dataset(indexed)
         assert [(d.name, d.index_type, d.details) for d in ds.describe_indices()] == [
-            ("j_idx", "Json", {"path": "x", "target_details": {}})]
+            ("j_idx", "Json", _json_details("x", "int"))]
         assert ds.stats.index_stats("j_idx")["index_type"] == "BTree"
         for flt in INT_FILTERS:
             got = sorted(module.dataset(indexed).to_table(filter=flt)["id"].to_pylist())
@@ -509,7 +550,7 @@ def test_json_index_error_texts(lance, tmp_path):
         ds.create_scalar_index("j", IndexConfig(index_type="json", parameters={"target_index_type": "btree"}))
     with pytest.raises(NotImplementedError, match="Received JSON"):
         ds.create_scalar_index("j", "JSON")
-    with pytest.raises(ValueError, match="^Invalid user input: A JSON index can only be created on a Binary"):
+    with pytest.raises(ValueError, match="^Invalid user input: A JSON index can only be created on a (JSON, )?Binary"):
         ds2 = nl.write_dataset(pa.table({"s": ["a"], "id": [0]}), _fresh(tmp_path, "str.lance"))
         ds2.create_scalar_index("s", _json_config("nanolance", "x"))
 
@@ -625,8 +666,9 @@ def test_json_index_type_error_is_raised_with_and_without_the_index(lance, tmp_p
 
 
 def test_json_index_dotted_path_answers_as_a_scan(lance, tmp_path):
-    """pylance's index parses `a.b` as a JSONPath and answers differently from its own scan (the divergence
-    the N2 investigation measured). nanolance does not route a dotted accessor: its answer is the scan's."""
+    """pylance 12's index parses `a.b` as a JSONPath and answers differently from its own scan (the divergence
+    the N2 investigation measured); pylance 15 answers as the scan. nanolance does not route a dotted accessor:
+    its answer is the scan's."""
     rows = ['{"a": {"b": 3}}', '{"a.b": 3, "id2": 1}', '{"a": {"b": 4}}', None]
     paths = _build_json_pair(lance, tmp_path, rows, "a.b")
     flt = "json_get_int(j, 'a.b') = 3"
@@ -634,7 +676,10 @@ def test_json_index_dotted_path_answers_as_a_scan(lance, tmp_path):
     plain = nl.write_dataset(_json_table(rows), _fresh(tmp_path, "plain.lance"))
     assert _scalar_lines(nano, flt) == []
     assert _ids_of(nano, flt) == _ids_of(plain, flt)
-    assert _ids_of(lance.dataset(paths["pylance"]), flt) != _ids_of(plain, flt)
+    if _lance15():
+        assert _ids_of(lance.dataset(paths["pylance"]), flt) == _ids_of(plain, flt)
+    else:
+        assert _ids_of(lance.dataset(paths["pylance"]), flt) != _ids_of(plain, flt)
 
 
 def test_json_index_answers_equal_scan_after_deletes_and_nulls(lance, tmp_path):
