@@ -8,7 +8,6 @@ by quantized distances, so rows of equal distance may come in another order ther
 
 from __future__ import annotations
 
-import importlib
 import shutil
 
 import numpy as np
@@ -17,7 +16,7 @@ import pytest
 
 import nanolance.lance as nl
 from nanolance.lance.dataset import VectorIndexReader as NanoVectorIndexReader
-from tests.support import require_pylance
+from tests.support import pylance_name, require_pylance
 
 pytestmark = pytest.mark.filterwarnings("ignore::DeprecationWarning")
 
@@ -404,10 +403,12 @@ def test_vector_index_reader_matches_pylance(lance, tmp_path, builder, kind, kw)
         nl.write_dataset(table, path, max_rows_per_file=400)
         nl.dataset(path).create_index("vec", kind, num_partitions=6, **kw)
     ref_ds, got_ds = lance.dataset(path), nl.dataset(path)
-    ref_reader = importlib.import_module(f"{lance.__name__}.dataset").VectorIndexReader
+    ref_reader = pylance_name(lance, "VectorIndexReader")
     ref = ref_reader(ref_ds, ref_ds.describe_indices()[0].name)
     got = NanoVectorIndexReader(got_ds, got_ds.describe_indices()[0].name)
-    assert got.num_partitions() == ref.num_partitions() == 6
+    # pylance 15 trains fewer IVF_PQ partitions than asked on so few rows (3 of 6 here); nanolance reads its count
+    assert got.num_partitions() == ref.num_partitions()
+    assert ref.num_partitions() == 6 or (builder == "pylance" and "PQ" in kind)
     for with_vector in (False, True):
         for a, b in zip(_partitions(ref, with_vector), _partitions(got, with_vector)):
             assert b.schema.equals(a.schema, check_metadata=False), (b.schema, a.schema)

@@ -9,7 +9,7 @@ import pyarrow as pa
 import pytest
 
 from nanolance.lance.bitmap import Bitmap as NanoBitmap
-from tests.support import require_pylance
+from tests.support import pylance_name, require_pylance
 
 # ---------------------------------------------------------------------------------------------
 # 1. lance.bitmap.Bitmap construction checks
@@ -449,7 +449,7 @@ def test_c11_fragment_session_take_out_of_range_as_pylance(tmp_path):
 @pytest.mark.parametrize("covering_is", ["all_fields", "not_a_field"])
 def test_c12_invalid_covering_fields_refused_at_commit(tmp_path, covering_is):
     lance = require_pylance()
-    from lance.dataset import Index as LanceIndex
+    LanceIndex = pylance_name(lance, "Index")
     from nanolance.lance._transactions import Index as NanoIndex
 
     outcomes = {}
