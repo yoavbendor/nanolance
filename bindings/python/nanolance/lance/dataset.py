@@ -3475,6 +3475,22 @@ def _drop_null_guards(text: str) -> str:
     return "".join(out)
 
 
+def _rows_with_source_keys(target: pa.Table, source: pa.Table, n_keys: int) -> pa.Table:
+    """The rows of ``target`` whose key columns (k0, k1, ...) each hold a value the source has in that column: a
+    superset of the rows the join can match, so a merge of a few rows into a large dataset joins a few rows.
+    A key type ``is_in`` cannot compare (a list, a struct) keeps every row."""
+    import pyarrow.compute as pc
+
+    mask = None
+    for i in range(n_keys):
+        try:
+            column = pc.is_in(target.column(f"k{i}"), value_set=source.column(f"k{i}").combine_chunks())
+        except (pa.ArrowNotImplementedError, pa.ArrowInvalid, pa.ArrowTypeError):
+            continue
+        mask = column if mask is None else pc.and_(mask, column)
+    return target if mask is None else target.filter(mask)
+
+
 class MergeInsertBuilder:
     """Mirrors ``lance.dataset.MergeInsertBuilder``."""
 
@@ -3709,7 +3725,7 @@ class MergeInsertBuilder:
         names = [f"k{i}" for i in range(len(self._on))]
         keys = self._ds.to_table(columns=self._on, with_row_address=True)
         left = pa.table({**{n: source.column(k) for n, k in zip(names, self._on)},
-                         "__source": pa.array(range(source.num_rows), pa.int64())})
+                         "__source": pa.array(np.arange(source.num_rows, dtype=np.int64))})
         right = pa.table({**{n: keys.column(k) for n, k in zip(names, self._on)},
                           "__addr": keys.column("_rowaddr")})
         joined = left.join(right, keys=names, join_type="inner")
@@ -3820,9 +3836,10 @@ class MergeInsertBuilder:
         # match nothing.
         keys = ds.to_table(columns=self._on)
         left = pa.table({**{f"k{i}": source.column(k) for i, k in enumerate(self._on)},
-                         "__source": pa.array(range(source.num_rows), pa.int64())})
-        right = pa.table({**{f"k{i}": keys.column(k) for i, k in enumerate(self._on)},
-                          "__target": pa.array(range(keys.num_rows), pa.int64())})
+                         "__source": pa.array(np.arange(source.num_rows, dtype=np.int64))})
+        right = _rows_with_source_keys(
+            pa.table({**{f"k{i}": keys.column(k) for i, k in enumerate(self._on)},
+                      "__target": pa.array(np.arange(keys.num_rows, dtype=np.int64))}), left, len(self._on))
         names = [f"k{i}" for i in range(len(self._on))]
         joined = left.join(right, keys=names, join_type="left outer").sort_by("__source")
         if joined.num_rows != source.num_rows:
@@ -4480,7 +4497,7 @@ class LanceScanner(pa.dataset.Scanner):
                     starts[f["id"]] = at
                     at += int(f["physical_rows"]) - int(f["deleted_rows"])
                 first += starts[self._fragment_ids[0]] if len(self._fragment_ids) == 1 else 0
-            table = table.append_column("_rowoffset", pa.array(range(first, first + table.num_rows), pa.uint64()))
+            table = table.append_column("_rowoffset", pa.array(np.arange(first, first + table.num_rows, dtype=np.uint64)))
         for column in self._row_versions:
             table = table.append_column(column, self._ds._row_versions(table.num_rows, table, column))
         if self._row_versions and self._ds.has_stable_row_ids and not self._address_requested \
@@ -4519,7 +4536,7 @@ class LanceScanner(pa.dataset.Scanner):
             extra = [o.column_name for o in self._order_by if o.column_name not in names]
             args["columns"] = names + [c for c in dict.fromkeys(extra)]
         table = LanceScanner(self._ds, **args).to_table()
-        order = pa.array(range(table.num_rows), pa.int64())
+        order = pa.array(np.arange(table.num_rows, dtype=np.int64))
         for o in reversed(self._order_by):  # stable passes, least significant key first
             column = _total_order_key(table.column(o.column_name).take(order))
             keys = pc.array_sort_indices(column, order="ascending" if o.ascending else "descending",

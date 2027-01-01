@@ -131,6 +131,7 @@ typedef struct NanoLanceWorkStats {
     uint64_t index_page_cache_misses; /* BTREE index windows read from the index file */
     uint64_t dictionary_blocks_decoded; /* dictionary blocks decompressed and parsed */
     uint64_t dictionary_cache_hits; /* dictionary blocks served from the decoded-block cache */
+    uint64_t merge_keys_held; /* dataset rows a merge_insert kept by key: those a source row's key matches */
 } NanoLanceWorkStats;
 
 void nano_lance_work_stats(NanoLanceWorkStats* out);

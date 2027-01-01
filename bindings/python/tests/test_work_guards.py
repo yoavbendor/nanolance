@@ -20,6 +20,8 @@ bound them, with room to spare, from the values measured when the fix went in.
     row-range slicing keeps the capacity it reuses.
   * take() on a list of long strings (MS MARCO's passages, a FullZip page) decoded the whole 193 MB
     page; so did a range of 10 rows. Both now read the rows through the page's repetition index.
+  * merge_insert kept every dataset key in a hash map, one heap string per row: a 3-row upsert into 2M
+    rows took 2.2 s and 300-540 MB. It keeps only the dataset rows a source key matches.
 
 Tests that depend on a tuning knob skip when the environment overrides it (the stress settings the
 suite is also run with: NANOLANCE_MORSEL_KB, NANOLANCE_TAKE_CACHE_MB, ...).
@@ -627,3 +629,26 @@ def test_a_repeated_sparse_take_of_a_mid_size_column_is_served_from_its_copy(tmp
     assert first.column("f").to_pylist() == [values[r] for r in rows]
     assert second.equals(first)
     assert second_stats["take_cache_hits"] >= 1 and second_stats["data_bytes_read"] == 0, second_stats
+
+
+# ------------------------------------------------------------------------------------------ merge_insert keys
+
+
+@pytest.mark.parametrize("partial", [False, True])
+def test_a_small_upsert_holds_only_the_keys_its_source_matches(tmp_path, partial):
+    # A merge kept every dataset key in a hash map (one heap string per row): a 3-row upsert into 2M rows took
+    # 2.2 s and 300 MB. It keeps only the dataset rows a source key matches now; the partial-schema fill narrows
+    # its join the same way.
+    n = 200_000
+    nl.write_dataset(pa.table({"id": np.arange(n), "a": np.arange(n), "b": np.arange(n)}), tmp_path / "d",
+                     max_rows_per_file=50_000)
+    source = pa.table({"id": [5, 7, 7_777, n + 1], "a": [-1, -2, -3, -4]})
+    if not partial:
+        source = source.append_column("b", pa.array([-1, -2, -3, -4]))
+    nanolance._reset_work_stats()
+    (nl.dataset(tmp_path / "d").merge_insert("id").when_matched_update_all().when_not_matched_insert_all()
+     .execute(source))
+    assert nanolance._work_stats()["merge_keys_held"] == 3  # the three dataset rows the source matches
+    got = nl.dataset(tmp_path / "d").to_table(filter="id in (5, 7, 7777, 200001)").sort_by("id").to_pylist()
+    b = [5, 7, 7777, None] if partial else [-1, -2, -3, -4]
+    assert got == [{"id": i, "a": a, "b": x} for i, a, x in zip([5, 7, 7777, n + 1], [-1, -2, -3, -4], b)]

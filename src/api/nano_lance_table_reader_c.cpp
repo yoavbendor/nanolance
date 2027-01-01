@@ -491,6 +491,7 @@ void nano_lance_work_stats(NanoLanceWorkStats* out) {
     out->index_page_cache_misses = get(c.index_page_cache_misses);
     out->dictionary_blocks_decoded = get(c.dictionary_blocks_decoded);
     out->dictionary_cache_hits = get(c.dictionary_cache_hits);
+    out->merge_keys_held = get(c.merge_keys_held);
 }
 
 void nano_lance_reset_work_stats(void) { nano_lance::work_stats::reset(); }

@@ -21,12 +21,14 @@
 #include "nanolance/manifest_reader.hpp"
 #include "nanolance/manifest_writer.hpp"
 #include "nanolance/schema_mapper.hpp"
+#include "nanolance/work_stats.hpp"
 #include "dataset/write_session.hpp"
 
 #include "lance_minimal.pb.hpp"
 #include "table/transaction_file.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cstdio>
 #include <cstring>
 #include <map>
@@ -520,18 +522,26 @@ bool live_row_meta(const std::filesystem::path& dataset_path, const pb::Manifest
 /// timestamps and durations), 'u' unsigned, 'f' floating point, 'd' decimal, 's' string or binary; 0 for a
 /// type that is not a scalar key (a list or struct, or one with no encoding here).
 char scalar_key_tag(ArrowType type) {
-    static const std::map<ArrowType, char> tags = {
-        {NANOARROW_TYPE_BOOL, 'i'},          {NANOARROW_TYPE_INT8, 'i'},           {NANOARROW_TYPE_INT16, 'i'},
-        {NANOARROW_TYPE_INT32, 'i'},         {NANOARROW_TYPE_INT64, 'i'},          {NANOARROW_TYPE_UINT8, 'u'},
-        {NANOARROW_TYPE_UINT16, 'u'},        {NANOARROW_TYPE_UINT32, 'u'},         {NANOARROW_TYPE_UINT64, 'u'},
-        {NANOARROW_TYPE_HALF_FLOAT, 'f'},    {NANOARROW_TYPE_FLOAT, 'f'},          {NANOARROW_TYPE_DOUBLE, 'f'},
-        {NANOARROW_TYPE_DECIMAL32, 'd'},     {NANOARROW_TYPE_DECIMAL64, 'd'},      {NANOARROW_TYPE_DECIMAL128, 'd'},
-        {NANOARROW_TYPE_DECIMAL256, 'd'},    {NANOARROW_TYPE_STRING, 's'},         {NANOARROW_TYPE_LARGE_STRING, 's'},
-        {NANOARROW_TYPE_STRING_VIEW, 's'},   {NANOARROW_TYPE_BINARY, 's'},         {NANOARROW_TYPE_LARGE_BINARY, 's'},
-        {NANOARROW_TYPE_BINARY_VIEW, 's'},   {NANOARROW_TYPE_FIXED_SIZE_BINARY, 's'},
-    };
-    const auto it = tags.find(type);
-    return it == tags.end() ? '\0' : it->second;
+    // A table by type, built once: this runs for every key value of every dataset row.
+    static const auto tags = [] {
+        std::array<char, NANOARROW_TYPE_LARGE_LIST_VIEW + 1> t{};
+        const std::pair<ArrowType, char> entries[] = {
+            {NANOARROW_TYPE_BOOL, 'i'},        {NANOARROW_TYPE_INT8, 'i'},         {NANOARROW_TYPE_INT16, 'i'},
+            {NANOARROW_TYPE_INT32, 'i'},       {NANOARROW_TYPE_INT64, 'i'},        {NANOARROW_TYPE_UINT8, 'u'},
+            {NANOARROW_TYPE_UINT16, 'u'},      {NANOARROW_TYPE_UINT32, 'u'},       {NANOARROW_TYPE_UINT64, 'u'},
+            {NANOARROW_TYPE_HALF_FLOAT, 'f'},  {NANOARROW_TYPE_FLOAT, 'f'},        {NANOARROW_TYPE_DOUBLE, 'f'},
+            {NANOARROW_TYPE_DECIMAL32, 'd'},   {NANOARROW_TYPE_DECIMAL64, 'd'},    {NANOARROW_TYPE_DECIMAL128, 'd'},
+            {NANOARROW_TYPE_DECIMAL256, 'd'},  {NANOARROW_TYPE_STRING, 's'},       {NANOARROW_TYPE_LARGE_STRING, 's'},
+            {NANOARROW_TYPE_STRING_VIEW, 's'}, {NANOARROW_TYPE_BINARY, 's'},       {NANOARROW_TYPE_LARGE_BINARY, 's'},
+            {NANOARROW_TYPE_BINARY_VIEW, 's'}, {NANOARROW_TYPE_FIXED_SIZE_BINARY, 's'},
+        };
+        for (const auto& [arrow_type, tag] : entries) {
+            t[static_cast<std::size_t>(arrow_type)] = tag;
+        }
+        return t;
+    }();
+    const auto i = static_cast<std::size_t>(type);
+    return i < tags.size() ? tags[i] : '\0';
 }
 
 /// Whether a merge key may be of `schema`'s type: a scalar_key_tag type, or a list, fixed-size list or struct
@@ -1366,10 +1376,29 @@ private:
             }
             source_keys_.push_back(index);
         }
+        return collect_source_key_set();
+    }
+
+    /// Every source row's key, to keep only the dataset rows a source row can match: a merge of a few rows into
+    /// a large dataset then holds a few keys, not one heap string per dataset row.
+    bool collect_source_key_set() {
+        std::string key;
+        for (const auto& batch : source_batches_) {
+            BatchView view;
+            if (!view.set(source_schema_.s, batch->array, error_)) {
+                return false;
+            }
+            for (int64_t i = 0; i < batch->array.length; ++i) {
+                if (key_of(view.view, source_keys_, i, key)) {
+                    source_key_set_.insert(key);
+                }
+            }
+        }
         return true;
     }
 
-    /// The dataset's keys and row addresses.
+    /// The row addresses of the dataset rows whose key a source row has (every lookup in target_ is by a source
+    /// row's key), and, for a delete by source, of every dataset row.
     bool read_target_keys() {
         LanceScanRequest request;
         request.has_version = true;
@@ -1393,10 +1422,13 @@ private:
             }
             const ArrowArray* addr = b.children[b.n_children - 1];
             const auto* values = static_cast<const std::uint64_t*>(addr->buffers[1]) + addr->offset;
+            if (spec_.when_not_matched_by_source_delete) {
+                all_targets_.insert(all_targets_.end(), values, values + b.length);
+            }
             for (int64_t i = 0; i < b.length; ++i) {
-                all_targets_.push_back(values[i]);
-                if (key_of(view.view, keys, i, key)) {
+                if (key_of(view.view, keys, i, key) && source_key_set_.count(key) != 0U) {
                     target_[key].push_back(values[i]);
+                    work_stats::add(work_stats::counters().merge_keys_held, 1U);
                 }
             }
         }
@@ -1642,7 +1674,8 @@ private:
     std::vector<int64_t> order_;  // source column for each dataset column
     std::vector<std::shared_ptr<SharedBatch>> source_batches_;
     std::vector<int64_t> source_keys_;
-    std::unordered_map<std::string, std::vector<std::uint64_t>> target_;  // dataset key -> its rows' addresses
+    std::unordered_set<std::string> source_key_set_;                       // every source row's key
+    std::unordered_map<std::string, std::vector<std::uint64_t>> target_;  // source key -> its dataset rows' addresses
     std::vector<std::uint64_t> all_targets_;
     // UPDATE_IF: per round (the r-th dataset row of a key), per source row, whether the pair meets the condition
     std::vector<std::vector<std::vector<std::uint8_t>>> passes_;
