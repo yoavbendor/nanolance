@@ -77,7 +77,7 @@ jobs:
             tests/test_row_addr_indices.py tests/test_compat_profile.py tests/test_feature_flags.py \
             tests/test_row_addr_masks.py tests/test_json_target_type.py \
             tests/test_ivf_rq.py tests/test_expr_types.py tests/test_nan_order.py \
-            "tests/test_py_surface.py::test_tokenize_matches_pylance"
+            tests/test_py_surface.py
 
   # The same suite with every read cut into 1 KiB row ranges on 8 threads: every page of every
   # column split mid-page, the path a large read takes on a many-core machine (AGENTS.md 6a).

@@ -2,6 +2,19 @@
 
 Breaking changes to the public interface, newest first.
 
+## Lance 15's samplers, Session size and argument errors under the lance15 profile
+
+- **`lance.sampler` draws pylance 15's rows under lance15**: pylance 15 rewrote `maybe_sample` (strata
+  sampled in proportion to their size, coalesced takes, Floyd's draw for a small `n`, batches of exactly
+  `batch_size` when filtered, a `ValueError` for a negative `n`), seeds the fragment and batch shuffles
+  with `seed + epoch`, skips shard-scan batches shorter than the world size, and checks
+  `ShardedFixedBatchSampler`'s arguments (`len()` counts only the rank's own batches). The same seed
+  therefore gives other rows than under lance12, which keeps pylance 12's sampler unchanged.
+- **Session sizes and argument errors follow the profile**: under lance15 a Session's struct overhead is
+  160 bytes (pylance 15's, 152 under lance12), and the TypeErrors for a wrong argument type (a `Session`
+  budget, a `BFloat16` value or `from_bytes`) drop pylance 12's leading `argument 'name': `, as pylance 15
+  words them.
+
 ## Lance 15's English stop words under the lance15 profile
 
 - **Full-text search drops Lance 15's English stop words under lance15**: lance-tokenizer 15 ships its own

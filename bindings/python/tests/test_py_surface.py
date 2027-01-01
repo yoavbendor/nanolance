@@ -474,6 +474,17 @@ def run(c):
     if kind == "iter":
         return rows(ShardedBatchIterator(ds, kw["rank"], kw["ws"], columns=["id"], batch_size=kw["bs"],
                                          granularity=kw["granularity"]))
+    if kind == "epoch-fragment":
+        sampler = ShardedFragmentSampler(kw["rank"], kw["ws"], randomize=True, seed=kw["seed"])
+        sampler.set_epoch(kw["epoch"])
+        return rows(sampler(ds, batch_size=kw["bs"], columns=["id"]))
+    if kind == "epoch-batch":
+        sampler = ShardedBatchSampler(kw["rank"], kw["ws"], randomize=True, seed=kw["seed"])
+        sampler.set_epoch(kw["epoch"])
+        return rows(sampler(ds, batch_size=kw["bs"], columns=["id"]))
+    if kind == "fixed-len":
+        sampler = ShardedFixedBatchSampler(kw["rank"], kw["ws"], batch_size=kw["bs"], total_num_rows=kw["total"])
+        return [len(sampler), [list(b) for b in sampler]]
     if kind == "reservoir":
         got = reservoir_sampling(range(1000), 10)
         return [len(got), len(set(got)), all(0 <= x < 1000 for x in got)]
@@ -527,6 +538,24 @@ def _sampler_cases():
             cases.append({"name": f"iter-{gran}-{rank}", "kind": "iter",
                           "kw": dict(rank=rank, ws=2, bs=100, granularity=gran)})
     cases.append({"name": "reservoir", "kind": "reservoir", "kw": {}})
+    # Lance 15 seeds the shuffles with seed + epoch (Lance 12: seed alone)
+    for epoch in (0, 1, 3):
+        cases.append({"name": f"epoch-fragment-{epoch}", "kind": "epoch-fragment",
+                      "kw": dict(rank=0, ws=2, seed=4, bs=100, epoch=epoch)})
+        cases.append({"name": f"epoch-batch-{epoch}", "kind": "epoch-batch",
+                      "kw": dict(rank=1, ws=3, seed=4, bs=50, epoch=epoch)})
+    # A rank past the dataset's end, and the arguments Lance 15 refuses (the error type is compared)
+    for rank, ws, bs, total in ((3, 4, 100, 10), (3, 4, 1, 5), (1, 4, 3, 10), (0, 1, 100, 0), (5, 4, 10, 100),
+                                (0, 0, 10, 100), (0, 2, 0, 100), (0, 2, -1, 100), (0, 2, 10, -5)):
+        cases.append({"name": f"fixed-len-{rank}/{ws}-{bs}-{total}", "kind": "fixed-len",
+                      "kw": dict(rank=rank, ws=ws, bs=bs, total=total)})
+    # A filtered scan whose batches are shorter than the world size (Lance 15 skips them whole)
+    for rank in (0, 6):
+        cases.append({"name": f"batch-sparse-{rank}", "kind": "batch",
+                      "kw": dict(rank=rank, ws=7, randomize=False, seed=0, bs=4, filter="id % 50 = 0")})
+    for n, filt in ((0, "id is not null"), (-1, None), (-1, "id is not null")):
+        cases.append({"name": f"maybe-edge-{n}-{filt}", "kind": "maybe",
+                      "kw": dict(seed=0, n=n, bs=64, max_takes=32, filter=filt)})
     return cases
 
 
@@ -762,6 +791,11 @@ SESSION_CASES = [
 ]
 
 
+def _session_overhead() -> int:
+    """A fresh Session's size: its struct overhead, 152 bytes in pylance 12 and 160 in pylance 15."""
+    return 160 if nanolance.get_compat() == "lance15" else 152
+
+
 def test_session_errors_and_reprs_match_pylance():
     require_pylance()
     payload = json.dumps(SESSION_CASES)
@@ -772,7 +806,7 @@ def test_session_errors_and_reprs_match_pylance():
     # The accepted forms are fresh sessions: nothing recorded yet, so the reprs read 0 and the size is the overhead.
     accepted = [a for a in actual if a[0] == "ok"]
     assert len(accepted) == 4
-    assert all(a[1] == "Session(index_cache_size_bytes=0, metadata_cache_size_bytes=0)" and a[3] == 152
+    assert all(a[1] == "Session(index_cache_size_bytes=0, metadata_cache_size_bytes=0)" and a[3] == _session_overhead()
                for a in accepted)
 
 
@@ -822,14 +856,14 @@ def test_session_state_matches_pylance(tmp_path):
     require_pylance()
     expected, actual = (_json(engine, SESSION_STATE_SCRIPT, str(tmp_path / engine)) for engine in ENGINES)
     assert actual == expected
-    assert expected["zero_budget_size"] == 152
+    assert expected["zero_budget_size"] == _session_overhead()
     assert expected["grows_after_scan"] and expected["write_fragments_grows"]
 
 
 SESSION_INDEX_SCRIPT = r"""
 import json, os, sys
 import numpy as np, pyarrow as pa
-path = sys.argv[1]
+path, overhead = sys.argv[1], int(sys.argv[2])
 vec = np.random.default_rng(0).standard_normal((200, 8)).astype("float32")
 table = pa.table({"id": pa.array(range(200)),
                   "v": pa.FixedSizeListArray.from_arrays(pa.array(vec.ravel()), 8)})
@@ -847,7 +881,7 @@ index_uuid = ds.list_indices()[0]["uuid"]
 index_dir = os.path.join(path, "_indices", str(index_uuid))
 out["index_is_on_disk_size"] = after == sum(os.path.getsize(os.path.join(root, f))
                                             for root, _, files in os.walk(index_dir) for f in files)
-out["size_includes_index"] = s.size_bytes() == 152 + s.metadata_cache_size_bytes() + after
+out["size_includes_index"] = s.size_bytes() == overhead + s.metadata_cache_size_bytes() + after
 no_index = lance.dataset(path, index_cache_size_bytes=0)
 out["zero_index_budget_ids"] = no_index.to_table(nearest=query, columns=["id"]).column("id").to_pylist()
 out["zero_index_budget_size"] = no_index.session().index_cache_size_bytes()
@@ -857,13 +891,13 @@ out["shared_search_counts_once"] = s.index_cache_size_bytes() == after
 small = lance.Session(index_cache_size_bytes=1)
 lance.dataset(path, session=small).to_table(nearest=query, columns=["id"])
 out["small_budget_refuses_index"] = (small.index_cache_size_bytes() == 0
-                                     and small.size_bytes() == 152 + small.metadata_cache_size_bytes())
+                                     and small.size_bytes() == overhead + small.metadata_cache_size_bytes())
 print(json.dumps(out, sort_keys=True))
 """
 
 
 def test_session_index_entries_are_on_disk_sizes(tmp_path):
-    out = _json("nanolance", SESSION_INDEX_SCRIPT, str(tmp_path / "vectors.lance"))
+    out = _json("nanolance", SESSION_INDEX_SCRIPT, str(tmp_path / "vectors.lance"), str(_session_overhead()))
     assert out["ids"] == out["zero_index_budget_ids"]
     assert out["ids"][0] == 3
     for key in ("index_grows_on_search", "index_is_on_disk_size", "size_includes_index",

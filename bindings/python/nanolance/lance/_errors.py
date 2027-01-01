@@ -15,6 +15,14 @@ class NotSupportedError(NotImplementedError):
     """
 
 
+def argument_prefix(name: str) -> str:
+    """The ``argument 'name': `` a conversion TypeError starts with, as the profile's pylance words it:
+    pylance 12's bindings name the argument, pylance 15's do not (``nanolance.set_compat``)."""
+    import nanolance
+
+    return "" if nanolance.get_compat() == "lance15" else f"argument '{name}': "
+
+
 def unsupported(what: str) -> NotSupportedError:
     return NotSupportedError(f"nanolance.lance does not support {what}")
 
