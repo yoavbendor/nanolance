@@ -54,7 +54,7 @@ FILES = {
               "fts/fts_tokenizer.cpp", "fts/fts_jieba.cpp", "fts/fts_jieba_hmm_data.inc", "fts/fts_lindera.cpp",
               "fts/fts_fst.cpp", "fts/fts_fst.hpp", "fts/fts_posting.cpp", "fts/fts_posting.hpp",
               "fts/fts_search.cpp", "fts/fts_index_build.cpp", "fts/fts_document_text.hpp",
-              "fts/fts_english_stem.inc", "fts/fts_snowball_env.inc", "fts/fts_tables.inc",
+              "fts/fts_english_stem.inc", "fts/fts_snowball_env.inc", "fts/fts_tables.inc", "fts/fts_stop_words_lance15.inc",
               "fts/inverted_segment.hpp",
               "vector/vector_search.cpp", "vector/vector_index_build.cpp", "vector/hnsw_build.cpp",
               "vector/hnsw_build.hpp", "vector/rabitq_build.hpp", "vector/vector_segment.hpp"],

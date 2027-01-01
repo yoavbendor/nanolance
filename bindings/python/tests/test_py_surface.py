@@ -631,6 +631,9 @@ TOKENIZE_CASES = [
     ("emoji 😀 smile", {}),
     ("hello_world foo-bar", {}),
     ("it's don't", {}),
+    # Lance 15's English list keeps negations and contraction fragments; Lance 12's drops them.
+    ("not no nor ain", {}),
+    ("won't o'clock y'all", {"stem": False}),
 ]
 
 # Each case: (query, options, phrase) -- both engines must raise the same exception type, with the phrase in

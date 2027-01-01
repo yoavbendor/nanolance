@@ -19,11 +19,13 @@
 #include <string>
 
 #include "base/unicode.hpp"
+#include "nanolance/compat.hpp"
 
 namespace nano_lance::fts {
 namespace {
 
 #include "index/fts/fts_tables.inc"
+#include "index/fts/fts_stop_words_lance15.inc"
 
 namespace snow {
 #include "index/fts/fts_snowball_env.inc"
@@ -390,6 +392,23 @@ std::string params_json(const AnalyzerParams& p) {
     return out;
 }
 
+/// The words `params` removes: its custom list, else the English list of the profile's Lance release (Lance 15's
+/// own list keeps negations and contraction fragments such as "not", "don", "t").
+bool stop_words_for(const AnalyzerParams& params, bool english, std::unordered_set<std::string>& out,
+                    std::string& error) {
+    if (params.custom_stop_words) {
+        out.insert(params.custom_stop_words->begin(), params.custom_stop_words->end());
+    } else if (english && lance_compat() == LanceCompat::Lance15) {
+        out.insert(std::begin(kEnglishStopWordsLance15), std::end(kEnglishStopWordsLance15));
+    } else if (english) {
+        out.insert(std::begin(kEnglishStopWords), std::end(kEnglishStopWords));
+    } else {
+        error = "removing " + params.language + " stop words is not supported (English is)";
+        return false;
+    }
+    return true;
+}
+
 bool Analyzer::init(const AnalyzerParams& params, std::string& error) {
     params_ = params;
     jieba_.reset();
@@ -458,17 +477,7 @@ bool Analyzer::init(const AnalyzerParams& params, std::string& error) {
         return false;
     }
     stop_words_.clear();
-    if (params.remove_stop_words) {
-        if (params.custom_stop_words) {
-            stop_words_.insert(params.custom_stop_words->begin(), params.custom_stop_words->end());
-        } else if (english) {
-            stop_words_.insert(std::begin(kEnglishStopWords), std::end(kEnglishStopWords));
-        } else {
-            error = "removing " + params.language + " stop words is not supported (English is)";
-            return false;
-        }
-    }
-    return true;
+    return !params.remove_stop_words || stop_words_for(params, english, stop_words_, error);
 }
 
 namespace {

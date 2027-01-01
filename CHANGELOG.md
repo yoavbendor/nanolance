@@ -2,6 +2,13 @@
 
 Breaking changes to the public interface, newest first.
 
+## Lance 15's English stop words under the lance15 profile
+
+- **Full-text search drops Lance 15's English stop words under lance15**: lance-tokenizer 15 ships its own
+  list, which keeps negations and contraction fragments (`not`, `no`, `nor`, `don`, `t`, `s`, ...: 49 words
+  fewer). `tokenize` and a new FTS index follow the profile; lance12 keeps the `stop-words` crate's list.
+  `tools/fts_stop_words.py` writes the table from the published crate (`--check` compares).
+
 ## ZoneMap version 1 and Lance 15's NaN order under the lance15 profile
 
 - **A new ZoneMap index is version 1 under lance15**, as Lance 15 writes it: a `negative_nan_count` column
