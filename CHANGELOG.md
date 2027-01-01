@@ -14,6 +14,8 @@ Breaking changes to the public interface, newest first.
   160 bytes (pylance 15's, 152 under lance12), and the TypeErrors for a wrong argument type (a `Session`
   budget, a `BFloat16` value or `from_bytes`) drop pylance 12's leading `argument 'name': `, as pylance 15
   words them.
+  A full-text query's integer fields (`fuzziness`, `max_expansions`, `prefix_length`) read
+  `<message>\nwhile processing '<field>'` under lance15, as pylance 15's do.
 
 ## Lance 15's English stop words under the lance15 profile
 

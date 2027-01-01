@@ -20,6 +20,7 @@ import shutil
 import pyarrow as pa
 import pytest
 
+import nanolance
 import nanolance.lance as nl
 from nanolance.lance import query as nq
 from tests.support import require_pylance
@@ -849,6 +850,10 @@ def test_fuzzy_expansion_rules(tmp_path):
      "argument 'prefix_length': 'NoneType' object cannot be interpreted as an integer"),
 ])
 def test_fuzzy_arguments_are_validated_as_pylance_does(lance, kwargs, error, message):
+    if message.startswith("argument '") and nanolance.get_compat() == "lance15":
+        # pylance 15 words a wrong field type as "<message>\nwhile processing '<field>'"
+        field, rest = message[len("argument '"):].split("': ", 1)
+        message = f"{rest}\nwhile processing '{field}'"
     for mod in (lance, nl):
         with pytest.raises(error, match=re.escape(message)):
             _fuzzy_query(mod, "foo", **kwargs)
