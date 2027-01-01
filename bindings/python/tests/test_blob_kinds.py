@@ -137,7 +137,7 @@ def test_refused_as_pylance_refuses(tmp_path, external, case):
     for lib in (nl, lance):
         with pytest.raises(Exception) as info:
             lib.write_dataset(make(), str(tmp_path / lib.__name__), **kwargs)
-        raised.append((type(info.value), re.sub(r", /home/runner.*", "", str(info.value))))
+        raised.append((type(info.value), re.sub(r", /\S+\.rs:\d+:\d+$", "", str(info.value))))
     assert raised[0] == raised[1]
 
 

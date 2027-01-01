@@ -10,6 +10,8 @@ import operator
 import sys
 from collections.abc import Iterable, MutableSet
 
+from ._errors import argument_prefix
+
 __all__ = ["Bitmap"]
 
 _U32 = 2**32
@@ -65,7 +67,7 @@ def _u32_value(value) -> int:
     try:
         n = operator.index(value)
     except TypeError as exc:  # pyo3's argument message, as pylance raises it
-        raise TypeError(f"argument 'value': {exc}") from None
+        raise TypeError(f"{argument_prefix('value')}{exc}") from None
     if not 0 <= n < _U32:
         raise OverflowError("out of range integral type conversion attempted")
     return n
