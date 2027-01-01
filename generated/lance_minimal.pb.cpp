@@ -135,6 +135,28 @@ constexpr std::uint32_t kFieldUnenforcedPrimaryKey = 12;
 constexpr std::uint32_t kFieldPrimaryKeyPosition = 13;
 constexpr std::uint32_t kFieldClusteringKeyPosition = 15;
 
+// Lance 15 writes the inline transaction's position as Manifest field 23 (field 21 is deprecated).
+// nanom's Manifest does not declare it, so it arrives in the unknown bytes: it is read from there and
+// dropped, since a position inside this manifest file would point at the wrong bytes of the next one.
+constexpr std::uint32_t kManifestTransactionSection = 23;
+
+/// Moves field 23 out of `manifest.unknown` into transaction_section (it wins over field 21, as in Lance
+/// 15; last one wins, as protobuf says). Presence counts, not the value: 0 is a valid position.
+void take_transaction_section(Manifest& manifest) {
+    std::vector<std::uint8_t> kept;
+    proto_wire::Reader r(manifest.unknown.data(), manifest.unknown.size());
+    proto_wire::Field x;
+    while (r.next(x)) {
+        if (x.number != kManifestTransactionSection) {
+            kept.insert(kept.end(), x.begin, x.end);
+        } else if (x.wire == 0) {
+            manifest.has_transaction_section = true;
+            manifest.transaction_section = x.value;
+        }
+    }
+    manifest.unknown = std::move(kept);
+}
+
 bool is_key_field(std::uint32_t number) {
     return number == kFieldUnenforcedPrimaryKey || number == kFieldPrimaryKeyPosition ||
            number == kFieldClusteringKeyPosition;
@@ -447,6 +469,17 @@ bool decode_index_message(const std::uint8_t* data, std::size_t size, IndexMetad
     return decode_index_metadata(data, size, index, error);
 }
 
+bool set_index_version(IndexMetadata& index, std::uint32_t version) {
+    wire::IndexMetadata w;
+    if (!decode(index.raw, w)) {
+        return false;
+    }
+    w.index_version = static_cast<std::int32_t>(version);
+    index.raw = encode(w);
+    index.index_version = version;
+    return true;
+}
+
 std::vector<std::uint8_t> encode_index_message(const IndexMetadata& index) {
     return encode_index_metadata(index);
 }
@@ -543,8 +576,8 @@ std::vector<std::uint8_t> encode_manifest(const Manifest& manifest) {
     (*w.data_format)->version = std::string_view(manifest.data_format.version);
     w.config = to_wire(manifest.config);
     w.table_metadata = to_wire(manifest.table_metadata);
-    // version_aux_data (4) and transaction_section (21) point into the manifest file they were read
-    // from; they are never carried into another one.
+    // version_aux_data (4) and transaction_section (21, and Lance 15's 23) point into the manifest file
+    // they were read from; they are never carried into another one.
     return encode(w);
 }
 
@@ -594,6 +627,7 @@ bool decode_manifest(const std::vector<std::uint8_t>& bytes, Manifest& manifest)
     from_wire(*w.config, manifest.config);
     from_wire(*w.table_metadata, manifest.table_metadata);
     manifest.unknown = from_unknown(*w.unknown);
+    take_transaction_section(manifest);
     return true;
 }
 

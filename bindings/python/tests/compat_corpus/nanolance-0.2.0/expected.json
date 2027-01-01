@@ -1,0 +1,60 @@
+{
+ "datasets": {
+  "deferred_compaction": {
+   "data_storage_version": "2.2",
+   "digest": "cae0fd2df0d0de19b4d520730799bd1260a1b145d513290ad221a797a6d6988c",
+   "indices": [
+    "__lance_frag_reuse",
+    "id_idx"
+   ],
+   "rows": 540,
+   "stable_row_ids": false
+  },
+  "plain": {
+   "data_storage_version": "2.2",
+   "digest": "cae0fd2df0d0de19b4d520730799bd1260a1b145d513290ad221a797a6d6988c",
+   "indices": [],
+   "rows": 540,
+   "stable_row_ids": false
+  },
+  "scalar_indexes": {
+   "data_storage_version": "2.2",
+   "digest": "cae0fd2df0d0de19b4d520730799bd1260a1b145d513290ad221a797a6d6988c",
+   "indices": [
+    "cat_idx",
+    "f_idx",
+    "id_idx",
+    "text_idx"
+   ],
+   "rows": 540,
+   "stable_row_ids": false
+  },
+  "stable_row_ids": {
+   "data_storage_version": "2.2",
+   "digest": "25caf20987711953adb45483d5b4588fc13fd989abbdb2726f43934f5f393e9c",
+   "indices": [],
+   "rows": 540,
+   "stable_row_ids": true
+  },
+  "stable_row_ids_indexed": {
+   "data_storage_version": "2.2",
+   "digest": "cae0fd2df0d0de19b4d520730799bd1260a1b145d513290ad221a797a6d6988c",
+   "indices": [
+    "id_idx"
+   ],
+   "rows": 540,
+   "stable_row_ids": true
+  },
+  "vector_index": {
+   "data_storage_version": "2.2",
+   "digest": "dbbc44942cc7d255b9f8ee0499532f1032c4d5331a3a48bbf72fb570a8ddf541",
+   "indices": [
+    "vec_idx"
+   ],
+   "rows": 600,
+   "stable_row_ids": false
+  }
+ },
+ "version": "0.2.0",
+ "writer": "nanolance"
+}

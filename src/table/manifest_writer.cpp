@@ -133,6 +133,17 @@ int storage_version(const std::string& version) {
 /// nanolance writes 2.2 files, into datasets of any 2.x version. Lance reads data files of another
 /// 2.x version than the manifest's default only when the manifest says so (kFlagMixedDataFileVersions,
 /// which Lance's own commits set the same way); v1 and v2 files never mix.
+/// nanolance 0.2 and earlier labelled its fragment reuse index index_version 3, which Lance 15 refuses;
+/// the layout is Lance's version 0, so every commit relabels it 0 and the dataset opens in Lance 15 again.
+void relabel_fragment_reuse_index(std::vector<pb::IndexMetadata>& indices) {
+    constexpr std::uint32_t kNanolanceOldFriVersion = 3;
+    for (auto& index : indices) {
+        if (index.name == "__lance_frag_reuse" && index.index_version == kNanolanceOldFriVersion) {
+            pb::set_index_version(index, 0);
+        }
+    }
+}
+
 bool check_data_file_versions(pb::Manifest& manifest, std::string& error) {
     const int default_version = storage_version(manifest.data_format.version);
     if (default_version == 0) {
@@ -170,6 +181,16 @@ std::string published_transaction(const std::filesystem::path& manifest_path) {
     return published.transaction_file;
 }
 
+/// `manifest` as publish_manifest writes it: data file versions checked, old fragment reuse labels fixed.
+bool manifest_to_write(const pb::Manifest& manifest, pb::Manifest& written, std::string& error) {
+    written = manifest;
+    if (!check_data_file_versions(written, error)) {
+        return false;
+    }
+    relabel_fragment_reuse_index(written.indices);
+    return true;
+}
+
 }  // namespace
 
 bool publish_manifest(const std::filesystem::path& dataset_path, const pb::Manifest& manifest,
@@ -198,8 +219,8 @@ bool publish_manifest(const std::filesystem::path& dataset_path, const pb::Manif
     // The indices go first, [u32 length][IndexSection] as Lance writes them, and the manifest points
     // at them (field 6). Without indices there is no section, and no stale pointer either.
     std::vector<std::uint8_t> index_section;
-    pb::Manifest written = manifest;
-    if (!check_data_file_versions(written, error)) {
+    pb::Manifest written;
+    if (!manifest_to_write(manifest, written, error)) {
         return false;
     }
     // The transaction first, as Lance writes it: the manifest names it, and Lance reads it to check
@@ -222,7 +243,7 @@ bool publish_manifest(const std::filesystem::path& dataset_path, const pb::Manif
     written.has_index_section = !manifest.indices.empty();
     std::uint64_t manifest_position = 4;
     if (written.has_index_section) {
-        index_section = pb::encode_index_section(manifest.indices);
+        index_section = pb::encode_index_section(written.indices);
         written.index_section = 4;
         manifest_position = 4U + 4U + index_section.size();
     }
