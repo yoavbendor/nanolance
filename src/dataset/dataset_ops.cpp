@@ -914,6 +914,45 @@ bool dataset_update(const std::filesystem::path& dataset_path, const std::string
         error);
 }
 
+namespace {
+
+std::string seconds_text(std::chrono::milliseconds ms) {
+    char text[32];
+    std::snprintf(text, sizeof text, "%.3f", static_cast<double>(ms.count()) / 1000.0);
+    return text;
+}
+
+}  // namespace
+
+/// Lance's merge retry: run `attempt` (from `read_version` first, then from the latest) again after a commit
+/// conflict, at most spec.conflict_retries times and only while spec.retry_timeout has not passed since it began.
+template <typename F>
+bool merge_retrying(const MergeInsertSpec& spec, ReadVersion read_version, MergeInsertStats& stats, F&& attempt,
+                    std::string& error) {
+    const auto start = std::chrono::steady_clock::now();
+    ReadVersion from = read_version;
+    for (std::uint32_t tries = 1;; ++tries) {
+        const bool ok = attempt(std::exchange(from, std::nullopt));
+        stats.attempts = tries;
+        if (ok || error.rfind("commit conflict", 0) != 0) {
+            return ok;
+        }
+        if (tries > spec.conflict_retries) {
+            error = "Too many concurrent writers. Attempted " + std::to_string(spec.conflict_retries) +
+                    " retries. (" + error + ")";
+            return false;
+        }
+        if (std::chrono::steady_clock::now() - start >= spec.retry_timeout) {
+            error = "Too many concurrent writers. Attempted " + std::to_string(tries) +
+                    " times, but failed on retry_timeout of " + seconds_text(spec.retry_timeout) + " seconds. (" +
+                    error + ")";
+            return false;
+        }
+        count_commit_retry();
+        commit_back_off(static_cast<int>(tries - 1), false);
+    }
+}
+
 bool dataset_merge_insert(const std::filesystem::path& dataset_path, const MergeInsertSpec& spec,
                           ArrowArrayStream& source, MergeInsertStats& stats, std::uint64_t& new_version,
                           std::string& error, ReadVersion read_version) {
@@ -932,7 +971,9 @@ bool dataset_merge_insert(const std::filesystem::path& dataset_path, const Merge
         return false;
     }
     if (!spec.rerun_on_conflict) {
-        return merge_insert_once(dataset_path, spec, source, stats, new_version, error, read_version);
+        const bool ok = merge_insert_once(dataset_path, spec, source, stats, new_version, error, read_version);
+        stats.attempts = 1;
+        return ok;
     }
     std::vector<std::shared_ptr<SharedBatch>> batches;
     for (;;) {
@@ -947,8 +988,8 @@ bool dataset_merge_insert(const std::filesystem::path& dataset_path, const Merge
         }
         batches.push_back(std::make_shared<SharedBatch>(std::move(b)));
     }
-    return retry_from_read_version(
-        read_version,
+    return merge_retrying(
+        spec, read_version, stats,
         [&](ReadVersion from) {
             ArrowSchema copy{};
             ArrowArrayStream replay{};
@@ -1297,14 +1338,14 @@ public:
             return false;
         }
         stable_ = is_stable(manifest_);
-        if (!read_target_schema() || !read_source() || !read_target_keys()) {
+        if (timed_out() || !read_target_schema() || !read_source() || timed_out() || !read_target_keys()) {
             return false;
         }
         if (spec_.when_matched == WM::UpdateIf && !update_if_conditions()) {
             return false;
         }
         for (std::size_t sb = 0; sb < source_batches_.size(); ++sb) {
-            if (!merge_source_batch(sb)) {
+            if (timed_out() || !merge_source_batch(sb)) {
                 return false;
             }
         }
@@ -1315,6 +1356,15 @@ public:
     }
 
 private:
+    /// spec_.deadline passed: the merge stops with LanceDB's error, before it has written a deletion or committed.
+    bool timed_out() {
+        if (spec_.deadline && std::chrono::steady_clock::now() >= *spec_.deadline) {
+            error_ = "merge insert timed out";
+            return true;
+        }
+        return false;
+    }
+
     /// The dataset's schema, to put the source's columns in its order.
     bool read_target_schema() {
         LanceScanRequest request;
@@ -1680,7 +1730,7 @@ private:
         if (stable_ && !moved_row_meta(manifest_, kept_targets_, moved_ids, moved_created, error_)) {
             return false;
         }
-        if (!apply_deletions(path_, manifest_, version_, deletions_, error_)) {
+        if (timed_out() || !apply_deletions(path_, manifest_, version_, deletions_, error_)) {
             return false;
         }
         const auto first_new = manifest_.fragments.size();

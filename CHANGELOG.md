@@ -23,6 +23,15 @@ Breaking changes to the public interface, newest first.
   its own values in the columns the source leaves out, as Lance does (rewrite_columns mode too). Before, it was
   refused ("a source row matches more than one row of the dataset"). `MergeInsertSpec` has a new member,
   `address_column`, that this uses: each source row names the dataset row it replaces.
+- **`conflict_retries`, `retry_timeout` and LanceDB's merge `timeout` are obeyed.** They were accepted and
+  ignored (a merge always retried up to 20 times, with no time limit). Now, as in Lance: at most
+  `conflict_retries` re-runs after a commit conflict (default 10; 0 fails on the first), none started once
+  `retry_timeout` (default 30 s) has passed, both failing with `OSError: Too many concurrent writers. ...`;
+  `merge_insert(...).execute(data, timeout=...)` in `nanolance.lancedb` raises `RuntimeError: merge insert
+  timed out` when the merge is still running at the limit, first attempt included, and writes nothing.
+  C++: `MergeInsertSpec::conflict_retries`, `retry_timeout`, `deadline`, and `MergeInsertStats::attempts`.
+  `use_index` is recorded and shown by `explain_plan(verbose=True)`: nanolance's merge reads no index, so
+  it is the full scan `use_index(False)` asks for either way.
 - `create_fts_index` with LanceDB's `ngram_min_length` / `ngram_max_length` (defaults included) now builds:
   they are passed to Lance as `min_ngram_length` / `max_ngram_length`. Before, every call was refused.
 

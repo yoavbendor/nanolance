@@ -12,10 +12,12 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
+import itertools
 import logging
 import os
 import re
 import threading
+import time
 import uuid
 import warnings
 from datetime import datetime, timedelta, timezone
@@ -3528,6 +3530,11 @@ class MergeInsertBuilder:
         self._target_all_bases = False
         self._include_primary = True
         self._allow_outside = False
+        self._retries = 10  # conflict_retries
+        self._retry_timeout = 30.0  # retry_timeout, seconds
+        self._timeout: Optional[float] = None  # a hard limit on the whole merge (LanceDB's execute timeout)
+        self._use_index = True
+        self._attempts = 0  # how many times the last execute made the merge
 
     def allow_external_blob_outside_bases(self, allow: bool = True) -> "MergeInsertBuilder":
         """Accept external blob URIs outside the dataset's registered bases, stored as absolute URIs, as
@@ -3589,12 +3596,28 @@ class MergeInsertBuilder:
         return self
 
     def conflict_retries(self, max_retries: int) -> "MergeInsertBuilder":
+        """How many times a merge that loses a commit race to another writer is made again, from the latest
+        version (default 10; 0: fail on the first conflict with "Too many concurrent writers")."""
+        retries = int(max_retries)
+        if not 0 <= retries < 2 ** 32:
+            raise OverflowError("out of range integral type conversion attempted")
+        self._retries = retries
         return self
 
     def retry_timeout(self, timeout) -> "MergeInsertBuilder":
+        """How long after the first attempt began a re-run may still start (default 30 s). The first attempt
+        always runs to the end."""
+        seconds = timeout.total_seconds() if isinstance(timeout, timedelta) else float(timeout)
+        if seconds < 0:
+            raise ValueError("retry_timeout must not be negative")
+        self._retry_timeout = seconds
         return self
 
     def use_index(self, use_index: bool) -> "MergeInsertBuilder":
+        """Recorded, and shown by ``explain_plan(verbose=True)``. nanolance matches keys with a hash join over
+        the dataset's key columns and never reads an index for it, so the merge is the full scan that
+        ``use_index(False)`` asks for either way; the result is the same as Lance's with or without one."""
+        self._use_index = bool(use_index)
         return self
 
     def _clauses(self) -> str:
@@ -3615,6 +3638,8 @@ class MergeInsertBuilder:
             if self._delete_condition:
                 lines.append(f"  when_not_matched_by_source_delete_condition={self._delete_condition}")
             lines.append(f"  write_mode={self._write_mode}")
+            lines.append(f"  key_match=hash join over a scan of the key columns (use_index={self._use_index}: "
+                         "nanolance reads no index for a merge)")
         return "\n".join(lines)
 
     def analyze_plan(self, source, *, schema: Optional[pa.Schema] = None) -> str:
@@ -3635,6 +3660,8 @@ class MergeInsertBuilder:
         return f"{self._clauses()}, metrics=[{', '.join(f'{k}={v}' for k, v in metrics.items())}]"
 
     def execute(self, data_obj, *, schema: Optional[pa.Schema] = None) -> Dict[str, int]:
+        self._deadline = None if self._timeout is None else time.monotonic() + self._timeout
+        self._attempts = 0
         reader = _coerce_reader(data_obj, schema)
         target = self._ds._data_schema
         if not (self._update_all or self._insert_all or self._delete_by_source or self._when_matched):
@@ -3650,8 +3677,10 @@ class MergeInsertBuilder:
                     self._ds.uri, self._on, False, False, self._delete_by_source, self._delete_condition,
                     self._fill_missing_columns(pa.RecordBatchReader.from_batches(keys.schema, keys.to_batches()),
                                                target, read_old=False),
-                    "", "delete", self._uncommitted, *self._targets(), self._ds._version, True, "")
+                    "", "delete", self._uncommitted, *self._targets(), self._ds._version, True, "", self._retries,
+                    self._retry_timeout, self._remaining())
             self._ds._refresh_latest("Update")
+            self._attempts = int(stats.pop("num_attempts", 1))
             return {k: int(v) for k, v in stats.items()}
         _check_append_schema(target, reader.schema, allow_subset=True)
         _warn_mixed_format(self._ds._info, self._ds._uri)
@@ -3679,15 +3708,23 @@ class MergeInsertBuilder:
         over the concurrent change (Lance re-runs the sparse source the same way)."""
         given = set(source.column_names)
         ds = self._ds
-        for attempt in range(20):
+        start = time.monotonic()
+        for tries in itertools.count(1):
             reader = pa.RecordBatchReader.from_batches(source.schema, source.to_batches())
             filled = self._fill_missing_columns(reader, target, dataset=ds)
             try:
-                return self._merge_whole(filled, target, given, dirs, base_ids, ds._version, False,
-                                         address_column=_ROW_ADDRESS_COLUMN)
+                out = self._merge_whole(filled, target, given, dirs, base_ids, ds._version, False,
+                                        address_column=_ROW_ADDRESS_COLUMN)
+                self._attempts = tries
+                return out
             except (OSError, ValueError) as e:
-                if not str(e).lower().startswith("commit conflict") or attempt == 19 or self._uncommitted:
+                if not str(e).lower().startswith("commit conflict") or self._uncommitted:
                     raise
+                if tries > self._retries:
+                    raise OSError(f"Too many concurrent writers. Attempted {self._retries} retries. ({e})") from None
+                if time.monotonic() - start >= self._retry_timeout:
+                    raise OSError(f"Too many concurrent writers. Attempted {tries} times, but failed on "
+                                  f"retry_timeout of {self._retry_timeout:.3f} seconds. ({e})") from None
             ds = ds.checkout_version(ds.latest_version)
         raise AssertionError("unreachable")
 
@@ -3719,9 +3756,16 @@ class MergeInsertBuilder:
             stats, _, self._transaction = _nanolance._ds_merge_insert(
                 self._ds.uri, self._on, self._update_all, self._insert_all, self._delete_by_source,
                 self._delete_condition, conformed, self._update_condition, self._when_matched, self._uncommitted,
-                dirs, base_ids, read_version, rerun_on_conflict, address_column)
+                dirs, base_ids, read_version, rerun_on_conflict, address_column, self._retries,
+                self._retry_timeout, self._remaining())
         self._ds._refresh_latest("Update")
+        self._attempts = int(stats.pop("num_attempts", 1))
         return {k: int(v) for k, v in stats.items()}
+
+    def _remaining(self) -> Optional[float]:
+        """Seconds left of the hard time limit (``_deadline``), None without one."""
+        deadline = getattr(self, "_deadline", None)
+        return None if deadline is None else max(0.0, deadline - time.monotonic())
 
     _uncommitted = False
     _transaction = None

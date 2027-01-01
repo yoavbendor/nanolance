@@ -80,6 +80,10 @@ def translate(message: str) -> Exception:
         return OSError(text)
     if "append" in lower and "schema" in lower:
         return OSError(text)
+    if text.startswith("Too many concurrent writers."):  # a merge's conflict_retries / retry_timeout ran out
+        return OSError(text)
+    if text == "merge insert timed out":  # LanceDB's merge timeout (it raises a RuntimeError)
+        return RuntimeError("Runtime error: merge insert timed out")
     if "merge insert failed" in lower or "Ambiguous merge inserts are prohibited" in text:
         return OSError(text)
     if "does not honour conditional writes" in lower:

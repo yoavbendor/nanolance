@@ -19,6 +19,7 @@ class LanceMergeInsertBuilder:
         self._when_not_matched_insert_all = False
         self._when_not_matched_by_source_delete = False
         self._when_not_matched_by_source_condition: Optional[str] = None
+        self._use_index = True
 
     def when_matched_update_all(self, *, where: Optional[str] = None) -> "LanceMergeInsertBuilder":
         self._when_matched_update_all = True
@@ -35,6 +36,9 @@ class LanceMergeInsertBuilder:
         return self
 
     def use_index(self, use_index: bool) -> "LanceMergeInsertBuilder":
+        """Passed to the merge (see ``nanolance.lance.MergeInsertBuilder.use_index``: nanolance reads no
+        index for a merge, so the key match is a scan either way)."""
+        self._use_index = bool(use_index)
         return self
 
     def execute(self, new_data, on_bad_vectors: str = "error", fill_value: float = 0.0,

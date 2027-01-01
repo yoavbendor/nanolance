@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import datetime
+from datetime import timedelta
 import threading
 
 import pyarrow as pa
@@ -342,3 +343,69 @@ def test_lancedb_partial_one_to_many_merge(tmp_path):
     assert (r.num_updated_rows, r.num_inserted_rows) == (2, 1)
     assert sorted(t.to_arrow().to_pylist(), key=lambda r: (r["id"], str(r["y"]))) == (
         BOTH_UPDATED + UNTOUCHED + [{"id": 9, "x": 6, "y": None}])
+
+
+# ------------------------------------------------------------------- conflict_retries, retry_timeout, timeout
+# They were accepted and ignored. Expected behaviour and messages: pylance 12.0.0 / lancedb 0.39.0.
+
+def _lost_race(tmp_path, partial):
+    """A dataset, a handle on its first version, and a merge committed meanwhile: a merge through the handle
+    conflicts with it (both change row id 2)."""
+    d = tmp_path / "race"
+    lance.write_dataset(pa.table({"id": [1, 2], "x": [0, 0], "y": ["a", "b"]}), d)
+    stale = lance.dataset(d)
+    lance.dataset(d).merge_insert("id").when_matched_update_all().execute(pa.table({"id": [2], "x": [7], "y": ["c"]}))
+    source = pa.table({"id": [2], "x": [9]}) if partial else pa.table({"id": [2], "x": [9], "y": ["z"]})
+    return d, stale, source
+
+
+@pytest.mark.parametrize("partial", [False, True])
+def test_conflict_retries_zero_fails_on_the_first_conflict(tmp_path, partial):
+    d, stale, source = _lost_race(tmp_path, partial)
+    with pytest.raises(OSError, match=r"^Too many concurrent writers\. Attempted 0 retries\."):
+        stale.merge_insert("id").when_matched_update_all().conflict_retries(0).execute(source)
+    assert lance.dataset(d).version == 2
+
+
+@pytest.mark.parametrize("partial", [False, True])
+def test_one_conflict_retry_makes_the_merge_again_from_the_latest_version(tmp_path, partial):
+    d, stale, source = _lost_race(tmp_path, partial)
+    stale.merge_insert("id").when_matched_update_all().conflict_retries(1).execute(source)
+    y = "c" if partial else "z"  # a partial merge keeps the concurrent writer's y
+    assert sorted(lance.dataset(d).to_table().to_pylist(), key=lambda r: r["id"]) == [
+        {"id": 1, "x": 0, "y": "a"}, {"id": 2, "x": 9, "y": y}]
+
+
+@pytest.mark.parametrize("partial", [False, True])
+def test_a_zero_retry_timeout_stops_after_the_first_attempt(tmp_path, partial):
+    _, stale, source = _lost_race(tmp_path, partial)
+    with pytest.raises(OSError, match=r"^Too many concurrent writers\. Attempted 1 times, but failed on "
+                                      r"retry_timeout of 0\.000 seconds\."):
+        stale.merge_insert("id").when_matched_update_all().retry_timeout(timedelta(0)).execute(source)
+
+
+def test_conflict_retries_refuses_a_negative_count(tmp_path):
+    lance.write_dataset(pa.table({"id": [1]}), tmp_path / "d")
+    with pytest.raises(OverflowError):
+        lance.dataset(tmp_path / "d").merge_insert("id").conflict_retries(-1)
+
+
+@pytest.mark.parametrize("limit", [timedelta(0), timedelta(microseconds=1)])
+def test_lancedb_merge_timeout_covers_the_first_attempt(tmp_path, limit):
+    t = _table(tmp_path, pa.table({"id": list(range(1000)), "x": [0] * 1000}))
+    with pytest.raises(RuntimeError, match="merge insert timed out"):
+        t.merge_insert("id").when_matched_update_all().execute(pa.table({"id": [1], "x": [5]}), timeout=limit)
+    assert t.version == 1
+    r = t.merge_insert("id").when_matched_update_all().execute(pa.table({"id": [1], "x": [5]}),
+                                                               timeout=timedelta(seconds=30))
+    assert (r.num_updated_rows, r.num_attempts, t.version) == (1, 1, 2)
+
+
+def test_use_index_is_recorded_and_the_merge_is_the_same(tmp_path):
+    lance.write_dataset(pa.table({"id": [1, 2], "x": [0, 0]}), tmp_path / "d")
+    ds = lance.dataset(tmp_path / "d")
+    ds.create_scalar_index("id", "BTREE")
+    builder = ds.merge_insert("id").when_matched_update_all().use_index(False)
+    assert "use_index=False" in builder.explain_plan(verbose=True)
+    assert builder.execute(pa.table({"id": [2], "x": [5]}))["num_updated_rows"] == 1
+    assert lance.dataset(tmp_path / "d").to_table().to_pylist() == [{"id": 1, "x": 0}, {"id": 2, "x": 5}]

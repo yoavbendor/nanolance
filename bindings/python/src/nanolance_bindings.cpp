@@ -44,6 +44,7 @@
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
+#include <chrono>
 #include <memory>
 #include <exception>
 #include <mutex>
@@ -1784,10 +1785,17 @@ NB_MODULE(_nanolance, m) {
                                  bool uncommitted, const std::vector<std::string>& target_dirs,
                                  const std::vector<std::uint32_t>& target_base_ids,
                                  std::optional<std::uint64_t> read_version, bool rerun_on_conflict,
-                                 const std::string& address_column) {
+                                 const std::string& address_column, std::uint32_t conflict_retries,
+                                 double retry_timeout_s, std::optional<double> timeout_s) {
         nano_lance::MergeInsertSpec spec;
         spec.rerun_on_conflict = rerun_on_conflict;
         spec.address_column = address_column;
+        spec.conflict_retries = conflict_retries;
+        spec.retry_timeout = std::chrono::milliseconds(static_cast<std::int64_t>(retry_timeout_s * 1000.0));
+        if (timeout_s) {
+            spec.deadline = std::chrono::steady_clock::now() +
+                            std::chrono::milliseconds(static_cast<std::int64_t>(*timeout_s * 1000.0));
+        }
         nano_lance::MergeInsertSpec::Uncommitted transaction;
         if (uncommitted) {
             spec.uncommitted = &transaction;
@@ -1815,6 +1823,7 @@ NB_MODULE(_nanolance, m) {
         });
         nb::dict d;
         d["num_inserted_rows"] = stats.inserted;
+        d["num_attempts"] = stats.attempts;
         d["num_updated_rows"] = stats.updated;
         d["num_deleted_rows"] = stats.deleted;
         if (uncommitted) {
