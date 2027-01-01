@@ -2,6 +2,27 @@
 
 Breaking changes to the public interface, newest first.
 
+## Lance 15's full-text search under the lance15 profile
+
+Measured against pylance 15.0.0; the lance12 profile is unchanged.
+
+- **Corpus statistics**: an exact Match or a Phrase at the root, on one row-document column, scores with the
+  index's statistics and every unindexed row's, whatever the filter (the filter applies when rows are
+  returned). A plain text query (a string, or `{"query", "columns"}`) on one column counts as a Match;
+  a `multi_match` of match queries does not.
+- **Fuzzy Match beside unindexed rows**: each query position's terms expand over the index's dictionary and the
+  unindexed rows' words together, in key order under one `max_expansions` budget. The indexed and unindexed
+  rows then score as one corpus with those terms.
+- **ngram**: a query's grams are independent terms, so AND needs every gram (Lance 12: any).
+- **Code tokenizer with `split_identifiers`**: a token at the previous one's position (a part beside its
+  preserved original) does not add to the document's length, in the index and in the unindexed rows.
+- **Phrase positions** count from the query's smallest token position (Jieba's search mode emits overlapping
+  terms out of order).
+- Tests: `test_fts.py`, `test_fts_nested.py`, `test_fts_lists.py` and `test_fts_jieba.py` join the pylance
+  15 CI step. pylance 15 numbers one fragment's documents in the order its build workers finish, so the
+  byte comparison of block-256 builds runs pylance with `num_workers=1`. The list-element limit test
+  compares the kept scores best first, because pylance 15 picks at random among rows tied at the cut.
+
 ## IVF_RQ and Hamming searches stop after the first pass when the prefilter passes fewer rows than k
 
 - **Fix**: with a prefilter that passes fewer rows than k, Lance searches no partitions past the first pass

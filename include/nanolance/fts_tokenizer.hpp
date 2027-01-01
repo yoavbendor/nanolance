@@ -117,6 +117,11 @@ public:
 
     const AnalyzerParams& params() const { return params_; }
 
+    /// A document's length for BM25: its token count. Under the lance15 profile, a code tokenizer that
+    /// splits identifiers counts a token at the previous one's position (a part beside its preserved
+    /// original) no more (Lance 15's discount_overlaps); Lance 12 counted every token.
+    std::uint32_t document_length(const std::vector<Token>& tokens) const;
+
 private:
     void emit(std::string_view word, std::uint32_t position, std::vector<Token>& out) const;
 

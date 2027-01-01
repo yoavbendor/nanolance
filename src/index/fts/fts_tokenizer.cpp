@@ -663,6 +663,17 @@ void Analyzer::emit(std::string_view word, std::uint32_t position, std::vector<T
     out.push_back(Token{std::move(text), position, false});
 }
 
+std::uint32_t Analyzer::document_length(const std::vector<Token>& tokens) const {
+    if (lance_compat() != LanceCompat::Lance15 || params_.base_tokenizer != "code" || !params_.split_identifiers) {
+        return static_cast<std::uint32_t>(tokens.size());
+    }
+    std::uint32_t n = 0;
+    for (std::size_t i = 0; i < tokens.size(); ++i) {
+        n += (i == 0 || tokens[i].position != tokens[i - 1].position) ? 1U : 0U;
+    }
+    return n;
+}
+
 void Analyzer::tokenize(std::string_view text, std::vector<Token>& out) const {
     std::string normalized;
     if (params_.normalizes() && !unicode::is_ascii(text)) {

@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Yoav Bendor
 
 #include "nanolance/base_paths.hpp"
+#include "nanolance/compat.hpp"
 #include "nanolance/fts_search.hpp"
 #include "nanolance/work_stats.hpp"
 #include "nanolance/overlays.hpp"
@@ -1125,6 +1126,7 @@ struct FlatDocs {
     std::vector<std::uint32_t> elements;  // list-element documents: each one's position in its list
     std::vector<std::vector<std::string>> tokens;  // only documents with tokens
     std::vector<std::vector<std::uint32_t>> positions;  // each token's position
+    std::vector<std::uint32_t> lengths;                 // each document's (Analyzer::document_length)
     std::uint64_t total_tokens = 0;
 };
 
@@ -1140,10 +1142,50 @@ struct ColumnIndex {
     std::uint64_t total_tokens = 0;
     bool flat_loaded = false;
     FlatDocs flat;
+    /// Lance 15's corpus statistics: every live row of the unindexed fragments, whatever the filter.
+    bool corpus_loaded = false;
+    bool has_lists = false;  // the documents are lists of strings (Lance 15 keeps their own statistics)
+    FlatDocs corpus;
 };
 
 struct MatchTerms;
 struct MatchScoring;
+
+/// Lance 15's corpus query (its scanner's plan_corpus_query): a root exact Match or a Phrase on one column,
+/// at row granularity, over every fragment, with a limit other than 0.
+/// `columns`: how many columns the root query resolves to (a MultiMatch with none named: every indexed one).
+bool corpus_query(const FtsSearchRequest& r, std::size_t columns) {
+    if (lance_compat() != LanceCompat::Lance15 || r.fast_search || !r.segments.empty() || (r.limit && *r.limit == 0U)) {
+        return false;
+    }
+    const FtsQuery& q = r.query;
+    if (columns != 1U || q.granularity == DocGranularity::ListElement) {
+        return false;
+    }
+    // A plain text query (a string, or {"query", "columns"}) on one column is Lance's Match once its column
+    // is filled in; a multi_match of match queries (always with boosts) stays a MultiMatch.
+    if (q.kind == FtsQuery::Kind::MultiMatch) {
+        return q.boosts.empty();
+    }
+    if (q.kind == FtsQuery::Kind::Match) {
+        return q.fuzziness.has_value() && *q.fuzziness == 0U;
+    }
+    return q.kind == FtsQuery::Kind::Phrase;
+}
+
+
+/// Sets a flag for one call's extent and restores it after (a nested query keeps its own).
+class CanonicalScope {
+public:
+    CanonicalScope(bool& flag, bool value) : flag_(flag), saved_(flag) { flag_ = value; }
+    ~CanonicalScope() { flag_ = saved_; }
+    CanonicalScope(const CanonicalScope&) = delete;
+    CanonicalScope& operator=(const CanonicalScope&) = delete;
+
+private:
+    bool& flag_;
+    bool saved_;
+};
 
 struct Search {
     std::filesystem::path path;
@@ -1172,7 +1214,26 @@ struct Search {
     std::size_t indexed_used_ = 0;  // matches answered from an index
     bool element_used_ = false;     // some match was answered by list-element documents
 
-    bool scan_flat(ColumnIndex& c, std::string& error);
+    bool load_flat(ColumnIndex& c, std::string& error);
+    bool scan_flat(ColumnIndex& c, FlatDocs& out, bool filtered, std::string& error);
+    const FlatDocs* corpus_docs(ColumnIndex& c, std::string& error);
+    /// Lance 15 scores a root Match (exact) or Phrase on one string column with the whole corpus's
+    /// statistics: the index's plus every live unindexed row's, in both the indexed and the flat arm.
+    bool corpus() const { return corpus_query(*request, root_columns()); }
+    /// How many columns the root query names; a MultiMatch naming none: the indexed row-document columns.
+    std::size_t root_columns() const {
+        const FtsQuery& q = request->query;
+        if (q.kind != FtsQuery::Kind::MultiMatch || !q.columns.empty()) {
+            return q.columns.size();
+        }
+        std::set<std::string> names;
+        for (const auto& [key, c] : columns) {
+            if (!c.element) {
+                names.insert(c.name);
+            }
+        }
+        return names.size();
+    }
     /// Which index (or unindexed documents) of `column` answers `q`: the list-element documents when
     /// `element` is set. Unset granularity: the one index on the column decides.
     bool resolve(const FtsQuery& q, const std::string& column, bool& element, std::string& error) const;
@@ -1184,6 +1245,7 @@ struct Search {
                       std::vector<fts::Token>& query_tokens, Hits& fragment_hits, Hits& out, bool& answered,
                       std::string& error);
     bool match_weights(ColumnIndex& c, const MatchTerms& t, bool fuzzy, MatchScoring& s, std::string& error);
+    bool scoring_extra(ColumnIndex& c, bool fuzzy, MatchScoring& s, const FlatDocs*& extra, std::string& error);
     bool match_partition(std::size_t p, const ColumnIndex& c, const MatchTerms& t, const MatchScoring& s, bool fuzzy,
                          HitSink& sink, std::string& error);
     void match_single_term(const Partition& part, const Posting& posting, float w, std::size_t reps,
@@ -1199,11 +1261,17 @@ struct Search {
                          const MatchTerms& t, const MatchScoring& s, bool fuzzy, const float* norm, HitSink& sink);
     bool match_hits(ColumnIndex& c, const MatchTerms& terms, const MatchScoring& scoring, bool fuzzy,
                     const Hits& fragment_hits, HitSink& sink, std::string& error);
-    void match_unindexed(const ColumnIndex& c, const MatchTerms& t, const std::vector<std::uint64_t>& token_docs,
+    void match_unindexed(const ColumnIndex& c, const MatchTerms& t, const MatchScoring& scoring,
                          HitSink& sink);
     /// A phrase query in progress (match() with every term required, and their positions checked).
     bool phrase_ = false;
     bool flat_pass_ = false;  // a fuzzy query's pass over the unindexed fragments alone (exact tokens)
+    /// A fuzzy Match expanded over the index and the unindexed documents together (Lance 15): scored as one
+    /// corpus, the unindexed documents with the index's rows.
+    bool canonical_ = false;
+    bool canonical_fuzzy(const FtsQuery& q, ColumnIndex& c, bool& use, std::string& error);
+    bool expand_canonical(const FtsQuery& q, ColumnIndex& c, std::vector<fts::Token>& query_tokens,
+                          std::string& error);
     std::uint32_t slop_ = 0;
     /// A partition's scored documents with `need` marks, in row order, into `sink`; the buffers
     /// left zeroed.
@@ -1355,11 +1423,40 @@ bool flat_phrase_matches(const std::vector<std::int32_t>& query_positions,
     return flat_phrase_matches(query_positions, by_query, slop);
 }
 
-bool Search::scan_flat(ColumnIndex& c, std::string& error) {
+bool Search::load_flat(ColumnIndex& c, std::string& error) {
     if (c.flat_loaded) {
         return true;
     }
     c.flat_loaded = true;
+    return scan_flat(c, c.flat, true, error);
+}
+
+/// The corpus documents: the flat ones when no filter or mask narrowed them, else a scan without.
+const FlatDocs* Search::corpus_docs(ColumnIndex& c, std::string& error) {
+    const bool narrowed = request->row_mask != nullptr || (request->filter && request->prefilter);
+    if (!narrowed) {
+        return load_flat(c, error) ? &c.flat : nullptr;
+    }
+    if (!c.corpus_loaded) {
+        c.corpus_loaded = true;
+        if (!scan_flat(c, c.corpus, false, error)) {
+            return nullptr;
+        }
+    }
+    return &c.corpus;
+}
+
+namespace {
+
+/// What narrows a flat scan: the request's mask and prefilter, or nothing for the corpus statistics.
+const RowAddrMask* flat_row_mask(const FtsSearchRequest& r, bool filtered) { return filtered ? r.row_mask : nullptr; }
+const std::string* flat_prefilter(const FtsSearchRequest& r, bool filtered) {
+    return filtered && r.filter && r.prefilter ? &*r.filter : nullptr;
+}
+
+}  // namespace
+
+bool Search::scan_flat(ColumnIndex& c, FlatDocs& out, bool filtered, std::string& error) {
     std::vector<std::uint64_t> frags;
     if (!request->fast_search && request->segments.empty()) {
         for (const auto& f : manifest.fragments) {
@@ -1380,13 +1477,13 @@ bool Search::scan_flat(ColumnIndex& c, std::string& error) {
     const std::vector<std::string> cols = {parts.front()};
     const std::vector<std::string> below(parts.begin() + 1, parts.end());
     LanceScanRequest scan;
-    scan.row_mask = request->row_mask;
+    scan.row_mask = flat_row_mask(*request, filtered);
     scan.columns = &cols;
     scan.has_version = request->has_version;
     scan.version = request->version;
     scan.fragment_ids = &frags;
     scan.with_row_address = true;
-    const std::string* filter = request->filter && request->prefilter ? &*request->filter : nullptr;
+    const std::string* filter = flat_prefilter(*request, filtered);
     scan.filter = filter;
     scan.index_candidates = nano_lance::index_candidates;
     ArrowSchema schema{};
@@ -1423,6 +1520,7 @@ bool Search::scan_flat(ColumnIndex& c, std::string& error) {
                 ok = false;
             }
             const fts::TextColumn kind = fts::text_column_kind(text);
+            c.has_lists |= kind == fts::TextColumn::kStringList;
             if (ok && kind == fts::TextColumn::kNone) {
                 error = "full-text search needs a string column or a list of strings column; " + c.name + " is not one";
                 ok = false;
@@ -1440,13 +1538,15 @@ bool Search::scan_flat(ColumnIndex& c, std::string& error) {
                     words.push_back(std::move(t.text));
                     at.push_back(t.position);
                 }
-                c.flat.addrs.push_back(addr);
+                out.addrs.push_back(addr);
                 if (c.element) {
-                    c.flat.elements.push_back(element);
+                    out.elements.push_back(element);
                 }
-                c.flat.positions.push_back(std::move(at));
-                c.flat.total_tokens += words.size();
-                c.flat.tokens.push_back(std::move(words));
+                out.positions.push_back(std::move(at));
+                const std::uint32_t length = c.index->analyzer.document_length(tokens);
+                out.lengths.push_back(length);
+                out.total_tokens += length;
+                out.tokens.push_back(std::move(words));
             };
             for (std::int64_t r = 0; ok && r < batch.length; ++r) {
                 const std::int64_t row = view.offset + r;
@@ -1489,7 +1589,8 @@ bool Search::scan_flat(ColumnIndex& c, std::string& error) {
     schema.release(&schema);
     if (ok && plan != nullptr) {
         plan->push_back("FlatMatchQuery: column=" + c.name + " (" + std::to_string(frags.size()) +
-                        " unindexed fragments, " + std::to_string(c.flat.addrs.size()) + " documents)");
+                        " unindexed fragments, " + std::to_string(out.addrs.size()) + " documents" +
+                        (filtered ? ")" : ", corpus statistics)"));
     }
     return ok;
 }
@@ -1564,21 +1665,34 @@ bool within_edits(const std::vector<char32_t>& a, const std::vector<char32_t>& b
     return prev[m] <= k;
 }
 
+/// Whether a term is within `k` edits of the query token and starts with its first `prefix` characters.
+struct FuzzyMatcher {
+    FuzzyMatcher(const std::string& token, std::uint32_t edits, std::uint32_t prefix)
+        : query(code_points(token)), keep(std::min<std::size_t>(prefix, query.size())), k(edits) {}
+
+    bool matches(std::string_view key) {
+        const std::vector<char32_t> term = code_points(std::string(key));
+        if (term.size() < keep ||
+            !std::equal(query.begin(), query.begin() + static_cast<std::ptrdiff_t>(keep), term.begin())) {
+            return false;
+        }
+        return within_edits(query, term, k, prev, cur);
+    }
+
+    std::vector<char32_t> query;
+    std::size_t keep;
+    std::uint32_t k;
+    std::vector<std::size_t> prev;
+    std::vector<std::size_t> cur;
+};
+
 // The dictionary terms `token` expands to, in key order, at most max_expansions of them.
 bool expand_token(const InvertedIndex& index, const std::string& token, std::uint32_t k, std::uint32_t prefix,
                   std::uint32_t max_expansions, std::vector<std::string>& out, std::string& error) {
-    const std::vector<char32_t> query = code_points(token);
-    const std::size_t keep = std::min<std::size_t>(prefix, query.size());
+    FuzzyMatcher matcher(token, k, prefix);
     std::set<std::string> found;
-    std::vector<std::size_t> prev;
-    std::vector<std::size_t> cur;
     const auto consider = [&](std::string_view key) {
-        const std::vector<char32_t> term = code_points(std::string(key));
-        if (term.size() < keep || !std::equal(query.begin(), query.begin() + static_cast<std::ptrdiff_t>(keep),
-                                              term.begin())) {
-            return;
-        }
-        if (within_edits(query, term, k, prev, cur)) {
+        if (matcher.matches(key)) {
             found.emplace(key);
         }
     };
@@ -1665,6 +1779,7 @@ struct MatchScoring {
     std::vector<std::uint64_t> token_docs;
     float avg = 0.0F;
     std::vector<float> weights;
+    bool corpus = false;  // the weights are the whole corpus's: the unindexed documents score with them too
 };
 
 /// Distinct tokens, and each query token's place among them (duplicates score again). Outside a phrase,
@@ -1710,9 +1825,17 @@ MatchTerms plan_match_terms(const std::vector<fts::Token>& query_tokens, bool ph
     t.singles = std::all_of(t.groups.begin(), t.groups.end(), [](const auto& g) { return g.size() == 1U; });
     // A phrase: each query term's place, counted from the first term kept (Lance's collect_query_tokens),
     // and every distinct term required.
+    // Lance 15 (finish_tokens) counts them from the smallest position instead: Jieba's search mode emits
+    // overlapping terms out of position order.
     if (phrase) {
+        std::uint32_t base = query_tokens.front().position;
+        if (lance_compat() == LanceCompat::Lance15) {
+            for (const auto& token : query_tokens) {
+                base = std::min(base, token.position);
+            }
+        }
         for (const auto& token : query_tokens) {
-            t.query_positions.push_back(static_cast<std::int32_t>(token.position - query_tokens.front().position));
+            t.query_positions.push_back(static_cast<std::int32_t>(token.position - base));
         }
     }
     t.and_terms = and_operator || phrase;
@@ -1869,6 +1992,14 @@ ColumnIndex* Search::match_column(const FtsQuery& q, const std::string& column, 
 std::vector<fts::Token> Search::match_query_tokens(const ColumnIndex& c, const FtsQuery& q) const {
     std::vector<fts::Token> query_tokens;
     c.index->analyzer.tokenize(q.text, query_tokens);
+    if (lance_compat() == LanceCompat::Lance15 && !phrase_ && c.index->analyzer.params().base_tokenizer == "ngram") {
+        // Lance 15 (finish_tokens): an ngram query's tokens are independent terms, each its own group, so
+        // AND needs every gram and a gram repeated in the query counts again. Lance 12 had them all at
+        // position 0: one group, any gram.
+        for (std::size_t i = 0; i < query_tokens.size(); ++i) {
+            query_tokens[i].position = static_cast<std::uint32_t>(i);
+        }
+    }
     if (phrase_) {
         // ascii_folding_keep_original: a phrase matches on the folded forms, which every indexed word has;
         // its originals would otherwise be required too.
@@ -1925,29 +2056,123 @@ bool Search::expand_fuzzy(const FtsQuery& q, const std::string& column, float bo
     return true;
 }
 
+/// Whether a fuzzy Match takes Lance 15's canonical vocabulary (flat_search.rs): under lance15, a search of
+/// every segment, not fast_search, of row documents with unindexed documents beside the index.
+bool Search::canonical_fuzzy(const FtsQuery& q, ColumnIndex& c, bool& use, std::string& error) {
+    use = false;
+    if (lance_compat() != LanceCompat::Lance15 || request->fast_search || !request->segments.empty() || c.element ||
+        phrase_ || q.fuzziness.value_or(0U) == 0U) {
+        return true;
+    }
+    const FlatDocs* docs = corpus_docs(c, error);
+    if (docs == nullptr) {
+        return false;
+    }
+    use = !docs->addrs.empty();
+    return true;
+}
+
+/// Each query position's distinct terms (ngram tokens: each token's own) expand over the index's dictionary
+/// (its first max_expansions, as the index alone gives them) and the unindexed documents' words, merged in
+/// key order; one budget, spent position by position. An AND with a position left without a term, or no
+/// term at all: no tokens, nothing matches.
+bool Search::expand_canonical(const FtsQuery& q, ColumnIndex& c, std::vector<fts::Token>& query_tokens,
+                              std::string& error) {
+    const FlatDocs* docs = corpus_docs(c, error);
+    if (docs == nullptr) {
+        return false;
+    }
+    std::map<std::uint32_t, std::vector<std::string>> groups;
+    for (const auto& t : query_tokens) {
+        auto& g = groups[t.position];
+        if (std::find(g.begin(), g.end(), t.text) == g.end()) {
+            g.push_back(t.text);
+        }
+    }
+    const std::uint32_t k = q.fuzziness.value_or(0U);
+    std::vector<fts::Token> expanded;
+    std::size_t budget = q.max_expansions;
+    bool every_group = true;
+    for (const auto& [position, terms] : groups) {
+        std::set<std::string> found;
+        std::vector<std::string> from_index;
+        for (const auto& term : terms) {
+            if (!expand_token(*c.index, term, k, q.prefix_length, q.max_expansions, from_index, error)) {
+                return false;
+            }
+            found.insert(from_index.begin(), from_index.end());
+            FuzzyMatcher matcher(term, k, q.prefix_length);
+            for (const auto& words : docs->tokens) {
+                for (const auto& w : words) {
+                    if (found.count(w) == 0U && matcher.matches(w)) {
+                        found.insert(w);
+                    }
+                }
+            }
+        }
+        const std::size_t taken = std::min(budget, found.size());
+        auto it = found.begin();
+        for (std::size_t i = 0; i < taken; ++i, ++it) {
+            expanded.push_back(fts::Token{*it, position, false});
+        }
+        budget -= taken;
+        every_group = every_group && taken > 0U;
+    }
+    if (q.and_operator && !every_group) {
+        expanded.clear();
+    }
+    query_tokens = std::move(expanded);
+    return true;
+}
+
 /// The statistics the indexed documents are scored with. Row documents: the index's own. List-element
 /// documents with unindexed ones beside them: every document's, the unindexed ones counted in (Lance
 /// scores them so, measured against pylance 12.0.0).
+/// The documents outside the index whose statistics the indexed rows score with: a list-element
+/// column's unindexed elements; under Lance 15, a corpus query's unindexed rows (not list rows).
+bool Search::scoring_extra(ColumnIndex& c, bool fuzzy, MatchScoring& s, const FlatDocs*& extra, std::string& error) {
+    extra = nullptr;
+    if (fuzzy && !canonical_) {
+        return true;
+    }
+    if (c.element) {
+        extra = &c.flat;
+        return load_flat(c, error);
+    }
+    if (!corpus() && !canonical_) {
+        return true;
+    }
+    extra = corpus_docs(c, error);
+    if (extra == nullptr) {
+        return false;
+    }
+    if (c.has_lists && !canonical_) {
+        extra = nullptr;
+    } else {
+        s.corpus = true;
+    }
+    return true;
+}
+
 bool Search::match_weights(ColumnIndex& c, const MatchTerms& t, bool fuzzy, MatchScoring& s, std::string& error) {
     const std::size_t nt = t.nt();
     std::uint64_t scoring_docs_total = c.num_docs;
     std::uint64_t scoring_tokens = c.total_tokens;
     std::vector<std::uint64_t> scoring_docs = s.token_docs;
-    if (c.element && !fuzzy) {
-        if (!scan_flat(c, error)) {
-            return false;
-        }
-        if (!c.flat.addrs.empty()) {
-            for (const auto& words : c.flat.tokens) {
-                for (std::size_t k = 0; k < nt; ++k) {
-                    if (std::find(words.begin(), words.end(), t.distinct[k]) != words.end()) {
-                        ++scoring_docs[k];
-                    }
+    const FlatDocs* extra = nullptr;
+    if (!scoring_extra(c, fuzzy, s, extra, error)) {
+        return false;
+    }
+    if (extra != nullptr && !extra->addrs.empty()) {
+        for (const auto& words : extra->tokens) {
+            for (std::size_t k = 0; k < nt; ++k) {
+                if (std::find(words.begin(), words.end(), t.distinct[k]) != words.end()) {
+                    ++scoring_docs[k];
                 }
             }
-            scoring_docs_total += c.flat.addrs.size();
-            scoring_tokens += c.flat.total_tokens;
         }
+        scoring_docs_total += extra->addrs.size();
+        scoring_tokens += extra->total_tokens;
     }
     s.avg = static_cast<float>(scoring_tokens) / static_cast<float>(scoring_docs_total);
     s.weights.assign(nt, 0.0F);
@@ -2125,16 +2350,20 @@ bool Search::match_partition(std::size_t p, const ColumnIndex& c, const MatchTer
 }
 
 /// Documents outside the index: their scores from the index's statistics and theirs.
-void Search::match_unindexed(const ColumnIndex& c, const MatchTerms& t, const std::vector<std::uint64_t>& token_docs,
+void Search::match_unindexed(const ColumnIndex& c, const MatchTerms& t, const MatchScoring& scoring,
                              HitSink& sink) {
     const std::size_t nt = t.nt();
     const std::uint64_t n = c.num_docs + c.flat.addrs.size();
-    const float flat_avg = static_cast<float>(c.total_tokens + c.flat.total_tokens) / static_cast<float>(n);
-    std::vector<std::uint64_t> docs = token_docs;
+    float flat_avg = static_cast<float>(c.total_tokens + c.flat.total_tokens) / static_cast<float>(n);
+    std::vector<std::uint64_t> docs = scoring.token_docs;
     const auto counts = flat_term_counts(c.flat, t.distinct, docs);
     std::vector<float> flat_weights(nt, 0.0F);
     for (std::size_t k = 0; k < nt; ++k) {
         flat_weights[k] = docs[k] == 0U ? 0.0F : idf(docs[k], n);
+    }
+    if (scoring.corpus) {
+        flat_avg = scoring.avg;
+        flat_weights = scoring.weights;
     }
     for (std::size_t d = 0; d < c.flat.tokens.size(); ++d) {
         if (!flat_doc_matches(counts[d], t, phrase_)) {
@@ -2145,7 +2374,7 @@ void Search::match_unindexed(const ColumnIndex& c, const MatchTerms& t, const st
             continue;
         }
         float score = 0.0F;
-        const auto dl = static_cast<std::uint32_t>(c.flat.tokens[d].size());
+        const std::uint32_t dl = c.flat.lengths[d];
         for (const std::size_t k : t.order) {
             if (counts[d][k] != 0U) {
                 score += flat_weights[k] * doc_weight(counts[d][k], dl, flat_avg);
@@ -2164,16 +2393,17 @@ bool Search::match(const FtsQuery& q, const std::string& column, float boost, Hi
     std::vector<fts::Token> query_tokens = match_query_tokens(c, q);
     const bool fuzzy = q.fuzziness.value_or(0U) > 0U && !phrase_ && !flat_pass_;
     Hits fragment_hits;
-    if (fuzzy) {
-        bool answered = false;
-        if (!expand_fuzzy(q, column, boost, c, query_tokens, fragment_hits, out, answered, error)) {
-            return false;
-        }
-        if (answered) {
-            return true;
-        }
+    bool canonical = false;
+    if (fuzzy && !canonical_fuzzy(q, c, canonical, error)) {
+        return false;
     }
-    if (query_tokens.empty()) {
+    const CanonicalScope scope(canonical_, canonical);
+    bool answered = false;
+    if (canonical ? !expand_canonical(q, c, query_tokens, error)
+                  : fuzzy && !expand_fuzzy(q, column, boost, c, query_tokens, fragment_hits, out, answered, error)) {
+        return false;
+    }
+    if (answered || query_tokens.empty()) {
         return true;
     }
     const MatchTerms terms = plan_match_terms(query_tokens, phrase_, q.and_operator);
@@ -2200,14 +2430,14 @@ bool Search::match_hits(ColumnIndex& c, const MatchTerms& terms, const MatchScor
             return false;
         }
     }
-    if (!scan_flat(c, error)) {
+    if (!load_flat(c, error)) {
         return false;
     }
     for (const auto& h : fragment_hits) {
         sink.add(h.row, h.element, h.score);
     }
-    if (!fuzzy && !c.flat.addrs.empty()) {
-        match_unindexed(c, terms, scoring.token_docs, sink);
+    if ((!fuzzy || canonical_) && !c.flat.addrs.empty()) {
+        match_unindexed(c, terms, scoring, sink);
     }
     return true;
 }

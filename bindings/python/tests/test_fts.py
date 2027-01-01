@@ -11,6 +11,7 @@ what pylance's holds for the same data: the same vocabulary, postings, block sco
 from __future__ import annotations
 
 import glob
+import importlib.metadata
 import json
 import os
 import random
@@ -480,6 +481,14 @@ def _block_table(n=1200, seed=5):
     return pa.table({"id": pa.array(range(n), pa.int64()), "text": pa.array(texts, pa.string())}), texts
 
 
+def _one_worker(mod):
+    """pylance 15 numbers one fragment's documents in the order its build workers finish (two builds of
+    one table differ); with one worker its build equals nanolance's. pylance 12's equals it without."""
+    if mod is nl or int(importlib.metadata.version("pylance").split(".")[0]) < 15:
+        return {}
+    return {"num_workers": 1}
+
+
 @pytest.mark.parametrize("with_position", [False, True])
 def test_block_256_builds_match_pylance(lance, tmp_path, with_position):
     table, texts = _block_table()
@@ -487,7 +496,7 @@ def test_block_256_builds_match_pylance(lance, tmp_path, with_position):
         # One fragment: pylance numbers the tokens in the order its fragment workers finish.
         mod.write_dataset(table, str(tmp_path / f"{who}.lance"))
         mod.dataset(str(tmp_path / f"{who}.lance")).create_scalar_index(
-            "text", "INVERTED", block_size=256, with_position=with_position)
+            "text", "INVERTED", block_size=256, with_position=with_position, **_one_worker(mod))
     p, n = str(tmp_path / "p.lance"), str(tmp_path / "n.lance")
     for path in (p, n):  # block 256 defaults to format 3
         assert lance.dataset(path).describe_indices()[0].segments[0].index_version == 3
