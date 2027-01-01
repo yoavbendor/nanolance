@@ -6,6 +6,7 @@
 // the evaluator walks the tree per row, which costs tens of nanoseconds a row -- small next to the
 // decode that produced the batch.
 
+#include "nanolance/compat.hpp"
 #include "nanolance/expr.hpp"
 #include "nanolance/jsonb.hpp"
 #include "base/float_text.hpp"
@@ -2407,9 +2408,15 @@ const char* time_unit_abbrev(ArrowTimeUnit unit) {
     }
 }
 
+/// The unit of timestamp - timestamp: the coarser of the two in Lance 12 (its DataFusion), the finer in
+/// Lance 15, whose DataFusion keeps every digit of both.
+ArrowTimeUnit timestamp_difference_unit(ArrowTimeUnit a, ArrowTimeUnit b) {
+    return lance_compat() == LanceCompat::Lance15 ? std::max(a, b) : std::min(a, b);
+}
+
 /// A projected duration, timestamp or date sum or difference, as pylance 12 types it (EXPR_TYPES C3):
 /// duration +/- duration of one unit; timestamp +/- duration (the timestamp's unit); timestamp -
-/// timestamp (the coarser unit); date - date (days). Mixed-unit durations are refused: pylance gives
+/// timestamp (the coarser unit; the finer under the lance15 profile); date - date (days). Mixed-unit durations are refused: pylance gives
 /// a month_day_nano_interval. `handled` is false for other operands (the caller keeps its rules).
 Value temporal_arith(Op op, const Value& a, const Value& b, Context& ctx, bool& handled) {
     handled = true;
@@ -2435,8 +2442,8 @@ Value temporal_arith(Op op, const Value& a, const Value& b, Context& ctx, bool& 
         return r;
     }
     if (op == Op::Sub && a.kind == Kind::Timestamp && b.kind == Kind::Timestamp) {
-        // both sides are cut to the coarser unit, then subtracted
-        const ArrowTimeUnit unit = std::min(a.unit, b.unit);
+        // both sides are cut to the result's unit, then subtracted (exact when it is the finer one)
+        const ArrowTimeUnit unit = timestamp_difference_unit(a.unit, b.unit);
         const std::int64_t per = unit_to_ns(unit);
         return Value::duration(a.i / per - b.i / per, unit);
     }
@@ -4604,6 +4611,22 @@ void coerce_literals_to(const Node& n, const Node& column, LiteralTargets& targe
     }
 }
 
+/// Lance 15's is_literal_only_same_type_expr: literals joined by arithmetic only.
+bool literal_only(const Node& n) {
+    if (n.op == Op::Literal) {
+        return true;
+    }
+    const bool arith = n.op == Op::Add || n.op == Op::Sub || n.op == Op::Mul || n.op == Op::Div || n.op == Op::Mod;
+    return arith && n.args.size() == 2 && literal_only(*n.args[0]) && literal_only(*n.args[1]);
+}
+
+/// Lance 12 gives every literal of `col op (...)` the column's type. Lance 15 does so only when the right side is
+/// literals alone, and leaves the rest to DataFusion ("recursively resolving them can narrow literals to an
+/// inner column's type before arithmetic promotes its operands"): in `dec + i32 * 2` the 2 stays Int64.
+bool coerces_right_side(const Node& right) {
+    return is_binary(right) && (lance_compat() != LanceCompat::Lance15 || literal_only(right));
+}
+
 void resolve_literals(const Node& n, LiteralTargets& targets) {
     if ((n.op == Op::And || n.op == Op::Or) && n.args.size() == 2) {
         resolve_literals(*n.args[0], targets);
@@ -4618,7 +4641,7 @@ void resolve_literals(const Node& n, LiteralTargets& targets) {
     if (left.op == Op::Column) {
         if (right.op == Op::Literal) {
             targets[&right] = &left;
-        } else if (is_binary(right)) {
+        } else if (coerces_right_side(right)) {
             coerce_literals_to(*right.args[0], left, targets);
             coerce_literals_to(*right.args[1], left, targets);
         }
@@ -5264,7 +5287,7 @@ bool temporal_result(Op op, const TypeGuess& a, const TypeGuess& b, TypeGuess& g
     }
     if (op == Op::Sub && a.type == NANOARROW_TYPE_TIMESTAMP && b.type == NANOARROW_TYPE_TIMESTAMP) {
         g.type = NANOARROW_TYPE_DURATION;
-        g.unit = std::min(a.unit, b.unit);
+        g.unit = timestamp_difference_unit(a.unit, b.unit);
         return true;
     }
     if (op == Op::Sub && a.type == NANOARROW_TYPE_DATE32 && b.type == NANOARROW_TYPE_DATE32) {

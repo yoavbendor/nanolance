@@ -2,6 +2,15 @@
 
 Breaking changes to the public interface, newest first.
 
+## Lance 15's projection typing under the lance15 profile
+
+- **`timestamp - timestamp` is a duration in the finer unit** (Lance 15's DataFusion keeps every digit);
+  Lance 12 used the coarser one.
+- **In `col op (expr)` only a literal-only right side takes the column's type**, as Lance 15's `resolve_expr`
+  does; other literals keep DataFusion's types (`dec + i32 * 2` is decimal(23, 2), not (22, 2)).
+  Comparing an integer or decimal column with a float literal by exact value (Lance 15's numeric_coercion)
+  is not ported yet.
+
 ## Lance 15's IVF_RQ dot estimator under the lance15 profile
 
 - **Under `lance15` an IVF_RQ search with the dot metric scores rows as Lance 15 does.** Lance 15 scales a
