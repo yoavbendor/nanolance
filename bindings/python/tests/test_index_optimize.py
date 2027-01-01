@@ -130,9 +130,10 @@ def test_optimize_after_append(lance, tmp_path, builder):
 
     ds = lance.dataset(ours)
     frags = sorted(f.fragment_id for f in ds.get_fragments())
-    # pylance 15 keeps a delta segment for the appended fragments of a vector index it built itself;
-    # pylance 12 folds every index into one segment. The comparison with its own result covers both.
-    vector_delta = builder == "pylance" and int(importlib.metadata.version("pylance").split(".")[0]) >= 15
+    # pylance 15 keeps a delta segment for the appended fragments of a vector index whose details record a
+    # partition size, which its builds given a partition count do, and nanolance's under lance15; pylance 12
+    # folds every index into one segment. The comparison with pylance's own result covers both.
+    vector_delta = int(importlib.metadata.version("pylance").split(".")[0]) >= 15
     for name, segments in _segments(lance, ours).items():
         if not (vector_delta and name in ("flat_idx", "pq_idx")):
             assert segments == [frags], name
