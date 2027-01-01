@@ -380,6 +380,22 @@ def count_rows(path: Union[str, os.PathLike]) -> int:
     return int(_nanolance.count_rows(Path(path)))
 
 
+def set_compat(name: str) -> None:
+    """The Lance release nanolance behaves as where releases differ in behaviour, not in format:
+    ``"lance12"`` (the default) or ``"lance15"``. Process-wide; ``NANOLANCE_COMPAT`` sets it at start-up.
+
+    Today it picks the partition count a vector search probes when ``nprobes`` is not given: Lance 15
+    calibrated it for every IVF index and for dot, so under ``"lance15"`` nanolance answers as pylance 15.
+    What datasets hold is read and kept whatever the setting.
+    """
+    _nanolance.set_compat(str(name))
+
+
+def get_compat() -> str:
+    """The Lance release nanolance behaves as (see :func:`set_compat`)."""
+    return str(_nanolance.get_compat())
+
+
 def set_threads(threads: int) -> None:
     """Threads nanolance may use for reads and writes, the calling thread included.
 
@@ -418,6 +434,8 @@ __all__ = [
     "open_stream",
     "read_schema",
     "count_rows",
+    "set_compat",
+    "get_compat",
     "set_threads",
     "get_threads",
     "WriteOptions",

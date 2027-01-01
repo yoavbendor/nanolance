@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "nanolance/compat.hpp"
 #include <array>
 #include <cstdint>
 #include <filesystem>
@@ -50,6 +51,10 @@ struct NearestQuery {
     /// there is no maximum), at most `maximum_nprobes` (all when unset). `nprobes` sets both.
     std::uint32_t minimum_nprobes = 1;
     std::optional<std::uint32_t> maximum_nprobes;
+    /// Whose probe budget the adaptive count follows (lance_compat() when the query is made): Lance 12
+    /// calibrated it for IVF_FLAT under L2 and cosine with k <= 100, Lance 15 for every IVF index, L2,
+    /// cosine and dot, k <= 100000, a maximum and a refine factor included.
+    LanceCompat compat = lance_compat();
     /// Re-score the best `k * refine_factor` index candidates exactly and return the best k.
     std::optional<std::uint32_t> refine_factor;
     /// HNSW: the search beam's width; unset: 1.5 times the candidates kept (Lance's default).

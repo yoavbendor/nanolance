@@ -4,6 +4,7 @@
 /// `nanolance::nanolance`. docs/HEADERS.md lists each header and what is public; docs/USING.md and
 /// docs/RECIPES.md show how to use them. tests/api/api_surface.cpp pins these names and signatures.
 
+#include "nanolance/compat.hpp"              // the Lance release nanolance behaves as
 #include "nanolance/dataset.hpp"             // versions, fragments, restore, metadata
 #include "nanolance/dataset_ops.hpp"         // delete, update, merge insert, columns, compaction
 #include "nanolance/dataset_refs.hpp"        // tags, branches, cleanup, clones

@@ -77,6 +77,10 @@ using Columns = std::vector<std::pair<std::string, std::string>>;
                                  nl::CleanupResult&, std::string&) = &nl::cleanup_old_versions;
 [[maybe_unused]] void (*set_threads)(std::size_t) = &nl::parallel::set_threads;
 [[maybe_unused]] std::size_t (*thread_count)() = &nl::parallel::threads;
+[[maybe_unused]] void (*set_compat)(nl::LanceCompat) = &nl::set_lance_compat;
+[[maybe_unused]] nl::LanceCompat (*compat)() = &nl::lance_compat;
+[[maybe_unused]] bool (*parse_compat)(std::string_view, nl::LanceCompat&) = &nl::parse_lance_compat;
+[[maybe_unused]] const char* (*compat_name)(nl::LanceCompat) = &nl::lance_compat_name;
 [[maybe_unused]] const char* (*version_string)() = &nanolance::library_version;
 
 // The C API.

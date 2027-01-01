@@ -2,8 +2,28 @@
 
 from __future__ import annotations
 
+from importlib import metadata
+
 import pyarrow as pa
 import pytest
+
+import nanolance
+
+
+def _pylance_major() -> int | None:
+    try:
+        return int(metadata.version("pylance").split(".")[0])
+    except metadata.PackageNotFoundError:
+        return None
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _behave_as_the_installed_pylance():
+    """nanolance behaves as the pylance the suite compares it with: Lance 15's behaviour under pylance 15
+    and newer (nanolance.set_compat), Lance 12's -- the default -- otherwise."""
+    major = _pylance_major()
+    nanolance.set_compat("lance15" if major is not None and major >= 15 else "lance12")
+    yield
 
 
 @pytest.fixture
