@@ -2516,9 +2516,11 @@ NB_MODULE(_nanolance, m) {
                                         std::uint32_t hnsw_m, std::uint32_t ef_construction,
                                         std::uint32_t max_level, std::optional<nb::bytes> ivf_centroids,
                                         std::optional<nb::bytes> pq_codebook, bool skip_transpose,
-                                        std::optional<std::uint64_t> read_version, nb::object progress) {
+                                        std::optional<std::uint64_t> read_version, nb::object progress,
+                                        bool train) {
         nano_lance::VectorIndexOptions o;
         o.read_version = read_version;
+        o.train = train;
         o.type = type;
         o.ivf_centroids = floats_of(ivf_centroids);
         o.pq_codebook = floats_of(pq_codebook);
@@ -2554,7 +2556,7 @@ NB_MODULE(_nanolance, m) {
        nb::arg("max_iters"), nb::arg("sample_rate"), nb::arg("seed"), nb::arg("hnsw_m"),
        nb::arg("ef_construction"), nb::arg("max_level"), nb::arg("ivf_centroids") = nb::none(),
        nb::arg("pq_codebook") = nb::none(), nb::arg("skip_transpose") = false,
-        nb::arg("read_version") = nb::none(), nb::arg("progress") = nb::none());
+        nb::arg("read_version") = nb::none(), nb::arg("progress") = nb::none(), nb::arg("train") = true);
     m.def("_ds_drop_columns", [](const std::filesystem::path& path, const std::vector<std::string>& columns,
                                  std::optional<std::uint64_t> read_version) {
         std::uint64_t version = 0;

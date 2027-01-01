@@ -1938,7 +1938,10 @@ class LanceDataset(pa.dataset.Dataset):
                               ("fragment_ids", fragment_ids), ("index_uuid", index_uuid)):
             if value is not None:
                 raise unsupported(f"create_index option {option}")
-        if not train or (kind == "IVF_RQ" and self.count_rows() == 0):  # pylance refuses an empty vector index too
+        # pylance 12 refuses an untrained vector index (and IVF_RQ over an empty table); pylance 15 records it
+        # as a definition without files, which optimize trains once the table has the vectors.
+        lance15 = _nanolance.get_compat() == "lance15"
+        if not lance15 and (not train or (kind == "IVF_RQ" and self.count_rows() == 0)):
             raise NotImplementedError(
                 f"Not supported: Creating empty vector indices with train=False is not yet implemented. "
                 f"Index '{name or f'{column}_idx'}' for column '{column}' cannot be created without training.")
@@ -2015,7 +2018,8 @@ class LanceDataset(pa.dataset.Dataset):
                     None if target_partition_size is None else int(target_partition_size),
                     0 if num_sub_vectors is None else int(num_sub_vectors), num_bits, max_iters, sample_rate,
                     None if seed is None else int(seed), hnsw_m, ef_construction, max_level,
-                    centroids_bytes, codebook_bytes, skip_transpose, self._version, native_progress)
+                    centroids_bytes, codebook_bytes, skip_transpose, self._version, native_progress,
+                    bool(train) or not lance15)
         except Exception:
             if callback_errors:
                 raise callback_errors[0] from None
@@ -3190,6 +3194,8 @@ def _lance_errors():
         if "mismatch across shards" in text or "do not share a storage format" in text or (
                 "multivector type supports only cosine distance" in text):  # pylance's Rust error, as it raises it
             raise RuntimeError(f"LanceError(Index): {text}") from None
+        if text.startswith(("KMeans cannot train", "Not enough rows to train PQ")):
+            raise RuntimeError(f"Unprocessable: {text}") from None  # Lance's Error::unprocessable, as pylance words it
         if ("KMeans cannot train" in text or "Not enough rows to train PQ" in text or "already exists" in text
                 or "num_bits" in text):
             raise RuntimeError(text) from None

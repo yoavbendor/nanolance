@@ -2,6 +2,24 @@
 
 Breaking changes to the public interface, newest first.
 
+## Lance 15's vector build policy under the lance15 profile
+
+- **`VectorIndexOptions::train`** (new, default `true`). `false` records the index without training it, as
+  Lance 15's `train=False` does: a definition in the manifest, with no files and no fragments. `optimize`
+  trains it later. It applies under the lance15 profile only; `create_index(train=False)` still raises
+  `NotImplementedError` under lance12, as pylance 12 does.
+- **A whole-table build under lance15** sizes itself as Lance 15's does (`vector.rs`
+  `supported_num_partitions`, `create.rs` `should_train_index`):
+  - given more partitions than its vectors support, it trains fewer instead of failing. The cap is vectors
+    / sample_rate for an IVF_PQ-based index (3 of 6 partitions at 900 rows), else one partition per vector;
+  - with no vectors, or fewer than its PQ codebook's 2^num_bits, it records the index untrained.
+  - Under lance12 these builds fail as before. Their messages now start with `Unprocessable:`, as
+    pylance 12's do.
+- Measured: for seven small-table builds, nanolance under each pylance gives the same error as that
+  pylance, or the same rows, fragments, partition count, details and version. pylance 15 reads, searches and
+  trains an untrained index nanolance wrote, with the same result as nanolance's own optimize
+  (`test_vector_build_policy.py`).
+
 ## Vector index details from the manifest; Lance 15's untrained vector indexes
 
 - **`describe_indices()` details** of a vector index come from the manifest's `VectorIndexDetails`, as
