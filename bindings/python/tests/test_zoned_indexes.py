@@ -121,9 +121,20 @@ def test_zonemap_files_match_pylance(lance, tmp_path, column):
     paths = _both_build(lance, tmp_path, [column])
     theirs, theirs_meta = _zone_table(lance, paths["pylance"])
     ours, ours_meta = _zone_table(lance, paths["nanolance"])
+    assert ours_meta == theirs_meta == {"rows_per_zone": "8192", "null_bitmap": "1"}
+    if "negative_nan_count" in theirs.schema.names:
+        # Lance 15 writes version 1 (nanolance writes 0): the same columns plus negative_nan_count, and a
+        # zone with NaNs keeps its largest number as max where version 0 puts NaN.
+        theirs = theirs.drop_columns(["negative_nan_count"])
+        mine, other = ours.to_pylist(), theirs.to_pylist()
+        for a, b in zip(mine, other):
+            if a["nan_count"]:
+                a["max"] = b["max"] = None
+        assert ours.schema.remove_metadata() == theirs.schema.remove_metadata()
+        assert repr(mine) == repr(other)
+        return
     assert ours.schema == theirs.schema
     assert repr(ours.to_pylist()) == repr(theirs.to_pylist())  # NaN is no equal to itself
-    assert ours_meta == theirs_meta == {"rows_per_zone": "8192", "null_bitmap": "1"}
 
 
 def test_zonemap_nanolance_index_read_by_pylance(lance, tmp_path):
@@ -178,8 +189,50 @@ def test_zonemap_nan_and_null_statistics_match_pylance(lance, tmp_path):
     b, _ = _zone_table(lance, theirs)
     (za,), (zb,) = a.to_pylist(), b.to_pylist()
     assert (za["min"], za["null_count"], za["nan_count"]) == (zb["min"], zb["null_count"], zb["nan_count"]) == (1.0, 1, 1)
-    assert str(za["max"]) == str(zb["max"]) == "nan"
+    assert str(za["max"]) == "nan"  # nanolance writes version 0: a zone with NaNs has NaN as its max
+    if "negative_nan_count" in zb:  # Lance 15 writes version 1: bounds without NaNs, and their sign split
+        assert (zb["max"], zb["negative_nan_count"]) == (3.0, 0)
+    else:
+        assert str(zb["max"]) == "nan"
     assert nl.dataset(ours).to_table(filter="x > 2.0", columns=["x"]).num_rows == 2  # 3.0 and NaN
+    assert nl.dataset(theirs).to_table(filter="x > 2.0", columns=["x"]).num_rows == 2
+
+
+def test_nanolance_answers_through_the_zonemap_pylance_wrote(lance, tmp_path):
+    """Whichever zonemap version the installed pylance writes (0, or 1 from Lance 15 on, where min and max
+    leave NaNs out and an all-NaN zone has none), nanolance's answers through it equal a scan's."""
+    import struct
+
+    neg_nan = struct.unpack("<d", struct.pack("<Q", 0xFFF8000000000000))[0]
+    # Four zones of 8192 rows: 0-999; 0-99 and NaNs; all NaN; 0-99 with nulls and negative NaNs. Only the
+    # NaNs of zones 1 and 2 pass "x > 500" there: a version 1 zone's bounds (0-99, or none) leave them out.
+    # One zone per fragment, so a zone the index prunes is a fragment nanolance does not read at all.
+    n = 4 * 8192
+    values = []
+    for i in range(n):
+        zone = i // 8192
+        if zone == 1 and i % 100 == 0 or zone == 2:
+            values.append(float("nan"))
+        elif zone == 3 and i % 50 == 0:
+            values.append(None if i % 100 else neg_nan)
+        else:
+            values.append(float(i % (1000 if zone == 0 else 100)))
+    table = pa.table({"id": pa.array(range(n), pa.int64()), "x": pa.array(values, pa.float64())})
+    path = _fresh(tmp_path, "zm_pylance.lance")
+    lance.write_dataset(table, path, max_rows_per_file=8192)
+    lance.dataset(path).create_scalar_index("x", "ZONEMAP")
+    ours, theirs = nl.dataset(path), lance.dataset(path)
+    # Through the index, nanolance answers as its own scan does, for every predicate.
+    for f in ("x > 500", "x > 5000", "x >= 999", "x < 1", "x = 500", "x <> 500", "x BETWEEN 10 AND 20", "x IS NULL",
+              "x IS NOT NULL", "x > 990 OR x < 1", "x IN (1.0, 999.0)"):
+        scanned = _ids(ours.to_table(filter=f, columns=["id"], use_scalar_index=False))
+        assert _ids(ours.to_table(filter=f, columns=["id"])) == scanned, f
+        assert ours.count_rows(filter=f) == len(scanned), f
+    # And as pylance does where the two agree on NaN: Lance 15 orders a negative NaN above every number,
+    # Lance 12 and nanolance below (notes/LANCE_CATCHUP_PLAN.md, expression semantics).
+    for f in ("x = 500", "x BETWEEN 10 AND 20", "x IS NULL", "x IS NOT NULL", "x IN (1.0, 999.0)"):
+        assert _ids(ours.to_table(filter=f, columns=["id"])) == _ids(
+            theirs.to_table(filter=f, columns=["id"], use_scalar_index=False)), f
 
 
 def test_zonemap_maintenance_matches_pylance(lance, tmp_path):
@@ -472,3 +525,23 @@ def test_zonemap_in_list_binds_no_predicate_per_value(tmp_path):
     stats = nanolance._work_stats()
     assert got == len(wanted)
     assert stats["index_evaluations"] <= 2, stats
+
+
+def test_nanolance_optimizes_the_zonemap_pylance_wrote(lance, tmp_path):
+    """nanolance appends to a dataset with a pylance zonemap and optimizes it: the rebuilt segment is labelled
+    as the version nanolance writes (0), so pylance -- 15 included, which writes version 1 and reads a
+    version 1 label as an eight-column file -- reads it, and both answer as a scan does."""
+    def rows(a, b):
+        return pa.table({"id": pa.array(range(a, b), pa.int64()),
+                         "x": pa.array([float("nan") if i % 97 == 0 else float(i % 1000) for i in range(a, b)])})
+
+    path = _fresh(tmp_path, "zm_optimize.lance")
+    lance.write_dataset(rows(0, 20_000), path, max_rows_per_file=10_000)
+    lance.dataset(path).create_scalar_index("x", "ZONEMAP")
+    nl.write_dataset(rows(20_000, 30_000), path, mode="append")
+    nl.dataset(path).optimize.optimize_indices()
+    theirs = lance.dataset(path)
+    for f in ("x > 990", "x < 5", "x = 500", "x IS NULL"):
+        scanned = _ids(theirs.to_table(filter=f, columns=["id"], use_scalar_index=False))
+        assert _ids(theirs.to_table(filter=f, columns=["id"])) == scanned, f
+        assert _ids(nl.dataset(path).to_table(filter=f, columns=["id"])) == scanned, f

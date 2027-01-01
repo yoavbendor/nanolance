@@ -168,8 +168,25 @@ bool load_bitmap(const std::filesystem::path& dir, std::shared_ptr<const BitmapI
 }
 
 struct ZoneMapIndex {
-    FileTable zones;  // min, max, null_count, nan_count, fragment_id, zone_start, zone_length
+    /// min, max, null_count, nan_count, [negative_nan_count,] fragment_id, zone_start, zone_length: Lance
+    /// writes version 0 with seven columns and version 1 (Lance 15) with negative_nan_count as the fifth.
+    FileTable zones;
+    std::int64_t location = 4;  // the column of fragment_id; zone_start and zone_length follow it
 };
+
+/// Whether `zones` is a version 0 (7 columns) or version 1 (8) zonemap file; `location` is where its
+/// fragment_id column is.
+bool zonemap_layout(const FileTable& zones, std::int64_t& location) {
+    const auto format = [&](std::int64_t c) {
+        return std::string_view(zones.schema.children[c]->format == nullptr ? "" : zones.schema.children[c]->format);
+    };
+    const std::int64_t n = zones.schema.n_children;
+    if ((n != 7 && n != 8) || format(2) != "I" || format(3) != "I" || (n == 8 && format(4) != "I")) {
+        return false;
+    }
+    location = n - 3;
+    return format(location) == "L" && format(location + 1) == "L" && format(location + 2) == "L";
+}
 
 bool load_zonemap(const std::filesystem::path& dir, std::shared_ptr<const ZoneMapIndex>& out, std::string& error) {
     static SharedCache<ZoneMapIndex> cache;
@@ -184,13 +201,9 @@ bool load_zonemap(const std::filesystem::path& dir, std::shared_ptr<const ZoneMa
     if (!read_table(path, nullptr, LanceRowRange{}, index->zones, error)) {
         return false;
     }
-    const auto format = [&](std::int64_t c) {
-        return std::string(index->zones.schema.children[c]->format == nullptr ? "" : index->zones.schema.children[c]->format);
-    };
-    if (index->zones.schema.n_children != 7 || format(2) != "I" || format(3) != "I" || format(4) != "L" ||
-        format(5) != "L" || format(6) != "L") {
-        error = "zonemap index: zonemap.lance is not min, max, null_count, nan_count (uint32), fragment_id, "
-                "zone_start, zone_length (uint64)";
+    if (!zonemap_layout(index->zones, index->location)) {
+        error = "zonemap index: zonemap.lance is not min, max, null_count, nan_count[, negative_nan_count] "
+                "(uint32), fragment_id, zone_start, zone_length (uint64)";
         return false;
     }
     out = index;
@@ -993,6 +1006,25 @@ bool search_json(const std::filesystem::path& dir, const pb::IndexMetadata& inde
     return search_btree(dir, p, out, answered, error);
 }
 
+/// The rows of the zones `keep` marks, and of every zone holding NaNs: a zone with NaNs may hold a match its
+/// bounds do not show (version 1 leaves NaNs out of min and max, an all-NaN zone has none, and NaN sorts above
+/// every number). Kept rows are checked again.
+void add_kept_zones(const ZoneMapIndex& index, const std::vector<std::uint8_t>& keep, RowSet& out) {
+    const auto nan_counts = u32_column(index.zones, 3);
+    const auto fragments = u64_column(index.zones, static_cast<std::size_t>(index.location));
+    const auto starts = u64_column(index.zones, static_cast<std::size_t>(index.location + 1));
+    const auto lengths = u64_column(index.zones, static_cast<std::size_t>(index.location + 2));
+    for (std::size_t z = 0; z < keep.size(); ++z) {
+        if (keep[z] == 0 && nan_counts[z] == 0U) {
+            continue;
+        }
+        auto& rows = out.rows[static_cast<std::uint32_t>(fragments[z])];
+        for (std::uint64_t r = starts[z]; r < starts[z] + lengths[z]; ++r) {
+            rows.push_back(static_cast<std::uint32_t>(r));
+        }
+    }
+}
+
 /// A zonemap answers with the rows of its kept zones: each zone's span of offsets in its fragment.
 bool search_zonemap(const std::filesystem::path& dir, const expr::Predicate& p, RowSet& out, bool& answered,
                     std::string& error) {
@@ -1014,9 +1046,6 @@ bool search_zonemap(const std::filesystem::path& dir, const expr::Predicate& p, 
         return true;
     }
     const auto null_counts = u32_column(zones, 2);
-    const auto fragments = u64_column(zones, 4);
-    const auto starts = u64_column(zones, 5);
-    const auto lengths = u64_column(zones, 6);
     std::vector<std::uint8_t> keep;
     bool handled = false;
     if (fixed_binary && p.test() != Test::IsNull) {
@@ -1028,15 +1057,7 @@ bool search_zonemap(const std::filesystem::path& dir, const expr::Predicate& p, 
     if (!handled) {
         return true;
     }
-    for (std::size_t z = 0; z < keep.size(); ++z) {
-        if (keep[z] == 0) {
-            continue;
-        }
-        auto& rows = out.rows[static_cast<std::uint32_t>(fragments[z])];
-        for (std::uint64_t r = starts[z]; r < starts[z] + lengths[z]; ++r) {
-            rows.push_back(static_cast<std::uint32_t>(r));
-        }
-    }
+    add_kept_zones(*index, keep, out);
     answered = true;
     return true;
 }

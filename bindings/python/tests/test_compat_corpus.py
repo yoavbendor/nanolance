@@ -111,6 +111,9 @@ def test_nanolance_reads_what_each_writer_wrote(directory, name, expected, facts
     assert ds.count_rows() == facts["rows"]
     assert _index_names(ds) == facts["indices"]
     assert ds.to_table(filter="id = 5").num_rows == 1
+    for f in ("f > 100", "f < 3", "f IS NULL", "text = 'row 9 apple'"):  # the zonemap column, and the indexed text column
+        assert ds.to_table(filter=f, columns=["id"]).num_rows == ds.to_table(
+            filter=f, columns=["id"], use_scalar_index=False).num_rows, f
     assert sorted(ds.to_table(filter="cat = 'c3'", columns=["id"]).column("id").to_pylist()) == sorted(
         rows.filter(pc.equal(rows.column("cat"), "c3")).column("id").to_pylist())
 

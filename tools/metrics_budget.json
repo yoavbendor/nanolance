@@ -953,10 +953,6 @@
    "lines": 112,
    "cc": 28
   },
-  "src/index/index_search.cpp::search_zonemap": {
-   "lines": 45,
-   "cc": 17
-  },
   "src/index/scalar/scalar_index.cpp::dataset_list_indices": {
    "lines": 83,
    "cc": 25

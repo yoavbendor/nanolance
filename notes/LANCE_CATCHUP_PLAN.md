@@ -59,7 +59,7 @@ The fix is small and contained in nanolance:
 | JSON index `describe` (new `target_data_type`), JSON array/object index errors | ~14 | port |
 | Decimal and float expression semantics (DataFusion upgrade) | 22 | port to match 15, behind the version profile |
 | Test fixtures expect pages that pylance 12's writer made | 10 | test harness |
-| **ZoneMap v1**: nanolance can't read pylance 15's `zonemap.lance` | 7 | **read gap** |
+| **ZoneMap v1**: nanolance can't read pylance 15's `zonemap.lance` | 7 | **read gap** ✅ read; rebuilt segments labelled 0 |
 | **Fragment-reuse index**: pylance 15 refuses the FRI version nanolance writes (`FRI index_version … unsupported`) | 3 | **write gap** |
 | Cleanup policy, event log text, small APIs | ~10 | mixed |
 
@@ -77,7 +77,7 @@ The fix is small and contained in nanolance:
 | **Non-reusable field ids on at dataset creation** (writer flag 1<<15, `max_allocated_field_id`) | 16 default | **nanolance couldn't write any dataset pylance 16 creates.** Highest-priority item for Lance 16. |
 | **Managed blobs on by default for new Blob v2 tables** (1<<14) | 16 default | such tables refused by nanolance |
 | Small deletion vectors inline in the manifest (1<<19); explicit deletion-file paths (1<<21) | 15 | reader flags: refused today; not set by default in our probes |
-| ZoneMap v1 statistics and write seeds (1<<16) | 15 | read v1 |
+| ZoneMap v1 statistics and write seeds (1<<16) | 15 | read v1 ✅ (write seeds not yet) |
 | Tagged fragment-reuse history (FRI v1+) | 13–15 | write the version pylance 15 accepts |
 | Vector index v4 (`_rowaddr`), v5 (IVF_RQ with PCA), IVF_HNSW_RQ | 14–16 | read v4; v5 and HNSW_RQ later |
 | JSON index `target_data_type` | 14 | read and write |
