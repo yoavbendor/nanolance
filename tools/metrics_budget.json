@@ -1205,10 +1205,6 @@
    "lines": 65,
    "cc": 15
   },
-  "src/table/frag_reuse.cpp::fragment_reuse_index_entry": {
-   "lines": 71,
-   "cc": 14
-  },
   "src/table/frag_reuse.cpp::from_details": {
    "lines": 71,
    "cc": 24

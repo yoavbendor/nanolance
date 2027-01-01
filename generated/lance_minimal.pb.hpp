@@ -111,6 +111,8 @@ IndexMetadata make_index_metadata(const std::array<std::uint8_t, 16>& uuid, cons
 /// writer changed the coverage).
 bool decode_index_message(const std::uint8_t* data, std::size_t size, IndexMetadata& index, std::string& error);
 std::vector<std::uint8_t> encode_index_message(const IndexMetadata& index);
+/// Rewrites `raw` with field 7 (index_version) set to `version`, every other field as read.
+bool set_index_version(IndexMetadata& index, std::uint32_t version);
 
 /// "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx", the directory name of an index under _indices/.
 std::string uuid_string(const std::array<std::uint8_t, 16>& uuid);
@@ -148,16 +150,17 @@ struct Manifest {
     bool has_index_section = false;
     std::uint64_t index_section = 0;
     std::vector<IndexMetadata> indices;
-    /// Field 21: where the inline transaction sits in the manifest file (`[u32 length][Transaction]`, as
-    /// Lance's read_message lays it out). Pylance 12 writes it beside the transaction file; read by
-    /// read_inline_transaction, never written: a commit's manifest does not carry it.
+    /// Fields 21 and 23: where the inline transaction sits in the manifest file (`[u32 length][Transaction]`,
+    /// as Lance's read_message lays it out). Pylance 12 writes field 21, pylance 15 field 23 (21 is
+    /// deprecated there), both beside the transaction file; read by read_inline_transaction, never
+    /// written: a commit's manifest does not carry it.
     bool has_transaction_section = false;
     std::uint64_t transaction_section = 0;
     /// Set when the index section could not be read: `indices` is then empty and a commit refuses,
     /// rather than publish a version that silently lost them.
     std::string index_section_error;
     /// Wire bytes of the other fields (base paths, branch, ...). The ones that point INTO the manifest
-    /// file this was read from (version_aux_data, index_section, transaction_section) are not kept:
+    /// file this was read from (version_aux_data, index_section, transaction_section 21 and 23) are not kept:
     /// they would point at the wrong bytes of a new file.
     std::vector<std::uint8_t> unknown;
 

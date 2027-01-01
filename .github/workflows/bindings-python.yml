@@ -65,6 +65,18 @@ jobs:
         working-directory: bindings/python
         run: pytest -m "not bench" -n 4
 
+      # Backward compatibility under the newest stable pylance too (the suite above compares with the
+      # pinned 12.0.0): the checked-in corpus of datasets each writer wrote, read and changed by nanolance,
+      # then reopened by this pylance (tests/test_compat_corpus.py, notes/LANCE_CATCHUP_PLAN.md). Last,
+      # since it replaces the pinned pylance. Move the pin when a newer Lance release is caught up with.
+      - name: Backward-compatibility corpus under the newest stable pylance
+        working-directory: bindings/python
+        run: |
+          python3 -m pip install --quiet "pylance==15.0.0"
+          # ZONEMAP: pylance 15 writes ZoneMap v1, which nanolance does not read yet (phase 1 of the plan);
+          # the step above runs that case against pylance 12. Take the -k out when it lands.
+          pytest -o addopts= -q -n 4 tests/test_compat_corpus.py tests/test_frag_reuse.py -k "not ZONEMAP"
+
   # The same suite with every read cut into 1 KiB row ranges on 8 threads: every page of every
   # column split mid-page, the path a large read takes on a many-core machine (AGENTS.md 6a).
   stress:

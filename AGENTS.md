@@ -43,6 +43,7 @@ python3 eval/run.py                        # the eval's reference solutions stil
 | C++ unit tests, by layer | `tests/<layer>/`, `ctest -L layer:<layer>` |
 | cross-layer and smoke tests | `tests/integration/`, `tests/*.sh` |
 | Python, including every comparison with pylance | `bindings/python/tests` (`pytest`) |
+| backward compatibility: datasets each pylance and nanolance release wrote, read and changed | `bindings/python/tests/compat_corpus/` (`test_compat_corpus.py`; `tools/compat_corpus.py` adds one per release) |
 | pylance's own test suite against nanolance | [docs/PYLANCE_COMPAT.md](docs/PYLANCE_COMPAT.md) |
 | lance-c's tests against `liblance_c` | [docs/LANCE_C_COMPAT.md](docs/LANCE_C_COMPAT.md) |
 | Lance's Rust encoding tests, read back by nanolance | [docs/RUST_SUITE.md](docs/RUST_SUITE.md) |

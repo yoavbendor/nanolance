@@ -2,6 +2,23 @@
 
 Breaking changes to the public interface, newest first.
 
+## Lance 15 interoperability (phase 0 of notes/LANCE_CATCHUP_PLAN.md)
+
+- **A dataset pylance 15 indexed stays readable by pylance 15 after nanolance writes to it.** pylance 15
+  stores the inline transaction's position in manifest field 23; nanolance carried that field into its own
+  manifests, where it pointed at the wrong bytes, and pylance 15 panicked opening them (`range end index ...
+  out of range`). nanolance now reads field 23 as that position (so `get_transactions()` finds a pylance 15
+  transaction without its `.txn` file) and never copies it.
+- **nanolance writes its fragment reuse index as index_version 0**, as Lance does. It wrote 3, which pylance
+  15 refuses (`FRI index_version 3 is unsupported`) on every read of the dataset. Datasets already written
+  that way are relabelled 0 by their next nanolance commit (the layout is the same); nanolance still reads
+  both. A fragment reuse index of a version nanolance does not know (Lance 15's tagged version 1) is refused
+  by name rather than misread or extended.
+- **Backward-compatibility corpus:** `bindings/python/tests/compat_corpus/` holds datasets written by
+  pylance 12.0.0, pylance 15.0.0 and nanolance 0.2.0; `test_compat_corpus.py` checks, on every build, that
+  nanolance reads each to the rows its writer recorded, changes a copy, and that pylance (12 and 15 in CI)
+  reopens the copy and agrees. `tools/compat_corpus.py` adds a directory per new release.
+
 ## merge_insert integrity, FTS options, zero retention
 
 - **A merge_insert source without a key column is refused** (`ValueError: ... no key column '<key>'`) before

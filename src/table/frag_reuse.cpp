@@ -264,6 +264,55 @@ bool build_step(const RawVersion& raw, FragReuse::Step& step, std::string& error
     return true;
 }
 
+/// The FRI index_versions with the inline layout read here: 0, which Lance writes (Lance 15 calls it
+/// legacy and still reads it), and 3, which nanolance 0.2 and earlier wrote with the same layout. Lance 15's
+/// tagged FRI (1) has another one.
+bool known_fri_version(std::uint32_t v) { return v == 0U || v == 3U; }
+
+std::string unknown_fri_version(std::uint32_t v) {
+    return "FRI index_version " + std::to_string(v) + " is unsupported. Please upgrade to a newer version";
+}
+
+/// The versions of the fragment reuse index before this one (`prior`, or none), copied as they are into
+/// `versions` (InlineContent's repeated field 1).
+bool copy_prior_versions(const pb::IndexMetadata* prior, std::vector<std::uint8_t>& versions, std::string& error) {
+    using proto_wire::put_bytes_field;
+    if (prior == nullptr) {
+        return true;
+    }
+    if (!known_fri_version(prior->index_version)) {
+        error = unknown_fri_version(prior->index_version);
+        return false;
+    }
+    Wire w(prior->details_value.data(), prior->details_value.size());
+    Field f;
+    while (w.next(f)) {
+        if (f.number == 2U) {
+            error = "the fragment reuse index keeps its versions in an external file: not written yet";
+            return false;
+        }
+        if (f.number != 1U || f.wire != 2U) {
+            continue;
+        }
+        Wire inner(f.data, f.size);
+        Field v;
+        while (inner.next(v)) {
+            if (v.number == 1U && v.wire == 2U) {
+                put_bytes_field(versions, 1, std::vector<std::uint8_t>(v.data, v.data + v.size));
+            }
+        }
+        if (inner.bad()) {
+            error = "the fragment reuse index's details are malformed";
+            return false;
+        }
+    }
+    if (w.bad()) {
+        error = "the fragment reuse index's details are malformed";
+        return false;
+    }
+    return true;
+}
+
 }  // namespace
 
 bool FragReuse::from_details(const std::filesystem::path& dataset_path, const pb::Manifest& manifest,
@@ -352,6 +401,10 @@ bool FragReuse::load(const std::filesystem::path& dataset_path, const pb::Manife
     if (newest == nullptr) {
         return true;
     }
+    if (!known_fri_version(newest->index_version)) {
+        error = unknown_fri_version(newest->index_version);
+        return false;
+    }
     // Immutable per index (a new FRI gets a new uuid), so cached by dataset and uuid.
     static SharedCache<FragReuse> cache;
     const auto key = utf8::string_of(dataset_path) + "\n" + pb::uuid_string(newest->uuid);
@@ -427,33 +480,8 @@ bool fragment_reuse_index_entry(const pb::IndexMetadata* prior, std::uint64_t ve
     // FragmentReuseIndexDetails { InlineContent inline = 1; } with InlineContent { repeated Version versions = 1; }:
     // the prior versions are copied as they are, then this one is appended.
     std::vector<std::uint8_t> versions;
-    if (prior != nullptr) {
-        Wire w(prior->details_value.data(), prior->details_value.size());
-        Field f;
-        while (w.next(f)) {
-            if (f.number == 2U) {
-                error = "the fragment reuse index keeps its versions in an external file: not written yet";
-                return false;
-            }
-            if (f.number != 1U || f.wire != 2U) {
-                continue;
-            }
-            Wire inner(f.data, f.size);
-            Field v;
-            while (inner.next(v)) {
-                if (v.number == 1U && v.wire == 2U) {
-                    put_bytes_field(versions, 1, std::vector<std::uint8_t>(v.data, v.data + v.size));
-                }
-            }
-            if (inner.bad()) {
-                error = "the fragment reuse index's details are malformed";
-                return false;
-            }
-        }
-        if (w.bad()) {
-            error = "the fragment reuse index's details are malformed";
-            return false;
-        }
+    if (!copy_prior_versions(prior, versions, error)) {
+        return false;
     }
     // Version { uint64 dataset_version = 1; repeated Group groups = 3; }
     // Group { bytes changed_row_addrs = 1; repeated FragmentDigest old_fragments = 2, new_fragments = 3; }
@@ -488,7 +516,7 @@ bool fragment_reuse_index_entry(const pb::IndexMetadata* prior, std::uint64_t ve
     const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(
                          std::chrono::system_clock::now().time_since_epoch()).count();
     out = pb::make_index_metadata(new_uuid(), {}, kFragReuseName, version, ids,
-                                  std::string("/lance.table.") + kFragReuseDetails, 3,  // index_version 3, as pylance
+                                  std::string("/lance.table.") + kFragReuseDetails, 0,  // index_version 0, as Lance writes
                                   static_cast<std::uint64_t>(now), {}, details);
     return true;
 }
