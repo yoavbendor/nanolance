@@ -82,7 +82,7 @@ The fix is small and contained in nanolance:
 | ZoneMap v1 statistics and write seeds (1<<16) | 15 | read v1 ✅ (write seeds not yet) |
 | Tagged fragment-reuse history (FRI v1+) | 13–15 | write the version pylance 15 accepts |
 | Vector index v4 (`_rowaddr`), v5 (IVF_RQ with PCA), IVF_HNSW_RQ | 14–16 | read v4; v5 and HNSW_RQ later |
-| JSON index `target_data_type` | 14 | read and write |
+| JSON index `target_data_type` | 14 | ✅ read; kept by `optimize_indices`; written under the lance15 profile; array/object paths refused under it |
 | Transaction V2 (action based) | 15 (wire format) | decode, so conflict checks against concurrent Lance 15/16 writers stay right |
 | **File format 2.3 stabilised** (#12246): planar layout; MonotonicDelta, Range, AxisDelta, ALP, Pcodec, IntegerBitpacking, 128-bit bitpacking; decimal32/64 | 16 rc | today nanolance reads only 2.3's sparse layout. Lance 15 still writes 2.2 by default; 16's default is **not stated** in the notes. |
 | Compaction index remap default is now "compact" | 16 | conflict and remap rules |

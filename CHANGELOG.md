@@ -2,6 +2,21 @@
 
 Breaking changes to the public interface, newest first.
 
+## Lance 15's JSON index details (`target_data_type`)
+
+- **nanolance describes the JSON indexes pylance 15 builds.** Lance 15 records the type a JSON index's values
+  were decoded to (JsonIndexDetails field 3, with `target_index_version`, field 4); `describe_indices`
+  refused those details ("unexpected protobuf field"). Queries through such an index already worked.
+- **`optimize_indices` keeps a recorded type**: the segment it adds decodes the new rows to it, rather than
+  inferring a type from the rows it covers (which, once a row is deleted, could be Int64 on a Float64 path).
+  Details that record no type (pylance 12's, nanolance's so far) are rebuilt as they were: a guess is never
+  recorded. New `ScalarIndexOptions` fields: `json_target_data_type`, `json_target_index_version`,
+  `json_record_type`.
+- **Under the `lance15` profile** a new JSON index records its type and target_index_version 0, as Lance 15
+  does, `describe_indices` shows `target_data_type`, and an array or object path is refused ("only scalar
+  values are supported") with Lance 15's message. Lance 12 ignores both fields; the default `lance12`
+  profile writes the details as before.
+
 ## Lance 15's HNSW beam under the lance15 profile
 
 - **Under `lance15` an HNSW search without `ef` uses a beam of at least 256**, as Lance 15 does (lance-index's
