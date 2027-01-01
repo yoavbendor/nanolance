@@ -3475,6 +3475,10 @@ def _drop_null_guards(text: str) -> str:
     return "".join(out)
 
 
+# The column a partial-schema merge's filled source carries: the address of the dataset row each row replaces.
+_ROW_ADDRESS_COLUMN = "__nanolance_row_address"
+
+
 def _rows_with_source_keys(target: pa.Table, source: pa.Table, n_keys: int) -> pa.Table:
     """The rows of ``target`` whose key columns (k0, k1, ...) each hold a value the source has in that column: a
     superset of the rows the join can match, so a merge of a few rows into a large dataset joins a few rows.
@@ -3646,7 +3650,7 @@ class MergeInsertBuilder:
                     self._ds.uri, self._on, False, False, self._delete_by_source, self._delete_condition,
                     self._fill_missing_columns(pa.RecordBatchReader.from_batches(keys.schema, keys.to_batches()),
                                                target, read_old=False),
-                    "", "delete", self._uncommitted, *self._targets(), self._ds._version, True)
+                    "", "delete", self._uncommitted, *self._targets(), self._ds._version, True, "")
             self._ds._refresh_latest("Update")
             return {k: int(v) for k, v in stats.items()}
         _check_append_schema(target, reader.schema, allow_subset=True)
@@ -3679,7 +3683,8 @@ class MergeInsertBuilder:
             reader = pa.RecordBatchReader.from_batches(source.schema, source.to_batches())
             filled = self._fill_missing_columns(reader, target, dataset=ds)
             try:
-                return self._merge_whole(filled, target, given, dirs, base_ids, ds._version, False)
+                return self._merge_whole(filled, target, given, dirs, base_ids, ds._version, False,
+                                         address_column=_ROW_ADDRESS_COLUMN)
             except (OSError, ValueError) as e:
                 if not str(e).lower().startswith("commit conflict") or attempt == 19 or self._uncommitted:
                     raise
@@ -3687,9 +3692,10 @@ class MergeInsertBuilder:
         raise AssertionError("unreachable")
 
     def _merge_whole(self, reader: pa.RecordBatchReader, target: pa.Schema, given, dirs, base_ids,
-                     read_version: int, rerun_on_conflict: bool) -> Dict[str, int]:
+                     read_version: int, rerun_on_conflict: bool, address_column: str = "") -> Dict[str, int]:
         """The native merge of a source with every column of the dataset (``given``: the ones the caller
-        supplied), made from ``read_version``."""
+        supplied), made from ``read_version``. ``address_column``: the source also has that column, the address of
+        the dataset row each source row replaces (MergeInsertSpec::address_column)."""
         # The source's external blob URIs, refused as Lance refuses them. A blob column the source leaves out
         # keeps the dataset's own blobs, whose links were accepted when they were written: not checked again.
         blob_columns = [i for i, f in enumerate(target) if _is_blob_v2(f) and f.name in given]
@@ -3697,16 +3703,23 @@ class MergeInsertBuilder:
         def checked(batch):
             return _blob_batch(batch, blob_columns, "reference", self._allow_outside) if blob_columns else batch
 
+        schema = target.append(pa.field(address_column, pa.uint64())) if address_column else target
+
+        def whole(batch):
+            out = _conform(batch, target)
+            if address_column:
+                out = pa.RecordBatch.from_arrays([*out.columns, batch.column(address_column)], schema=schema)
+            return checked(out)
+
         if blob_columns:  # refused before the merge starts, not from inside its stream
-            batches = [checked(_conform(b, target)) for b in reader]
-            conformed = pa.RecordBatchReader.from_batches(target, iter(batches))
+            conformed = pa.RecordBatchReader.from_batches(schema, iter([whole(b) for b in reader]))
         else:
-            conformed = pa.RecordBatchReader.from_batches(target, (_conform(b, target) for b in reader))
+            conformed = pa.RecordBatchReader.from_batches(schema, (whole(b) for b in reader))
         with native():
             stats, _, self._transaction = _nanolance._ds_merge_insert(
                 self._ds.uri, self._on, self._update_all, self._insert_all, self._delete_by_source,
                 self._delete_condition, conformed, self._update_condition, self._when_matched, self._uncommitted,
-                dirs, base_ids, read_version, rerun_on_conflict)
+                dirs, base_ids, read_version, rerun_on_conflict, address_column)
         self._ds._refresh_latest("Update")
         return {k: int(v) for k, v in stats.items()}
 
@@ -3728,9 +3741,7 @@ class MergeInsertBuilder:
                          "__source": pa.array(np.arange(source.num_rows, dtype=np.int64))})
         right = pa.table({**{n: keys.column(k) for n, k in zip(names, self._on)},
                           "__addr": keys.column("_rowaddr")})
-        joined = left.join(right, keys=names, join_type="inner")
-        if len(set(joined.column("__source").to_pylist())) != joined.num_rows:
-            raise ValueError("merge insert: a source row matches more than one row of the dataset")
+        joined = left.join(right, keys=names, join_type="inner")  # a source row matching n rows patches all n
         if len(set(joined.column("__addr").to_pylist())) != joined.num_rows:
             raise ValueError("merge insert: a dataset row matches more than one source row")
         values = source.drop_columns(self._on)
@@ -3832,21 +3843,24 @@ class MergeInsertBuilder:
             whole = pa.table({f.name: source.column(f.name) if f.name in source.column_names
                               else pa.nulls(source.num_rows, f.type) for f in target})
             return pa.RecordBatchReader.from_batches(whole.schema, whole.to_batches())
-        # Each source row's matching dataset row (its position in a scan), by the keys. Null keys
-        # match nothing.
-        keys = ds.to_table(columns=self._on)
+        # Each source row's matching dataset rows (their positions in a scan and addresses), by the keys. Null
+        # keys match nothing. A source row that matches several rows becomes one row per match, each with that
+        # row's own values and address: the merge then replaces each by address, as Lance's does.
+        keys = ds.to_table(columns=self._on, with_row_address=True)
         left = pa.table({**{f"k{i}": source.column(k) for i, k in enumerate(self._on)},
                          "__source": pa.array(np.arange(source.num_rows, dtype=np.int64))})
         right = _rows_with_source_keys(
             pa.table({**{f"k{i}": keys.column(k) for i, k in enumerate(self._on)},
-                      "__target": pa.array(np.arange(keys.num_rows, dtype=np.int64))}), left, len(self._on))
+                      "__target": pa.array(np.arange(keys.num_rows, dtype=np.int64)),
+                      "__address": keys.column("_rowaddr")}), left, len(self._on))
         names = [f"k{i}" for i in range(len(self._on))]
-        joined = left.join(right, keys=names, join_type="left outer").sort_by("__source")
+        joined = left.join(right, keys=names, join_type="left outer").sort_by([("__source", "ascending"),
+                                                                               ("__target", "ascending")])
         if joined.num_rows != source.num_rows:
-            raise ValueError("merge insert: a source row matches more than one row of the dataset")
+            source = source.take(joined.column("__source"))
         at = joined.column("__target")
         matched = at.drop_null()
-        if len(matched) and read_old:
+        if len(matched):
             old = ds.take(matched.to_pylist(), columns=missing)
             for n in missing:  # a blob column comes back as descriptions; the writer takes blobs
                 if _is_blob_v2(target.field(n)):
@@ -3859,22 +3873,16 @@ class MergeInsertBuilder:
         valid = pc.is_valid(at)
         position = pc.subtract(pc.cumulative_sum(pc.cast(valid, pa.int64())), 1)
         pick = pc.if_else(valid, position, pa.scalar(None, pa.int64()))
-        inserted = (self._insert_all and len(matched) < source.num_rows)
-        if inserted:
+        if self._insert_all and at.null_count:
             for n in missing:
                 if not target.field(n).nullable:
                     raise OSError(
                         "Append with different schema: fields did not match, "
                         f"missing=[{n}], unexpected=[]"
                     )
-        columns = {}
-        for f in target:
-            if f.name in source.column_names:
-                columns[f.name] = source.column(f.name)
-            elif read_old:
-                columns[f.name] = old.column(f.name).take(pick)
-            else:
-                columns[f.name] = pa.nulls(source.num_rows, f.type)
+        columns = {f.name: source.column(f.name) if f.name in source.column_names else old.column(f.name).take(pick)
+                   for f in target}
+        columns[_ROW_ADDRESS_COLUMN] = joined.column("__address").cast(pa.uint64())
         whole = pa.table(columns)
         return pa.RecordBatchReader.from_batches(whole.schema, whole.to_batches())
 

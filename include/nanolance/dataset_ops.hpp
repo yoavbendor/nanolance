@@ -66,6 +66,12 @@ struct MergeInsertSpec {
     /// from the version it read -- a partial-schema source filled with that version's values, which a re-run
     /// against a newer version would write back over a concurrent change. That caller re-reads and retries.
     bool rerun_on_conflict = true;
+    /// Set: the source has one more column, of this name (uint64, nullable), giving for each source row the
+    /// address of the dataset row it replaces, read from the merge's read version; null: it matches none. A
+    /// source row then matches that dataset row alone (which must have the row's key), not every row of its key:
+    /// a caller that fills a partial-schema source from the dataset's rows writes one source row per matched
+    /// dataset row, each carrying that row's own values. The column is not written.
+    std::string address_column;
 };
 
 struct MergeInsertStats {
