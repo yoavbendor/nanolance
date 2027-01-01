@@ -9,6 +9,8 @@ dataset opened with ``default_scan_options`` showing the row id columns in its s
 
 from __future__ import annotations
 
+import re
+
 import pyarrow as pa
 import pytest
 
@@ -28,6 +30,22 @@ def _pair(tmp_path):
     return lance, paths
 
 
+def _outcome(read):
+    """A read's table, or its error's type and message without pylance's source location."""
+    try:
+        return read()
+    except (OSError, pa.ArrowInvalid) as e:
+        return type(e), re.sub(r", /\S+\.rs:\d+:\d+$", "", str(e))
+
+
+def _same(ours, theirs):
+    """Both reads return equal tables, or both raise the same error. Without stable row ids pylance 12
+    reads the row version columns as 1; pylance 15 refuses them."""
+    got, ref = _outcome(ours), _outcome(theirs)
+    assert isinstance(got, pa.Table) == isinstance(ref, pa.Table), (got, ref)
+    assert got.equals(ref) if isinstance(got, pa.Table) else got == ref, (got, ref)
+
+
 SYSTEM = ["_rowid", "_rowaddr", "_rowoffset", "_row_created_at_version", "_row_last_updated_at_version"]
 
 
@@ -39,8 +57,8 @@ def test_take(tmp_path, columns):
     lance, (ours, theirs) = _pair(tmp_path)
     indices = [0, 5, 30, 61, 87]
     for path in (ours, theirs):
-        assert nl.dataset(path).take(indices, columns=columns).equals(
-            lance.dataset(path).take(indices, columns=columns))
+        _same(lambda: nl.dataset(path).take(indices, columns=columns),
+              lambda: lance.dataset(path).take(indices, columns=columns))
 
 
 @pytest.mark.parametrize("filter", [
@@ -59,7 +77,7 @@ def test_filter_on_row_ids(tmp_path, filter, limit, offset):
 def test_scan_projection_with_system_columns(tmp_path):
     lance, (_, path) = _pair(tmp_path)
     cols = ["_row_created_at_version", "a", "_rowoffset", "_rowid"]
-    assert nl.dataset(path).to_table(columns=cols).equals(lance.dataset(path).to_table(columns=cols))
+    _same(lambda: nl.dataset(path).to_table(columns=cols), lambda: lance.dataset(path).to_table(columns=cols))
 
 
 def test_distance_placement(tmp_path):

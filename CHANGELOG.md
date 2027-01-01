@@ -2,6 +2,18 @@
 
 Breaking changes to the public interface, newest first.
 
+## Lance 15's system columns under the lance15 profile
+
+Measured against pylance 15.0.0; the lance12 profile is unchanged.
+
+- **`fast_search` adds no `_rowid`** of its own: a vector search returns `_rowid` only when it is named or
+  `with_row_id` is set (pylance 12 added it before `_distance`).
+- **Row version columns need stable row ids**: `_row_created_at_version` and `_row_last_updated_at_version`
+  on a dataset without stable row ids raise, a take `OSError` and a scan `ArrowInvalid`, with Lance 15's
+  message (lance-table-runtime `rowids.rs`). Under lance12 they read as 1, as before.
+- **`Bitmap.add` / `discard` / `remove` of a non-integer** raise pylance 15's `TypeError`, without the
+  `argument 'value':` prefix pylance 12 gives.
+
 ## Lance 15's full-text search under the lance15 profile
 
 Measured against pylance 15.0.0; the lance12 profile is unchanged.

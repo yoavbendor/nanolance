@@ -59,10 +59,14 @@ def test_pylance_fullzip_fsl_of_fsl_read_whole_take_and_range(tmp_path, lance_mo
 
 
 def test_pylance_fullzip_fsl_of_fsl_without_nulls_is_refused_by_name(tmp_path, lance_mod):
-    """pylance's descriptor for this page says 2048 bits a row; the data is 4096. nanolance does not guess."""
+    """pylance 12's descriptor for this page says 2048 bits a row; the data is 4096. nanolance does not
+    guess. pylance 15 describes the page as it writes it, and nanolance reads it whole."""
     values = [[[float(i + j * 16 + k) for k in range(16)] for j in range(8)] for i in range(2000)]
     table = pa.table({"v": pa.array(values, pa.list_(pa.list_(pa.float32(), 16), 8))})
     path = str(tmp_path / "no_nulls.lance")
     lance_mod.write_dataset(table, path, max_rows_per_file=1500)
+    if int(lance_mod.__version__.split(".")[0]) >= 15:
+        assert nl.dataset(path).to_table().equals(table)
+        return
     with pytest.raises(Exception, match="unsupported page layout"):
         nl.dataset(path).to_table()

@@ -14,6 +14,7 @@ import numpy as np
 import pyarrow as pa
 import pytest
 
+import nanolance
 import nanolance.lance as nl
 from nanolance.lance.dataset import VectorIndexReader as NanoVectorIndexReader
 from tests.support import pylance_name, require_pylance
@@ -247,7 +248,7 @@ def test_row_id_columns_go_last_as_pylance_orders_them(lance, indexed, tmp_path,
 
 @pytest.mark.parametrize("columns", [None, ["id"], ["id", "_rowid"], ["_rowid", "id"], ["_distance", "id"]])
 def test_fast_search_returns_rowid_as_pylance_does(lance, indexed, columns):
-    """fast_search adds `_rowid` without with_row_id, before `_distance` (pylance 12)."""
+    """fast_search adds `_rowid` without with_row_id, before `_distance` (pylance 12); pylance 15 does not."""
     path = indexed["IVF_FLAT", "l2", 8]
     nearest = {"column": "vec", "q": _vectors()[8].tolist(), "k": 6}
     kw = {"fast_search": True}
@@ -256,7 +257,10 @@ def test_fast_search_returns_rowid_as_pylance_does(lance, indexed, columns):
     ref = lance.dataset(path).to_table(nearest=nearest, **kw)
     got = nl.dataset(path).to_table(nearest=nearest, **kw)
     assert ref.column_names == got.column_names
-    assert got.column("_rowid").to_pylist() == ref.column("_rowid").to_pylist()
+    assert ("_rowid" in ref.column_names) == (columns is not None and "_rowid" in columns
+                                              or nanolance.get_compat() != "lance15")
+    if "_rowid" in ref.column_names:
+        assert got.column("_rowid").to_pylist() == ref.column("_rowid").to_pylist()
 
 
 @pytest.mark.parametrize("nearest,error", [

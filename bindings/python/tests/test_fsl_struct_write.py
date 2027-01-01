@@ -79,16 +79,22 @@ def test_fsl_struct_written_as_pylance(tmp_path, name):
 
 
 def test_pylance_cannot_read_it_with_another_column(tmp_path):
-    """Pins the Lance 12 limit the test above works around: on pylance's own file too."""
+    """Pins the Lance 12 limit the test above works around: on pylance's own file too. pylance 15 reads
+    both files whole."""
     lance = require_pylance()
     table = pa.table({"id": pa.array(range(100)), "v": pa.array(_rows(100), pa.list_(ST, 2))})
     theirs = tmp_path / "theirs.lance"
     lance.write_dataset(table, str(theirs))
-    with pytest.raises(Exception, match="differing lengths"):
-        lance.dataset(str(theirs)).to_table()
     ours = tmp_path / "ours.lance"
     nl_write_dataset(table, str(ours))
     assert nl_dataset(str(ours)).to_table() == table
+    if int(lance.__version__.split(".")[0]) >= 15:
+        assert lance.dataset(str(theirs)).to_table() == table
+        assert lance.dataset(str(ours)).to_table() == table
+        assert nl_dataset(str(theirs)).to_table() == table
+    else:
+        with pytest.raises(Exception, match="differing lengths"):
+            lance.dataset(str(theirs)).to_table()
 
 
 @pytest.mark.parametrize("column", [
