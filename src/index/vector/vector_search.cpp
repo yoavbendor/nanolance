@@ -2623,7 +2623,10 @@ private:
         const auto by_dist = [](const Candidate& a, const Candidate& b) { return a.d < b.d; };
         RustHeap<Candidate, decltype(by_dist)> heap(by_dist);
         std::size_t searched = 0;
-        for (std::size_t i = 0; i < most_ && (i < first_ || heap.size() < max_results_); ++i, ++searched) {
+        // Past the first `first`: on while fewer than k rows were found, unless fewer rows pass the prefilter
+        // than k -- then Lance searches no further, and finish() adds the rest (as search_partitions does).
+        const auto more = [&] { return heap.size() < max_results_ && !few(heap.size()); };
+        for (std::size_t i = 0; i < most_ && (i < first_ || more()); ++i, ++searched) {
             std::shared_ptr<const Partition> part;
             if (!index_.partition(order_[i], part, error_, count_)) {
                 return false;
@@ -2658,8 +2661,7 @@ private:
         }
         std::size_t searched = early.size();
         // Fewer rows pass the prefilter than k: Lance searches no further (the rest come back in finish).
-        const bool few = mask_.has_count && mask_.count <= q_.k && found < mask_.count;
-        if (!few && found < max_results_ && searched < most_) {
+        if (!few(found) && found < max_results_ && searched < most_) {
             const std::size_t remaining = most_ - searched;
             std::size_t pulled = index_.sub == SubIndex::Hnsw ? std::min(remaining, late_parallelism(q_)) : 1U;
             for (std::size_t done = 0; done < pulled; ++done) {
@@ -2678,10 +2680,13 @@ private:
         return finish(searched, found);
     }
 
-    /// Fewer rows pass the prefilter than k, and the search did not reach them all: Lance returns the rest
-    /// too, at an infinite distance.
+    /// Fewer rows pass the prefilter than k, and the first pass did not reach them all: Lance's late search
+    /// stops there and returns the rest at an infinite distance.
+    bool few(std::uint64_t found) const { return mask_.has_count && mask_.count <= q_.k && found < mask_.count; }
+
+    /// The prefilter's rows the search did not reach, when few() held: at an infinite distance.
     void add_unreached(std::uint64_t found) {
-        if (!(mask_.has_count && mask_.count <= q_.k && found < mask_.count)) {
+        if (!few(found)) {
             return;
         }
         std::set<std::uint64_t> have;

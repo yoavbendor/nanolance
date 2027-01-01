@@ -15,6 +15,7 @@ import numpy as np
 import pyarrow as pa
 import pytest
 
+import nanolance
 import nanolance.lance as nl
 from tests.support import require_pylance
 
@@ -460,3 +461,22 @@ def test_refuses_what_pylance_refuses(tmp_path):
         nl.dataset(str(tmp_path / "d30.lance")).create_index("vec", "IVF_RQ", num_partitions=4, num_bits=1)
     with pytest.raises(ValueError, match="num_bits must be in 1..=9"):
         nl.dataset(path).create_index("vec", "IVF_RQ", num_partitions=4, num_bits=10, replace=True)
+
+
+@pytest.mark.parametrize("parts", [16, 32])
+def test_fewer_filtered_rows_than_k_stop_after_the_first_pass(lance, tmp_path, parts):
+    """A prefilter that passes fewer rows than k: once the first pass (the probe budget) has searched its
+    partitions, Lance searches no further and returns the rows it did not reach at an infinite distance. Under
+    Lance 15's probe budget the first pass often stops short of every partition."""
+    path, v = _nano_build(tmp_path, 64, parts, seed=3)
+    rng = np.random.default_rng(9)
+    unreached = 0
+    for flt, k in (("id % 97 = 0", 100), ("id % 401 = 0", 10), ("g = 2 AND id > 2700", 100)):
+        for row in rng.choice(len(v), 6, replace=False):
+            nearest = {"column": "vec", "q": v[row] + 0.1, "k": k}
+            ref = lance.dataset(path).to_table(nearest=nearest, filter=flt, prefilter=True, columns=["id"])
+            got = nl.dataset(path).to_table(nearest=nearest, filter=flt, prefilter=True, columns=["id"])
+            unreached += int(np.isinf(ref.column("_distance").to_numpy()).sum())
+            _same(ref, got, 64)
+    # Not vacuous under Lance 15 (the rows it did not reach come back at inf); Lance 12's budget reaches them all.
+    assert (unreached > 0) == (nanolance.get_compat() == "lance15"), unreached

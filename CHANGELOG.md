@@ -2,6 +2,14 @@
 
 Breaking changes to the public interface, newest first.
 
+## IVF_RQ and Hamming searches stop after the first pass when the prefilter passes fewer rows than k
+
+- **Fix**: with a prefilter that passes fewer rows than k, Lance searches no partitions past the first pass
+  (the probe budget) and returns the rows that pass it but were not reached at an infinite distance.
+  nanolance's one-heap search (IVF_RQ, Hamming) searched on instead, and returned those rows' estimated
+  distances. Lance 15's smaller probe budgets reach this; under pylance 12's the first pass covered every
+  partition in the cases measured.
+
 ## Lance 15's samplers, Session size and argument errors under the lance15 profile
 
 - **`lance.sampler` draws pylance 15's rows under lance15**: pylance 15 rewrote `maybe_sample` (strata
