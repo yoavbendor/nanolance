@@ -1,4 +1,5 @@
-"""Feature flags: nanolance refuses what Lance 12 refuses, with pylance's exception type and message.
+"""Feature flags: nanolance refuses what Lance 12 refuses, with pylance's exception type and message. A newer
+pylance knows more bits (Lance 15: most below 23); where it reads what nanolance refuses, the test says so.
 
 A manifest's reader word must hold only bits this build supports (0-8) for a read to work, and its writer
 word for a write. Bit 8 (mixed data-file versions) must be set in both words or neither. Each case builds
@@ -13,6 +14,7 @@ import os
 import re
 import struct
 from datetime import timedelta
+from importlib import metadata
 
 import pyarrow as pa
 import pytest
@@ -33,6 +35,15 @@ CORRUPT = ("Encountered corrupt file manifest: Manifest has only one of the mixe
 @pytest.fixture(scope="module")
 def lance():
     return require_pylance()
+
+
+# A bit no Lance release knows (Lance 15 names bit 23 FLAG_UNKNOWN), so that every pylance refuses it too.
+UNKNOWN_BIT = 24
+UNKNOWN = 1 << UNKNOWN_BIT
+
+
+def lance_major() -> int:
+    return int(metadata.version("pylance").split(".")[0])
 
 
 def table(n=3, start=1):
@@ -119,13 +130,33 @@ def both_engines(lance, tmp_path, reader: int = 0, writer: int = 0, fragments: i
 
 # ── reader word ─────────────────────────────────────────────────────────────────────────────────────────
 
-@pytest.mark.parametrize("bit", [9, 10, 12, 16])
+# Bits below 23 that Lance 15 still refuses (lance-table feature_flags.rs, supported_flags_when): 6 and 9 unless
+# their experimental switches are on, 12, 20 and 22 reserved.
+LANCE15_REFUSED = {6, 9, 12, 20, 22}
+
+
+def pylance_knows(bit: int) -> bool:
+    """Whether the installed pylance supports feature bit ``bit``: Lance 12 bits 0-8; Lance 15 the bits below
+    23 (which it names FLAG_UNKNOWN) but LANCE15_REFUSED. nanolance supports bits 0-8 and writer bit 18."""
+    if lance_major() >= 15:
+        return bit < 23 and bit not in LANCE15_REFUSED
+    return bit <= 8
+
+
+@pytest.mark.parametrize("bit", [9, 10, 12, 16, UNKNOWN_BIT])
 def test_unknown_reader_bit_refuses_open_and_read(lance, tmp_path, bit):
+    """nanolance refuses a reader bit it does not support with Lance's message. Where pylance does not know the
+    bit either it refuses alike; a newer pylance that knows it opens the dataset (phase 2 of
+    notes/LANCE_CATCHUP_PLAN.md is where nanolance catches up)."""
     value = 1 << bit
     expected = READ_REFUSED.format(value)
     (nano, npath), (py, ppath) = both_engines(lance, tmp_path, reader=value, writer=value)
-    assert refusal(lambda: nano.dataset(npath)) == refusal(lambda: py.dataset(ppath)) == (ValueError, expected)
+    assert refusal(lambda: nano.dataset(npath)) == (ValueError, expected)
     assert refusal(lambda: nano.dataset(npath).to_table()) == (ValueError, expected)
+    if pylance_knows(bit):
+        assert py.dataset(ppath).count_rows() >= 0
+        return
+    assert refusal(lambda: py.dataset(ppath)) == (ValueError, expected)
     assert refusal(lambda: py.dataset(ppath).to_table()) == (ValueError, expected)
 
 
@@ -189,8 +220,8 @@ WRITE_OPS = {
 def test_unknown_writer_bit_reads_but_refuses_writes(lance, tmp_path, op):
     """Reads work and match; the write is refused with the same message, and the version does not move."""
     run, template = WRITE_OPS[op]
-    expected = template.format(2048)
-    (nano, npath), (py, ppath) = both_engines(lance, tmp_path, writer=2048, fragments=2)
+    expected = template.format(UNKNOWN)
+    (nano, npath), (py, ppath) = both_engines(lance, tmp_path, writer=UNKNOWN, fragments=2)
     assert nano.dataset(npath).count_rows() == py.dataset(ppath).count_rows() == 6
     assert sorted(nano.dataset(npath).to_table().to_pylist(), key=lambda r: r["id"]) == \
         sorted(py.dataset(ppath).to_table().to_pylist(), key=lambda r: r["id"])
@@ -205,7 +236,7 @@ def test_unknown_writer_bit_reads_but_refuses_writes(lance, tmp_path, op):
 @pytest.mark.parametrize("op", list(WRITE_OPS))
 def test_unknown_writer_bit_exception_type(lance, tmp_path, op):
     run, _ = WRITE_OPS[op]
-    (nano, npath), (py, ppath) = both_engines(lance, tmp_path, writer=2048, fragments=2)
+    (nano, npath), (py, ppath) = both_engines(lance, tmp_path, writer=UNKNOWN, fragments=2)
     expected = NotImplementedError if op == "scalar_index" else OSError  # measured on pylance 12.0.0
     assert refusal(lambda: run(nano, npath))[0] is refusal(lambda: run(py, ppath))[0] is expected
 
@@ -217,9 +248,9 @@ def test_unknown_writer_bit_refuses_vector_index_build(lance, tmp_path):
     for name, module in (("nano", nl), ("py", lance)):
         path = str(tmp_path / f"{name}.lance")
         module.write_dataset(pa.table({"vec": vectors}), path)
-        patch_flags(path, writer=2048)
+        patch_flags(path, writer=UNKNOWN)
         refusals.append(refusal(lambda: module.dataset(path).create_index("vec", "IVF_FLAT", num_partitions=1)))
-    assert refusals[0] == refusals[1] == (NotImplementedError, WRITE_REFUSED.format(2048))
+    assert refusals[0] == refusals[1] == (NotImplementedError, WRITE_REFUSED.format(UNKNOWN))
 
 
 # ── known bits that pylance writes still open, read and write ──────────────────────────────────────────
