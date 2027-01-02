@@ -2,6 +2,21 @@
 
 Breaking changes to the public interface, newest first.
 
+## MemWAL's index as Lance 15 writes it, under the lance15 profile
+
+- The MemWAL index's details gain Lance 15's two fields: `maintain_all_indexes` (field 12) and `dir_id`
+  (field 13, eight random hex digits whose `_{dir_id}_mem_wal` directory doesn't exist yet). Under lance15,
+  nanolance writes them, reads them, and shows them in `mem_wal_index_details()`, as pylance 15 does.
+- As in Lance 15, `initialize_mem_wal()` with no `maintained_indexes` maintains every index and checks none
+  of them at initialization.
+- An index kind the MemWAL can't maintain is refused with Lance 15's wording.
+- Lance 12's details, dict and message are unchanged under lance12.
+- Measured: `test_mem_wal.py` passes in full under pylance 12 and 15, 119 of 119. Nineteen of its cases
+  failed under pylance 15 before the change, and fail again with it turned off. Each engine reads the
+  other's index, `dir_id` included, and the index survives append, delete, update, merge_insert,
+  compaction, index optimization and cleanup by nanolance on a pylance 15 dataset.
+- MemWAL's writers, memtables and LSM scans remain unimplemented under both profiles.
+
 ## NGRAM folds as Lance 15 under the lance15 profile
 
 - Lance 15 folds seven more characters to ASCII in the NGRAM index, both building the index and querying it:

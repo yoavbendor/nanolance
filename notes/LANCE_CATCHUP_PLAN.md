@@ -164,7 +164,9 @@ passes under pylance 15 and runs in its CI step. Found while triaging, and left 
 **Census, 2027-01-01** (whole pytest suite under pylance 15, after the FTS work): 82 failures, from 297 at the
 start of phase 1. Fixed since, behind the profile: `fast_search` adds no `_rowid`, the row version columns
 need stable row ids, Bitmap's TypeError, and two tests that pinned pylance 12 bugs pylance 15 fixed. Open:
-- **MemWAL** (19): Lance 15's MemWAL API; not started.
+- **MemWAL** (19): done under lance15 for the index the census tests: Lance 15's `maintain_all_indexes` and
+  `dir_id` fields, maintain-all initialization, the refusal wording (`test_mem_wal.py`). Still not implemented
+  under either profile: MemWAL's writers, memtables and LSM scans.
 - **Multivector** (28): Lance 15 replaced XTR with WARP (`io/exec/knn/warp.rs`, `refine.rs`, ~2,400 lines),
   so distances differ from Lance 12's at every index kind.
 - **Vector build policy** (~6): a whole-table build trains at most `vectors / sample_rate` partitions (with
