@@ -3924,7 +3924,7 @@ bool NearestSearch::build_mask(const pb::IndexMetadata& segment, RowMask& mask, 
     }
     mask.limit.insert(segment.fragment_ids.begin(), segment.fragment_ids.end());
     bool overlaid = false;
-    for (const auto stale : fragments_stale_for_index(manifest, segment.fields, segment.dataset_version)) {
+    for (const auto stale : fragments_stale_for_index(manifest, pb::index_field_ids(segment), segment.dataset_version)) {
         overlaid = mask.limit.erase(stale) != 0U || overlaid;  // overlaid since the index was built: searched exactly
     }
     covered.insert(mask.limit.begin(), mask.limit.end());

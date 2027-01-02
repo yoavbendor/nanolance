@@ -218,10 +218,10 @@ test exists and that every module has a test of its own.
 | [table](src/table/README.md#spec-coverage) | 37 | 16 | 13 | 1 | 18/18 |
 | [expr](src/expr/README.md#spec-coverage) | 17 | 1 | 3 | 0 | 1/1 |
 | [scan](src/scan/README.md#spec-coverage) | 19 | 2 | 1 | 1 | 2/2 |
-| [index](src/index/README.md#spec-coverage) | 31 | 14 | 9 | 0 | 18/20 |
+| [index](src/index/README.md#spec-coverage) | 31 | 15 | 8 | 0 | 18/20 |
 | [dataset](src/dataset/README.md#spec-coverage) | 22 | 4 | 0 | 0 | 6/7 |
 | [api](src/api/README.md#spec-coverage) | 13 | 2 | 1 | 0 | 6/10 |
-| **all** | **214** | **56** | **35** | **6** | |
+| **all** | **214** | **57** | **34** | **6** | |
 <!-- spec-summary:end -->
 
 What the tables mark missing is the roadmap's raw material ([notes/ROADMAP.md](notes/ROADMAP.md)).

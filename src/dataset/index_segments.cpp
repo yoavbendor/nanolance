@@ -268,7 +268,7 @@ private:
             return invalid("segment " + id + " was built for other fields, expected keyed field [" +
                            std::to_string(field_->id) + "]");
         }
-        if (s.fields != first().fields) {
+        if (s.fields != first().fields || s.covering_fields != first().covering_fields) {
             return invalid("segment " + id + " declares other fields than index '" + name_ +
                            "'; every segment of one index must declare the same columns");
         }
@@ -354,6 +354,9 @@ private:
             fresh_.push_back(pb::make_index_metadata(s.uuid, s.fields, name_, s.dataset_version, s.fragment_ids,
                                                      s.details_type_url, s.index_version, now_ms, files,
                                                      s.details_value));
+            if (!s.covering_fields.empty()) {
+                pb::set_covering_fields(fresh_.back(), s.covering_fields);
+            }
         }
         return true;
     }
@@ -447,7 +450,8 @@ private:
 
     /// A segment the set does not touch stays, if it declares the same fields.
     bool retain(const pb::IndexMetadata& index) {
-        if (index.fields != first().fields) {
+        // Keys and covering fields, whichever layout the manifest stores the retained segment in.
+        if (pb::keyed_fields(index) != pb::keyed_fields(first()) || index.covering_fields != first().covering_fields) {
             return invalid("incoming segments for '" + name_ + "' declare other fields than retained segment " +
                            uuid_text(index.uuid) +
                            "; a logical index cannot mix declarations - rebuild every segment in one commit");
@@ -722,6 +726,7 @@ bool decode_index_segment(const std::vector<std::uint8_t>& message, IndexSegment
     out.uuid = m.uuid;
     out.name = m.name;
     out.fields = m.fields;
+    out.covering_fields = m.covering_fields;
     out.dataset_version = m.dataset_version;
     out.has_fragment_ids = m.has_fragment_bitmap;
     out.fragment_ids = m.fragment_ids;
@@ -742,6 +747,9 @@ std::vector<std::uint8_t> encode_index_segment(const IndexSegmentInfo& s) {
     }
     auto m = pb::make_index_metadata(s.uuid, s.fields, s.name, s.dataset_version, s.fragment_ids, s.details_type_url,
                                      s.index_version, s.created_at, files, s.details_value);
+    if (!s.covering_fields.empty()) {
+        pb::set_covering_fields(m, s.covering_fields);
+    }
     return pb::encode_index_message(m);
 }
 

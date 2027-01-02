@@ -158,6 +158,23 @@ int main() {
                 "create index rebases: " + error);
         require(next.indices[0].fragment_ids == std::vector<std::uint32_t>({0, 1}),
                 "an update of an unindexed field keeps fragment 1 covered");
+
+        // An index depends on the columns it carries too (Lance 15's dependency_fields): an Update of a covering
+        // field takes fragment 1 out of it, in either layout (independent: fields = keys only).
+        for (const bool independent : {false, true}) {
+            auto covered = pb::make_index_metadata(uuid, independent ? std::vector<std::int32_t>{0}
+                                                                     : std::vector<std::int32_t>{0, 5},
+                                                   "id_idx", 1, {0, 1, 2}, "/lance.table.BTreeIndexDetails", 0, 0, {});
+            pb::set_covering_fields(covered, {5});
+            covered.independent_layout = independent;
+            require(pb::keyed_fields(covered) == std::vector<std::int32_t>({0}), "keyed on field 0 alone");
+            op.new_indices = {covered};
+            require(nl::rebase_operation(latest, manifest(1, {0, 1, 2}), op, {update}, 4, next, error),
+                    "create index rebases: " + error);
+            require(next.indices[0].fragment_ids == std::vector<std::uint32_t>({0}),
+                    "an update of a carried field takes fragment 1 out of the index");
+            require(next.indices[0].covering_fields == std::vector<std::int32_t>({5}), "the covering fields stay");
+        }
     }
 
     // Not rebased: a Rewrite of a fragment another writer removed.

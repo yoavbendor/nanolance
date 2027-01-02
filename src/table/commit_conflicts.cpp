@@ -271,6 +271,17 @@ Verdict update_check(const Operation& ours, const Operation& theirs) {
     }
 }
 
+
+/// The columns the indices depend on, keyed and carried (Lance 15's dependency_fields).
+std::set<std::int32_t> depended_fields(const std::vector<pb::IndexMetadata>& indices) {
+    std::set<std::int32_t> depended;
+    for (const auto& index : indices) {
+        const auto ids = pb::index_field_ids(index);
+        depended.insert(ids.begin(), ids.end());
+    }
+    return depended;
+}
+
 Verdict create_index_check(const Operation& ours, const Operation& theirs) {
     switch (theirs.kind) {
         case kAppend:
@@ -293,10 +304,7 @@ Verdict create_index_check(const Operation& ours, const Operation& theirs) {
             return intersects(covered, rewrite_ids(theirs)) ? Verdict::Retryable : Verdict::Compatible;
         }
         case kDataReplacement: {
-            std::set<std::int32_t> depended;
-            for (const auto& index : ours.new_indices) {
-                depended.insert(index.fields.begin(), index.fields.end());
-            }
+            const auto depended = depended_fields(ours.new_indices);
             for (const auto& r : theirs.replacements) {
                 for (const auto field : r.second.fields) {
                     if (depended.count(field) != 0U) {

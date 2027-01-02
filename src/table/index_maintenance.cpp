@@ -52,8 +52,9 @@ void retain_relevant_indices(std::vector<pb::IndexMetadata>& indices, const std:
     }
     indices.erase(std::remove_if(indices.begin(), indices.end(),
                                  [&](const pb::IndexMetadata& index) {
+                                     const auto depended = pb::index_field_ids(index);  // keyed and carried
                                      return !is_system_index(index) &&
-                                            !std::all_of(index.fields.begin(), index.fields.end(),
+                                            !std::all_of(depended.begin(), depended.end(),
                                                          [&](std::int32_t id) { return field_ids.count(id) != 0U; });
                                  }),
                   indices.end());

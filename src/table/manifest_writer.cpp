@@ -181,6 +181,29 @@ std::string published_transaction(const std::filesystem::path& manifest_path) {
     return published.transaction_file;
 }
 
+/// Lance's covering fences, derived afresh from the indices this version keeps, never inherited (build_manifest):
+/// flag 7 while some index has covering fields, flag 13 while some index needs the independent layout, both in
+/// both words. Each entry is then stored in the layout the flags name: under flag 13 its keys only.
+void set_covering_flags(pb::Manifest& manifest) {
+    constexpr std::uint64_t covering = pb::kFlagCoveredIndexMetadata | pb::kFlagIndependentCoveringFields;
+    manifest.reader_feature_flags &= ~covering;
+    manifest.writer_feature_flags &= ~covering;
+    const auto& indices = manifest.indices;
+    std::uint64_t flags = 0;
+    if (std::any_of(indices.begin(), indices.end(), [](const auto& i) { return !i.covering_fields.empty(); })) {
+        flags |= pb::kFlagCoveredIndexMetadata;
+    }
+    const bool independent = std::any_of(indices.begin(), indices.end(), pb::requires_independent_contract);
+    if (independent) {
+        flags |= pb::kFlagIndependentCoveringFields;
+    }
+    manifest.reader_feature_flags |= flags;
+    manifest.writer_feature_flags |= flags;
+    for (auto& index : manifest.indices) {
+        pb::store_fields(index, independent);
+    }
+}
+
 /// `manifest` as publish_manifest writes it: data file versions checked, old fragment reuse labels fixed.
 bool manifest_to_write(const pb::Manifest& manifest, pb::Manifest& written, std::string& error) {
     written = manifest;
@@ -188,6 +211,7 @@ bool manifest_to_write(const pb::Manifest& manifest, pb::Manifest& written, std:
         return false;
     }
     relabel_fragment_reuse_index(written.indices);
+    set_covering_flags(written);
     // Lance 15's writer fence, derived from the indices this version keeps (apply_row_addr_index_feature_flag).
     written.writer_feature_flags &= ~pb::kFlagRowAddrIndices;
     if ((written.reader_feature_flags & pb::kFlagStableRowIds) != 0U &&

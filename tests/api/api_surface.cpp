@@ -5,6 +5,7 @@
 // (docs/USING.md, docs/RECIPES.md, CHANGELOG.md) in the same commit. Adding names is fine.
 
 #include "nanolance/nanolance.hpp"  // the umbrella header must compile on its own
+#include "nanolance/index_segments.hpp"  // IndexSegmentInfo: not in the umbrella
 
 #include <cstdio>
 #include <optional>
@@ -136,6 +137,8 @@ static_assert(std::is_same_v<decltype(nl::CompactionOptions::materialize_deletio
 static_assert(std::is_same_v<decltype(nl::DatasetInfo::fragments), std::vector<nl::DatasetFragmentInfo>>);
 static_assert(std::is_same_v<decltype(nl::DatasetFragmentInfo::deleted_rows), std::uint64_t>);
 static_assert(std::is_same_v<decltype(nl::IndexInfo::name), std::string>);
+static_assert(std::is_same_v<decltype(nl::IndexInfo::covering_field_ids), std::vector<std::int32_t>>);
+static_assert(std::is_same_v<decltype(nl::IndexSegmentInfo::covering_fields), std::vector<std::int32_t>>);
 
 int main() {
     std::printf("api surface: nanolance %s\n", nanolance::library_version());

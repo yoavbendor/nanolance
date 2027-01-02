@@ -451,12 +451,16 @@ def test_c11_fragment_session_take_out_of_range_as_pylance(tmp_path):
     assert messages["n"] == messages["p"] == "Table"
 
 
-# item 12: a CreateIndex commit whose covering fields are not valid is refused at commit, as pylance refuses it
+# item 12: a CreateIndex commit whose covering fields are not among its fields: pylance 12 refuses it at
+# commit; pylance 15 keeps keys and covering fields apart (flag 13) and commits it (test_covering_fields.py).
 
 
 @pytest.mark.parametrize("covering_is", ["all_fields", "not_a_field"])
-def test_c12_invalid_covering_fields_refused_at_commit(tmp_path, covering_is):
+def test_c12_covering_fields_outside_fields_at_commit_as_pylance(tmp_path, covering_is):
     lance = require_pylance()
+    if int(lance.__version__.split(".")[0]) >= 15:
+        _c12_committed_as_pylance_15(lance, tmp_path, covering_is)
+        return
     LanceIndex = pylance_name(lance, "Index")
     from nanolance.lance._transactions import Index as NanoIndex
 
@@ -477,4 +481,31 @@ def test_c12_invalid_covering_fields_refused_at_commit(tmp_path, covering_is):
             mod.LanceDataset.commit(uri, op, read_version=ds.version)
         outcomes[path] = str(info.value).split(", /")[0].split("[")[0]
         assert mod.dataset(uri).version == ds.version
+    assert outcomes["n"] == outcomes["p"]
+
+
+def _c12_committed_as_pylance_15(lance, tmp_path, covering_is):
+    """Both engines commit the declaration, and record it alike: the CreateIndex transaction in the suffix
+    layout (keys, then covering fields), the index answering its key's filter."""
+    LanceIndex = pylance_name(lance, "Index")
+    from nanolance.lance._transactions import Index as NanoIndex
+
+    outcomes = {}
+    for mod, index_class, path in ((lance, LanceIndex, "p"), (nano, NanoIndex, "n")):
+        uri = str(tmp_path / path)
+        ds = mod.write_dataset(pa.table({"meta": ["a", "b", "c"], "x": [1, 2, 3]}), uri)
+        ds.create_scalar_index("meta", "BTREE", name="meta_idx")
+        ds = mod.dataset(uri)
+        ids = {f.name(): f.id() for f in ds.lance_schema.fields()}
+        seg = ds.describe_indices()[0].segments[0]
+        covering = [ids["meta"]] if covering_is == "all_fields" else [ids["x"]]
+        index = index_class(uuid=seg.uuid, name="meta_idx", fields=[ids["meta"]], dataset_version=ds.version,
+                            fragment_ids={f.fragment_id for f in ds.get_fragments()}, index_version=0,
+                            covering_fields=covering)
+        mod.LanceDataset.commit(uri, mod.LanceOperation.CreateIndex(new_indices=[index], removed_indices=[]),
+                                read_version=ds.version)
+        done = lance.dataset(uri)
+        created = done.read_transaction(done.version).operation.new_indices[0]
+        outcomes[path] = (done.version, list(created.fields), list(created.covering_fields),
+                          done.to_table(filter="meta = 'b'")["x"].to_pylist())
     assert outcomes["n"] == outcomes["p"]

@@ -2092,6 +2092,9 @@ NB_MODULE(_nanolance, m) {
         s.uuid = uuid_of(nb::cast<nb::bytes>(d["uuid"]));
         s.name = nb::cast<std::string>(d["name"]);
         s.fields = nb::cast<std::vector<std::int32_t>>(d["fields"]);
+        if (d.contains("covering_fields")) {
+            s.covering_fields = nb::cast<std::vector<std::int32_t>>(d["covering_fields"]);
+        }
         s.dataset_version = nb::cast<std::uint64_t>(d["dataset_version"]);
         s.has_fragment_ids = !d["fragment_ids"].is_none();
         if (s.has_fragment_ids) {
@@ -2231,6 +2234,7 @@ NB_MODULE(_nanolance, m) {
             d["type_url"] = i.type_url;
             d["details"] = nb::bytes(reinterpret_cast<const char*>(i.details_value.data()), i.details_value.size());
             d["field_ids"] = i.field_ids;
+            d["covering_field_ids"] = i.covering_field_ids;
             d["created_at"] = i.created_at;
             d["base_id"] = i.base_id ? nb::object(nb::int_(*i.base_id)) : nb::none();
             d["size_bytes"] = i.size_bytes;

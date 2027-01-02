@@ -6,6 +6,7 @@
 // latest manifest with the changed fragments and schema.
 
 #include "base/utf8_path.hpp"
+#include "nanolance/compat.hpp"
 #include "nanolance/frag_reuse.hpp"
 #include "nanolance/dataset_ops.hpp"
 #include "nanolance/row_ids.hpp"
@@ -2926,13 +2927,24 @@ private:
         return true;
     }
 
+    /// Lance 15 does not remap an index that declares covering fields (no builder writes the carried values):
+    /// it is left as it was, its coverage naming the old fragments, and the rewritten rows are scanned
+    /// (remap.rs `RemapResult::Drop`).
+    static bool withdrawn_from_remap(const pb::IndexMetadata& index) {
+        return !index.covering_fields.empty() && lance_compat() == LanceCompat::Lance15;
+    }
+
     /// An index keeps covering the fragments the compaction left alone. Those it rewrote leave its
     /// coverage -- it points at their rows' old addresses -- and Lance scans them instead.
     bool leave_index_coverage() {
+        std::vector<pb::IndexMetadata> withdrawn;
         for (const auto& index : manifest_.indices) {
             const bool touched = std::any_of(index.fragment_ids.begin(), index.fragment_ids.end(),
                                              [&](std::uint32_t id) { return rewritten(id); });
-            if (!touched || is_system_index(index)) {
+            if (withdrawn_from_remap(index)) {
+                withdrawn.push_back(index);
+            }
+            if (!touched || is_system_index(index) || withdrawn_from_remap(index)) {
                 continue;
             }
             // Lance does not remap a zone map: the rewritten fragments leave it until optimize_indices.
@@ -2943,6 +2955,13 @@ private:
             note_take_back(index);
         }
         drop_fragments_from_indices(manifest_.indices, rewritten_ids_);
+        for (auto& index : manifest_.indices) {
+            for (const auto& kept : withdrawn) {
+                if (index.uuid == kept.uuid) {
+                    index = kept;
+                }
+            }
+        }
         return true;
     }
 

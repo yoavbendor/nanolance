@@ -2,6 +2,29 @@
 
 Breaking changes to the public interface, newest first.
 
+## Writing datasets with Lance 15's covering fields (feature flag 13)
+
+- **Writes:** nanolance now writes datasets with independent covering fields (flag 13) under either profile:
+  append, delete, update, merge_insert, compaction, index builds, drops and overwrite. Before, it refused
+  every write to them. The writer word accepts bit 13.
+- **Flags:** each commit derives flags 7 and 13 afresh from the indices it keeps, in both words, as Lance's
+  `build_manifest` does. Bit 7 is now cleared when the last covering index goes; before, it was carried over.
+  Each index is stored in the layout the flags name (under 13: its keys only). A transaction file keeps the
+  suffix layout.
+- **Dependent columns:** an index depends on its keyed and its carried columns (Lance 15's
+  `dependency_fields`). Dropping a carried column drops the index, and an in-place update of one takes the
+  fragments out of it. The staleness of an overlaid fragment counts carried columns too.
+- **CreateIndex commits carry covering fields.** Before, nanolance dropped them. Under lance15 it accepts
+  what pylance 15 accepts: no repeated covering field, at least one key. Under lance12 it applies pylance 12's
+  checks, which now include its trailing-entries rule, so nothing the lance12 profile commits needs bit 13.
+- **Maintenance, lance15:** no Lance builder writes carried values, so compaction leaves a covered index as
+  it was, and `optimize_indices` skips it with Lance's warning, or refuses it by name with Lance's error.
+- **API:** `IndexSegmentInfo::covering_fields` and `IndexInfo::covering_field_ids` (added).
+- **Tests:** `test_covering_fields.py` compares 42 write cases on the two corpus layouts, 7 multi-index
+  transitions and 5 lance12 commits with pylance 15, or with pylance 12 for the lance12 commits, and with
+  the recorded results where that pylance is not installed. The compat corpus no longer expects a refusal
+  for `covering_index`.
+
 ## Float comparisons with a BTREE: pylance 15's answers, and its plan text pinned
 
 - pylance 15 rewrites an ordered float comparison on an indexed column, so that it keeps IEEE semantics on a

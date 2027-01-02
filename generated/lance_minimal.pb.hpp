@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -97,7 +98,35 @@ struct IndexMetadata {
         std::uint64_t size = 0;
     };
     std::vector<File> files;  // 10
+    /// 11: the columns the index carries values for, rather than keys on (Lance's covering fields).
+    std::vector<std::int32_t> covering_fields;
+    /// Read from a manifest with flag 13 (independent covering fields): `fields` holds the keys only, and the
+    /// covering fields are not its trailing entries. False: `fields` is Lance's in-memory list (a manifest
+    /// without the flag, a transaction file, or an entry this build made).
+    bool independent_layout = false;
 };
+
+/// Lance's covering layouts (lance-table's index.rs). In the suffix layout the covering fields are the
+/// trailing entries of `fields`, which keeps at least one key; the key count, or none when it does not hold.
+std::optional<std::size_t> suffix_layout_key_count(const std::vector<std::int32_t>& fields,
+                                                   const std::vector<std::int32_t>& covering);
+/// `fields` as Lance holds the entry in memory: read under flag 13, the covering fields are appended when they
+/// end the keys, so the entry keeps its keys (restore_suffix_layout).
+std::vector<std::int32_t> lance_fields(const IndexMetadata& index);
+/// The columns the index is keyed on (keyed_fields).
+std::vector<std::int32_t> keyed_fields(const IndexMetadata& index);
+/// Every column the index depends on, keyed or carried: what a write that changes a column checks
+/// (Lance 15's indexed_field_ids), each id once.
+std::vector<std::int32_t> index_field_ids(const IndexMetadata& index);
+/// Only flag 13 can store the entry: it has covering fields that are not the trailing entries of its fields.
+bool requires_independent_contract(const IndexMetadata& index);
+/// Sets `fields` (and `raw`) to the entry as a manifest stores it under flag 13 (`independent`: the keys
+/// only) or without it (Lance's in-memory list); every other field as it was.
+void store_fields(IndexMetadata& index, bool independent);
+/// Sets the covering fields (field 11), every other field as it was.
+void set_covering_fields(IndexMetadata& index, const std::vector<std::int32_t>& covering);
+/// The entry as a transaction file holds it: always the suffix layout, keys then covering fields.
+std::vector<std::uint8_t> encode_index_message_in_suffix_layout(const IndexMetadata& index);
 
 /// A new index's message, field for field as Lance writes one; `raw` and the decoded fields agree.
 IndexMetadata make_index_metadata(const std::array<std::uint8_t, 16>& uuid, const std::vector<std::int32_t>& fields,
@@ -199,18 +228,20 @@ constexpr std::uint64_t kSupportedFeatureFlags = (1U << 9U) - 1U;
 /// Writer flag 18 (Lance 15, FLAG_ROW_ADDR_INDICES): a stable-row-id dataset has an index whose entries are row
 /// addresses (index_holds_row_addresses). Writer-only; a commit sets or clears it from the indices it writes.
 constexpr std::uint64_t kFlagRowAddrIndices = std::uint64_t{1} << 18U;
-/// The writer word this build can write: the supported flags and ROW_ADDR_INDICES.
-constexpr std::uint64_t kSupportedWriterFeatureFlags = kSupportedFeatureFlags | kFlagRowAddrIndices;
 /// Flag 7 (FLAG_COVERED_INDEX_METADATA): some index declares covering fields, the columns it carries values for.
 constexpr std::uint64_t kFlagCoveredIndexMetadata = 1U << 7U;
 /// Flag 13 (Lance 15, FLAG_INDEPENDENT_COVERING_FIELDS): each index's `fields` holds only its key columns and
 /// `covering_fields` is a separate list, rather than the trailing entries of `fields`. nanolance selects an index
 /// for a column only when it has that one field, which is its key under either layout, so it reads these
-/// datasets; it cannot maintain covering fields, so it does not write them (the bit stays out of the writer
-/// word). Lance requires it with flag 7, in both words.
+/// datasets. A commit sets flag 7 while some index has covering fields and flag 13 while some index needs it
+/// (requires_independent_contract), in both words, as Lance's build_manifest derives them. Lance requires it
+/// with flag 7, in both words.
 constexpr std::uint64_t kFlagIndependentCoveringFields = std::uint64_t{1} << 13U;
 /// The reader word this build can read: the supported flags and INDEPENDENT_COVERING_FIELDS.
 constexpr std::uint64_t kSupportedReaderFeatureFlags = kSupportedFeatureFlags | kFlagIndependentCoveringFields;
+/// The writer word this build can write: the supported flags, ROW_ADDR_INDICES and INDEPENDENT_COVERING_FIELDS.
+constexpr std::uint64_t kSupportedWriterFeatureFlags =
+    kSupportedFeatureFlags | kFlagRowAddrIndices | kFlagIndependentCoveringFields;
 
 struct Metadata {
     std::uint64_t page_table_position = 0;
