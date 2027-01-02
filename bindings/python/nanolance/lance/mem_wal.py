@@ -327,8 +327,12 @@ def _encode_field(sharding: Mapping[str, Any]) -> bytes:
     return bytes(out)
 
 
+def _lance15() -> bool:
+    return _nanolance.get_compat() == "lance15"
+
+
 def _encode_details(num_shards: int, specs: List[Mapping[str, Any]], maintained: List[str],
-                    defaults: Mapping[str, str]) -> bytes:
+                    defaults: Mapping[str, str], maintain_all: bool = False, dir_id: str = "") -> bytes:
     out = bytearray()
     _uint_put(out, 2, num_shards)
     for spec in specs:
@@ -341,6 +345,11 @@ def _encode_details(num_shards: int, specs: List[Mapping[str, Any]], maintained:
         _bytes_put(out, 8, name.encode("utf-8"))
     for key in sorted(defaults):
         _map_entry_put(out, 11, key, defaults[key])
+    if _lance15():  # Lance 15's fields, as pylance 15 writes them: 12 even when false
+        _key_put(out, 12, 0)
+        _varint_put(out, int(maintain_all))
+        if dir_id:
+            _bytes_put(out, 13, dir_id.encode("utf-8"))
     return bytes(out)
 
 
@@ -415,6 +424,7 @@ def _decode_details(raw: bytes) -> Dict[str, Any]:
     specs: List[Dict[str, Any]] = []
     maintained: List[str] = []
     defaults: Dict[str, str] = {}
+    lance15 = {"maintain_all_indexes": False, "dir_id": ""}
     for number, _, v in _wire_fields(raw):
         if number == 2:
             num_shards = v
@@ -431,8 +441,15 @@ def _decode_details(raw: bytes) -> Dict[str, Any]:
         elif number == 11:
             key, value = _decode_map_entry(v)
             defaults[key] = value
-    return {"maintained_indexes": maintained, "num_shards": num_shards, "sharding_specs": specs,
-            "writer_config_defaults": defaults}
+        elif number == 12:
+            lance15["maintain_all_indexes"] = bool(v)
+        elif number == 13:
+            lance15["dir_id"] = v.decode("utf-8")
+    out = {"maintained_indexes": maintained, "num_shards": num_shards, "sharding_specs": specs,
+           "writer_config_defaults": defaults}
+    if _lance15():  # pylance 15's dict has Lance 15's fields; pylance 12's has neither
+        out.update(lance15)
+    return out
 
 
 def index_details(dataset) -> Optional[Dict[str, Any]]:
@@ -579,8 +596,23 @@ def _maintained(dataset, names: List[str]) -> None:
                 raise OSError(f"Invalid user input: HNSW index '{name}' requires a FixedSizeList<Float32> "
                               f"column; column '{column.name() if column is not None else ''}' has {shown}")
             continue
+        if _lance15():
+            raise OSError(f"Invalid user input: index '{name}' has type {url}, which no registered plugin "
+                          "maintains. Supported: [BTreeIndexDetails, VectorIndexDetails, InvertedIndexDetails]")
         raise OSError(f"Invalid user input: index '{name}' has type {url}, which the MemWAL cannot maintain. "
                       "Supported: BTree, Inverted, Vector")
+
+
+def _mint_dir_id(dataset) -> str:
+    """Lance 15's MemWAL directory id: eight random hex digits whose ``_{id}_mem_wal`` directory does not
+    exist yet (``generate_mem_wal_dir_id``, ``mint_mem_wal_dir_id``)."""
+    import os
+    import secrets
+
+    while True:
+        dir_id = f"{secrets.randbits(32):08x}"
+        if not os.path.exists(os.path.join(dataset._uri, f"_{dir_id}_mem_wal")):
+            return dir_id
 
 
 def initialize(dataset, *, maintained_indexes=None, bucket_column=None, num_buckets=None, identity_column=None,
@@ -610,8 +642,13 @@ def initialize(dataset, *, maintained_indexes=None, bucket_column=None, num_buck
     if any(i["name"] == INDEX_NAME for i in dataset._raw_indices()):
         raise OSError("Invalid user input: MemWAL is already initialized on this dataset.")
     names = list(maintained_indexes or [])
-    _maintained(dataset, names)
-    details = _encode_details(num_shards, [spec] if spec is not None else [], names, defaults)
+    # Lance 15: no list means every index the table has, checked as the writer opens, not here.
+    maintain_all = _lance15() and maintained_indexes is None
+    if not maintain_all:
+        _maintained(dataset, names)
+    dir_id = _mint_dir_id(dataset) if _lance15() else ""
+    details = _encode_details(num_shards, [spec] if spec is not None else [], names, defaults,
+                              maintain_all, dir_id)
     with native():
         _nanolance._ds_initialize_mem_wal(dataset._uri, dataset._version, details)
     dataset._refresh_latest("CreateIndex")

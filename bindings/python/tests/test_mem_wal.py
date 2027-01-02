@@ -11,6 +11,7 @@ from __future__ import annotations
 import datetime
 import decimal
 import os
+import re
 import shutil
 
 import pyarrow as pa
@@ -97,13 +98,18 @@ def test_initialize_mem_wal_forms_agree(tmp_path, form):
 
     expected = p_ds.mem_wal_index_details()
     assert expected is not None
-    assert n_ds.mem_wal_index_details() == expected
+    ours = n_ds.mem_wal_index_details()
+    if "dir_id" in expected:  # Lance 15: each initialization mints its own random directory id
+        assert re.fullmatch(r"[0-9a-f]{8}", ours["dir_id"]), ours
+        assert {**ours, "dir_id": expected["dir_id"]} == expected
+    else:
+        assert ours == expected
     assert _mem_wal_entries(n_ds) == _mem_wal_entries(p_ds)
     assert _mem_wal_description(n_ds) == _mem_wal_description(p_ds)
 
-    # Each engine reads the other's index back.
+    # Each engine reads the other's index back, the directory id included.
     assert nl.dataset(p_path).mem_wal_index_details() == expected
-    assert lance.dataset(n_path).mem_wal_index_details() == expected
+    assert lance.dataset(n_path).mem_wal_index_details() == ours
 
 
 def test_nanolance_index_is_listed_and_described_like_pylance(tmp_path):
@@ -172,7 +178,9 @@ def test_initialize_mem_wal_rejects_maintained_kind_pylance_refuses(tmp_path):
         shutil.copytree(base, path)
         ds = engine.dataset(path)
         ds.create_scalar_index("name", "BITMAP", name="name_bm")
-        with pytest.raises(OSError, match="cannot maintain"):
+        # Lance 12: "which the MemWAL cannot maintain"; Lance 15: "which no registered plugin maintains".
+        lance15 = int(lance.__version__.split(".")[0]) >= 15
+        with pytest.raises(OSError, match="no registered plugin maintains" if lance15 else "cannot maintain"):
             ds.initialize_mem_wal(maintained_indexes=["name_bm"])
 
 
