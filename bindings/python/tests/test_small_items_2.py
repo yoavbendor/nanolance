@@ -403,6 +403,14 @@ def test_c10_empty_vector_index_refused_as_pylance(tmp_path):
     dim = 32
     values = pa.array([float(i % 7) for i in range(100 * dim)], pa.float32())
     table = pa.table({"vector": pa.FixedSizeListArray.from_arrays(values, dim)})
+    if int(lance.__version__.split(".")[0]) >= 15:
+        # Lance 15 records it untrained instead: a definition in the manifest, trained by optimize.
+        for mod, path in ((lance, "p"), (nano, "n")):
+            ds = mod.write_dataset(table, str(tmp_path / path))
+            ds.create_index("vector", "IVF_PQ", num_partitions=10, num_sub_vectors=8, train=False)
+            [index] = lance.dataset(str(tmp_path / path)).describe_indices()
+            assert (ds.version, index.num_rows_indexed, index.segments[0].fragment_ids) == (2, 0, set()), mod
+        return
     messages = {}
     for mod, path in ((lance, "p"), (nano, "n")):
         ds = mod.write_dataset(table, str(tmp_path / path))

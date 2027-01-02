@@ -176,7 +176,9 @@ need stable row ids, Bitmap's TypeError, and two tests that pinned pylance 12 bu
   the partition size a count gave. Writing untrained indexes and the partition cap under lance15: done (`test_vector_build_policy.py`).
 - **IVF_PQ L2** (2): done. Lance 15 sums 4-bit PQ rows exactly where Lance 12 used a u8-quantized table; nanolance does as the profile says (`test_vector_search.py`, now in the pylance 15 CI step).
 - **HNSW** (3): distance and recall differences, not yet traced.
-- **delta** (1): version 0 is a valid begin; inserted and updated rows need stable row ids.
+- **delta** (1): done under lance15 (`test_delta_matrix.py`: 128 of 128 cases equal pylance 15's). Open, under
+  lance12: 22 of the 128 cases differ from pylance 12 (`compared_against=0`, a version past the latest, a reversed
+  range's deleted row ids); the test reports them as expected failures and fails once one is fixed.
 - **Legacy blob columns** (1): written as blob v2 at file version 2.2 and later instead of refused.
 - One each: SQL projection errors, cleanup policy 3, transactions (a new field), `merge` duplicate keys,
   append progress events, `DataFile(file_metadata_size_bytes=)`, ngram BMP case fold, the JSON float `<`
