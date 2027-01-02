@@ -2,6 +2,22 @@
 
 Breaking changes to the public interface, newest first.
 
+## `delta()` as Lance 15 resolves it, under the lance15 profile
+
+- **Arguments:** every argument that is not `None` counts, so version 0 is a valid begin or end (the empty
+  snapshot). `compared_against` together with `begin_version` or `end_version` raises Lance 15's
+  `Cannot combine ...` error, and a `compared_against` past the current version is the range's end.
+- **The range is checked when it is read, not when it is made:**
+  - `list_transactions` names the first missing version.
+  - Row reads name a missing end version's manifest, as Lance's `checkout_version` does.
+  - Inserted and updated rows need stable row ids at each nonzero end (at the begin only when it differs
+    from the end).
+  - Deleted row ids need them at both ends, and raise on a reversed range.
+- lance12 keeps its behaviour.
+- Measured: for 16 ways of calling `delta()` and its 4 reads, on tables with and without stable row ids,
+  nanolance gives pylance 15's result or error in all 128 cases (`test_delta_matrix.py`). Before this
+  change, 95 of the 128 differed.
+
 ## Lance 15's vector build policy under the lance15 profile
 
 - **`VectorIndexOptions::train`** (new, default `true`). `false` records the index without training it, as

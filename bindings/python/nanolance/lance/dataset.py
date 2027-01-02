@@ -2294,6 +2294,13 @@ class LanceDataset(pa.dataset.Dataset):
         """The differences from ``compared_against`` (or ``begin_version``) to ``end_version`` (default this
         version), as pylance's: rows inserted, updated and deleted, and the transactions in between."""
         latest = self._version
+        if _nanolance.get_compat() == "lance15":
+            from nanolance.lance.delta import Lance15Delta, lance15_range
+
+            as_version = lambda v: None if v is None else _delta_version(v)  # noqa: E731
+            begin, end = lance15_range(latest, as_version(compared_against), as_version(begin_version),
+                                       as_version(end_version))
+            return Lance15Delta(self, begin, end)
         if compared_against is not None:
             begin, end = _delta_version(compared_against), latest
             if begin > latest:
