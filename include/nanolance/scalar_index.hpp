@@ -90,6 +90,7 @@ struct IndexInfo {
     std::string type_url;              // the index details' type, e.g. "/lance.table.BTreeIndexDetails"
     std::vector<std::uint8_t> details_value;  // the details' encoded message (type_url's type)
     std::vector<std::int32_t> field_ids;
+    std::vector<std::int32_t> covering_field_ids;  // Lance's covering fields: carried, not keyed on; empty: none
     std::uint64_t created_at = 0;      // milliseconds since the epoch
     std::uint64_t size_bytes = 0;      // its files
     std::uint64_t rows_indexed = 0;    // the rows of the fragments it covers, deleted ones aside

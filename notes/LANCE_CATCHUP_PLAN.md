@@ -161,11 +161,13 @@ passes under pylance 15 and runs in its CI step. Found while triaging, and left 
   float); only the plan text differs (below).
 - **Flag 1<<13** (reader and writer, with 1<<7) makes `IndexMetadata.fields` and `covering_fields`
   independent: Lance 15 commits covering fields that Lance 12 refuses (`test_c12_*`). Reading: done under
-  both profiles (`test_covering_fields.py`; corpus `pylance-15.0.0/covering_index*`). Open: writing. nanolance
-  refuses writes to such a dataset, and it does not carry a CreateIndex commit's covering fields, or keep
-  them when it rebuilds an index (under flag 7 alone too). nanolance also uses an index for a column only when
-  the index has that one field, so an index in the suffix layout (`fields = [key, carried...]`) is not used;
-  the rows are right, the scan is slower.
+  both profiles (`test_covering_fields.py`; corpus `pylance-15.0.0/covering_index*`). Writing: done (2027-01-02), under
+  either profile, as Lance 15 writes it: flags 7 and 13 derived on each commit, each index in the layout they
+  name, keyed and carried columns both dependencies, and under lance15 compaction and optimize leaving a
+  covered index alone (`test_covering_fields.py`: 42 write cases on both layouts, 7 transitions, 5 lance12
+  commits, all equal to pylance's; `test_c12_*` pass under pylance 15). Open: nanolance uses an index for a
+  column only when the index has that one field, so an index in the suffix layout (`fields = [key,
+  carried...]`) is not used; the rows are right, the scan is slower.
 - Smaller: pylance 15's bf16 errors, decimal ZoneMap files (NGram's case-fold tables: done).
 
 **Census, 2027-01-02** (whole suite under pylance 15, after WARP): 6 failures of 5,887. Covering fields

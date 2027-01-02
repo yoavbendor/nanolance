@@ -285,6 +285,11 @@ bool load_manifest_source(io::ByteSource& src, pb::Manifest& out, std::string& e
             out.indices.clear();
             out.index_section_error = index_error;
         }
+        // Under flag 13 an entry's `fields` holds its keys only (Lance's CoveringContract::Independent).
+        const bool independent = (out.reader_feature_flags & pb::kFlagIndependentCoveringFields) != 0U;
+        for (auto& index : out.indices) {
+            index.independent_layout = independent;
+        }
     }
     // Bound element counts as defense-in-depth against a hostile manifest that packs an enormous number
     // of (possibly tiny/empty) fields/fragments/files to amplify downstream allocations.

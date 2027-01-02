@@ -1726,7 +1726,7 @@ struct Search {
                     frag_reuse->remap_coverage(coverage);
                 }
                 one.covered.insert(coverage.begin(), coverage.end());
-                for (const auto stale : fragments_stale_for_index(manifest, index->fields, index->dataset_version)) {
+                for (const auto stale : fragments_stale_for_index(manifest, pb::index_field_ids(*index), index->dataset_version)) {
                     one.covered.erase(stale);  // overlaid since the index was built: scanned instead
                 }
                 set.covered.insert(one.covered.begin(), one.covered.end());

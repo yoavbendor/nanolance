@@ -361,6 +361,76 @@ std::vector<std::uint8_t> from_wire_encoding(const std::optional<wire::Encoding>
 
 /// Decode one IndexMetadata message. `index.raw` keeps the message as read: an index nanolance
 /// does not change is written back byte for byte.
+/// A packed run of varints, each an int32 (a negative one is sign-extended to ten bytes).
+bool packed_varints(const std::uint8_t* at, std::size_t size, std::vector<std::int32_t>& out) {
+    const std::uint8_t* end = at + size;
+    while (at < end) {
+        std::uint64_t v = 0;
+        unsigned shift = 0;
+        bool last = false;
+        while (at < end && shift < 70U && !last) {
+            v |= static_cast<std::uint64_t>(*at & 0x7FU) << shift;
+            last = (*at++ & 0x80U) == 0U;
+            shift += 7U;
+        }
+        if (!last) {
+            return false;
+        }
+        out.push_back(static_cast<std::int32_t>(v));
+    }
+    return true;
+}
+
+/// Field 11 (covering_fields, repeated int32), packed or not. The wire model keeps it as an unknown field.
+bool decode_covering_fields(const std::uint8_t* data, std::size_t size, std::vector<std::int32_t>& out) {
+    proto_wire::Reader reader(data, size);
+    proto_wire::Field f;
+    while (reader.next(f)) {
+        if (f.number != 11U) {
+            continue;
+        }
+        if (f.wire == 0U) {
+            out.push_back(static_cast<std::int32_t>(f.value));
+        } else if (f.wire == 2U) {
+            if (!packed_varints(f.data, f.size, out)) {
+                return false;
+            }
+        }
+    }
+    return reader.ok();
+}
+
+/// `raw` without field 11, then the covering fields packed, as prost writes a repeated int32.
+std::vector<std::uint8_t> with_covering_fields(const std::vector<std::uint8_t>& raw,
+                                               const std::vector<std::int32_t>& covering) {
+    std::vector<std::uint8_t> out;
+    proto_wire::Reader reader(raw.data(), raw.size());
+    proto_wire::Field f;
+    while (reader.next(f)) {
+        if (f.number != 11U) {
+            out.insert(out.end(), f.begin, f.end);
+        }
+    }
+    if (!covering.empty()) {
+        std::vector<std::uint8_t> packed;
+        for (const auto field : covering) {
+            proto_wire::put_varint(packed, static_cast<std::uint64_t>(static_cast<std::int64_t>(field)));
+        }
+        proto_wire::put_bytes_field(out, 11, packed);
+    }
+    return out;
+}
+
+/// `raw` with field 2 (fields) set to `fields`, every other field as it was.
+std::vector<std::uint8_t> with_fields(const std::vector<std::uint8_t>& raw, const std::vector<std::int32_t>& fields) {
+    wire::IndexMetadata w;
+    if (!decode(raw, w)) {
+        return raw;  // decode_index_metadata accepted it, so this does not happen
+    }
+    w.fields = fields;
+    return encode(w);
+}
+
 bool decode_index_metadata(const std::uint8_t* data, std::size_t size, IndexMetadata& index, std::string& error) {
     index = IndexMetadata{};
     index.raw.assign(data, data + size);
@@ -384,6 +454,10 @@ bool decode_index_metadata(const std::uint8_t* data, std::size_t size, IndexMeta
     index.created_at = w.created_at->value_or(0);
     for (const auto& f : *w.files) {
         index.files.push_back(IndexMetadata::File{owned(*f.path), *f.size});
+    }
+    if (!decode_covering_fields(data, size, index.covering_fields)) {
+        error = "index metadata is malformed";
+        return false;
     }
     if (const auto& bitmap = *w.fragment_bitmap) {
         const auto* p = reinterpret_cast<const std::uint8_t*>(bitmap->data());
@@ -463,6 +537,73 @@ std::string uuid_string(const std::array<std::uint8_t, 16>& uuid) {
         s.push_back(hex[uuid[i] & 0x0FU]);
     }
     return s;
+}
+
+std::optional<std::size_t> suffix_layout_key_count(const std::vector<std::int32_t>& fields,
+                                                   const std::vector<std::int32_t>& covering) {
+    if (covering.empty() || fields.size() <= covering.size() ||
+        !std::equal(covering.begin(), covering.end(), fields.end() - static_cast<std::ptrdiff_t>(covering.size()))) {
+        return std::nullopt;
+    }
+    return fields.size() - covering.size();
+}
+
+std::vector<std::int32_t> lance_fields(const IndexMetadata& index) {
+    auto fields = index.fields;
+    if (index.independent_layout && suffix_layout_key_count(fields, index.covering_fields)) {
+        fields.insert(fields.end(), index.covering_fields.begin(), index.covering_fields.end());
+    }
+    return fields;
+}
+
+std::vector<std::int32_t> keyed_fields(const IndexMetadata& index) {
+    auto fields = lance_fields(index);
+    if (const auto keys = suffix_layout_key_count(fields, index.covering_fields)) {
+        fields.resize(*keys);
+    }
+    return fields;
+}
+
+std::vector<std::int32_t> index_field_ids(const IndexMetadata& index) {
+    auto ids = lance_fields(index);
+    ids.insert(ids.end(), index.covering_fields.begin(), index.covering_fields.end());
+    std::sort(ids.begin(), ids.end());
+    ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+    return ids;
+}
+
+bool requires_independent_contract(const IndexMetadata& index) {
+    return !index.covering_fields.empty() && !suffix_layout_key_count(lance_fields(index), index.covering_fields);
+}
+
+void store_fields(IndexMetadata& index, bool independent) {
+    auto stored = lance_fields(index);
+    if (independent) {
+        if (const auto keys = suffix_layout_key_count(stored, index.covering_fields)) {
+            stored.resize(*keys);
+        }
+    }
+    if (stored != index.fields) {
+        index.raw = with_fields(index.raw, stored);
+        index.fields = std::move(stored);
+    }
+    index.independent_layout = independent;
+}
+
+void set_covering_fields(IndexMetadata& index, const std::vector<std::int32_t>& covering) {
+    index.raw = with_covering_fields(index.raw, covering);
+    index.covering_fields = covering;
+}
+
+std::vector<std::uint8_t> encode_index_message_in_suffix_layout(const IndexMetadata& index) {
+    if (!index.independent_layout || index.covering_fields.empty()) {
+        return encode_index_metadata(index);
+    }
+    IndexMetadata suffix = index;
+    auto fields = keyed_fields(index);
+    fields.insert(fields.end(), index.covering_fields.begin(), index.covering_fields.end());
+    suffix.raw = with_fields(index.raw, fields);
+    return encode_index_metadata(suffix);
 }
 
 bool decode_index_message(const std::uint8_t* data, std::size_t size, IndexMetadata& index, std::string& error) {

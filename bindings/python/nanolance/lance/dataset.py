@@ -2607,20 +2607,37 @@ class LanceDataset(pa.dataset.Dataset):
 
 
 def _check_covering_fields(index) -> None:
-    """An index's covering fields are among its fields, and at least one field stays indexed: checked at
-    commit, as pylance does (its Index is a plain dataclass)."""
+    """A CreateIndex's covering fields, checked at commit as pylance does (its Index is a plain dataclass).
+    Lance 12 keeps them as the trailing entries of the fields (validate_covering_fields). Lance 15 keeps keys
+    and covering fields apart (flag 13) and checks only that no covering field repeats and that some key is
+    named."""
     covering = list(index.covering_fields or [])
     if not covering:
         return
     fields = list(index.fields)
+    name = index.name
+    repeated = next((f for i, f in enumerate(covering) if f in covering[:i]), None)
+    if _nanolance.get_compat() == "lance15":
+        if repeated is not None:
+            raise OSError(f"Invalid user input: index '{name}' declares covering field {repeated} more than once "
+                          f"in {covering}")
+        if not fields:
+            raise OSError(f"Invalid user input: index '{name}' declares covering fields {covering} but no fields; "
+                          f"at least one field must remain indexed")
+        return
     stray = [field for field in covering if field not in fields]
     if stray:
-        raise OSError(f"Invalid user input: index '{index.name}' declares covering fields {covering} but {stray} "
+        raise OSError(f"Invalid user input: index '{name}' declares covering fields {covering} but {stray} "
                       f"are not among its fields {fields}")
-    if all(field in covering for field in fields):
-        raise OSError(f"Invalid user input: index '{index.name}' declares covering fields {covering} but its fields "
+    if repeated is not None:
+        raise OSError(f"Invalid user input: index '{name}' declares covering field {repeated} more than once in "
+                      f"{covering}")
+    if len(covering) >= len(fields):
+        raise OSError(f"Invalid user input: index '{name}' declares covering fields {covering} but its fields "
                       f"are {fields}; at least one field must remain indexed")
-
+    if fields[len(fields) - len(covering):] != covering:
+        raise OSError(f"Invalid user input: index '{name}' declares covering fields {covering} which are not the "
+                      f"trailing entries of {fields}; covering fields must come last")
 
 def _delta_version(version) -> int:
     """A version number for delta: a u64, so a negative one is pylance's OverflowError."""
@@ -3183,6 +3200,7 @@ def _segment_message(ds: "LanceDataset", segment) -> bytes:
     created = getattr(segment, "created_at", None)
     return _nanolance._index_segment_encode({
         "uuid": uuid_bytes, "name": str(segment.name), "fields": [int(f) for f in segment.fields],
+        "covering_fields": [int(f) for f in (getattr(segment, "covering_fields", None) or [])],
         "dataset_version": int(segment.dataset_version),
         "fragment_ids": None if segment.fragment_ids is None else sorted(int(f) for f in segment.fragment_ids),
         "index_version": int(getattr(segment, "index_version", 0)),
@@ -4010,6 +4028,9 @@ class DatasetOptimizer:
         if unknown:
             raise unsupported(f"optimize_indices options {unknown}")
         names = [index_names] if isinstance(index_names, str) else list(index_names or [])
+        names = self._without_covered_indices(names)
+        if names is None:
+            return
         untrained = self._train_untrained(names)
         if untrained:  # still too few rows: left as recorded, as Lance 15 leaves them
             names = [n for n in (names or self._index_names()) if n not in untrained]
@@ -4021,6 +4042,27 @@ class DatasetOptimizer:
                                             bool(retrain), self._ds._version)
         self._ds._refresh_latest("CreateIndex")
 
+
+    def _without_covered_indices(self, names: List[str]) -> Optional[List[str]]:
+        """Lance 15 rebuilds no index that declares covering fields: no builder writes the carried values
+        (optimize.rs). An index named in ``index_names`` is refused; otherwise each such index is skipped,
+        with Lance's warning. The names to optimize (all of them: ``[]``), or None when none is left."""
+        if _nanolance.get_compat() != "lance15":
+            return names
+        with native():
+            indices = _nanolance._ds_list_indices(self._ds.uri, self._ds._version)
+        covered = {i["name"]: list(i["covering_field_ids"]) for i in indices if i["covering_field_ids"]}
+        for name in names:
+            if name in covered:
+                raise OSError(f"LanceError(Index): Optimizing index '{name}' is not supported: it declares covering "
+                              f"fields {covered[name]}, which no index builder writes or preserves yet")
+        if names or not covered:
+            return names
+        for name, fields in covered.items():
+            warnings.warn(f"Skipping index '{name}': it declares covering fields {fields}, which no index builder "
+                          f"writes or preserves yet.")
+        rest = [n for n in self._index_names() if n not in covered and not n.startswith("__")]
+        return rest or None
 
     def _index_names(self) -> List[str]:
         with native():

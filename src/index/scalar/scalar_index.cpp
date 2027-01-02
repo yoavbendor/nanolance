@@ -2225,6 +2225,25 @@ bool index_build::load_ngram_postings(const std::filesystem::path& dir, NGramPos
     return true;
 }
 
+/// An index's type as list_indices names it: its details' type without "IndexDetails" ("BTree"), or a vector
+/// index's IVF_PQ, IVF_FLAT, ... from its files.
+static std::string listed_index_type(const std::filesystem::path& index_dir, const pb::IndexMetadata& index) {
+    const auto& url = index.details_type_url;
+    if (is_vector_index_url(url)) {
+        auto type = vector_index_type(index_dir, index.details_value);
+        if (!type.empty()) {
+            return type;
+        }
+    }
+    const auto dot = url.rfind('.');
+    std::string details = dot == std::string::npos ? url : url.substr(dot + 1);
+    const std::string suffix = "IndexDetails";
+    if (details.size() > suffix.size() && details.compare(details.size() - suffix.size(), suffix.size(), suffix) == 0) {
+        details.resize(details.size() - suffix.size());
+    }
+    return details;
+}
+
 bool dataset_list_indices(const std::filesystem::path& dataset_path, bool has_version, std::uint64_t version,
                           std::vector<IndexInfo>& out, std::string& error) {
     error.clear();
@@ -2267,21 +2286,7 @@ bool dataset_list_indices(const std::filesystem::path& dataset_path, bool has_ve
         if (!index_dir_of(dataset_path, manifest, index, index_dir, error)) {
             return false;
         }
-        const auto& url = index.details_type_url;
-        const auto dot = url.rfind('.');
-        std::string details = dot == std::string::npos ? url : url.substr(dot + 1);
-        const std::string suffix = "IndexDetails";
-        if (details.size() > suffix.size() && details.compare(details.size() - suffix.size(), suffix.size(), suffix) == 0) {
-            details.resize(details.size() - suffix.size());
-        }
-        info.type = details;
-        if (is_vector_index_url(url)) {
-            const auto type =  // IVF_PQ, IVF_FLAT, ...
-                vector_index_type(index_dir, index.details_value);
-            if (!type.empty()) {
-                info.type = type;
-            }
-        }
+        info.type = listed_index_type(index_dir, index);
         for (const auto id : index.fields) {
             info.fields.push_back(path_of(id));
         }
@@ -2294,6 +2299,7 @@ bool dataset_list_indices(const std::filesystem::path& dataset_path, bool has_ve
         info.type_url = index.details_type_url;
         info.details_value = index.details_value;
         info.field_ids = index.fields;
+        info.covering_field_ids = index.covering_fields;
         info.created_at = index.created_at;
         for (const auto& f : index.files) {
             info.size_bytes += f.size;

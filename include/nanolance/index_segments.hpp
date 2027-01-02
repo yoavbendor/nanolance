@@ -56,6 +56,8 @@ struct IndexSegmentInfo {
     std::vector<std::int32_t> fields;
     std::uint64_t dataset_version = 0;
     bool has_fragment_ids = false;  // false: coverage unknown (a legacy segment)
+    /// Lance's covering fields (IndexMetadata field 11): columns the index carries rather than keys on. Empty: none.
+    std::vector<std::int32_t> covering_fields;
     std::vector<std::uint32_t> fragment_ids;
     std::uint32_t index_version = 0;
     std::uint64_t created_at = 0;  // milliseconds since the epoch; 0 unset

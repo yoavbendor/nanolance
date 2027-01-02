@@ -954,8 +954,8 @@
    "cc": 28
   },
   "src/index/scalar/scalar_index.cpp::dataset_list_indices": {
-   "lines": 83,
-   "cc": 25
+   "lines": 70,
+   "cc": 20
   },
   "src/index/scalar/scalar_index.cpp::extract_json_values": {
    "lines": 113,
@@ -1110,8 +1110,8 @@
    "cc": 19
   },
   "src/table/commit_conflicts.cpp::create_index_check": {
-   "lines": 42,
-   "cc": 22
+   "lines": 39,
+   "cc": 21
   },
   "src/table/commit_conflicts.cpp::delete_check": {
    "lines": 28,
@@ -1162,8 +1162,8 @@
    "cc": 18
   },
   "src/table/dataset_refs.cpp::removable_kind": {
-   "lines": 71,
-   "cc": 24
+   "lines": 60,
+   "cc": 21
   },
   "src/table/dataset_refs.cpp::shallow_manifest": {
    "lines": 59,

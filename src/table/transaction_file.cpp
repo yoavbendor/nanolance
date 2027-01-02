@@ -451,13 +451,13 @@ std::optional<Op> data_op(const pb::Manifest& next, const FragmentChanges& c) {
 std::optional<Bytes> index_op(const pb::Manifest& parent, const pb::Manifest& next) {
     std::map<std::string, Bytes> old_indices;
     for (const auto& index : parent.indices) {
-        old_indices[pb::uuid_string(index.uuid)] = pb::encode_index_message(index);
+        old_indices[pb::uuid_string(index.uuid)] = pb::encode_index_message_in_suffix_layout(index);
     }
     Bytes created;
     std::map<std::string, Bytes> now;
     for (const auto& index : next.indices) {
         const auto uuid = pb::uuid_string(index.uuid);
-        auto bytes = pb::encode_index_message(index);
+        auto bytes = pb::encode_index_message_in_suffix_layout(index);
         const auto it = old_indices.find(uuid);
         if (it == old_indices.end() || it->second != bytes) {
             put_bytes(created, 1, bytes);
@@ -467,7 +467,7 @@ std::optional<Bytes> index_op(const pb::Manifest& parent, const pb::Manifest& ne
     Bytes dropped;
     for (const auto& index : parent.indices) {
         const auto it = now.find(pb::uuid_string(index.uuid));
-        const auto bytes = pb::encode_index_message(index);
+        const auto bytes = pb::encode_index_message_in_suffix_layout(index);
         if (it == now.end() || it->second != bytes) {
             put_bytes(dropped, 2, bytes);  // gone, or replaced
         }

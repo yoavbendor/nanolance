@@ -165,7 +165,8 @@ void prune_updated_fields(std::vector<pb::IndexMetadata>& indices, const std::ve
     }
     const std::set<std::uint64_t> modified(fields_modified.begin(), fields_modified.end());
     for (auto& index : indices) {
-        const bool touched = std::any_of(index.fields.begin(), index.fields.end(), [&](std::int32_t id) {
+        const auto depended = pb::index_field_ids(index);  // keyed and carried (Lance's dependency_fields)
+        const bool touched = std::any_of(depended.begin(), depended.end(), [&](std::int32_t id) {
             return id >= 0 && modified.count(static_cast<std::uint64_t>(id)) != 0U;
         });
         if (!touched || !index.has_fragment_bitmap) {

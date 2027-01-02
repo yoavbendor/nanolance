@@ -3077,7 +3077,7 @@ bool dataset_full_text_search(const std::filesystem::path& dataset_path, const F
             } else {
                 c.covered.insert(seg->fragment_ids.begin(), seg->fragment_ids.end());
             }
-            for (const auto stale : fragments_stale_for_index(s.manifest, seg->fields, seg->dataset_version)) {
+            for (const auto stale : fragments_stale_for_index(s.manifest, pb::index_field_ids(*seg), seg->dataset_version)) {
                 c.covered.erase(stale);  // overlaid since the index was built: searched as unindexed
             }
             for (const auto& p : index->partitions) {

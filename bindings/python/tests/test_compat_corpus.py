@@ -19,7 +19,6 @@ file under pylance 12 and under the newest stable pylance, so both directions ar
 from __future__ import annotations
 
 import json
-import re
 import shutil
 from pathlib import Path
 
@@ -92,11 +91,6 @@ CASES = _cases()
 WRITE_REFUSED: dict = {
     # ("pylance-15.0.0", "stable_row_ids_indexed") was here until nanolance wrote writer flag ROW_ADDR_INDICES
     # (1 << 18): test_row_addr_indices.py.
-    # Independent covering fields (flags 7 and 13): nanolance reads them; it cannot maintain an index's carried
-    # columns, so it refuses to write, as Lance asks of a writer without bit 13 (test_covering_fields.py).
-    ("pylance-15.0.0", "covering_index"): re.escape(
-        "Not supported: This dataset cannot be written by this version of Lance. Please upgrade Lance to write "
-        "to this dataset.\n Flags: 8320"),
 }
 
 
