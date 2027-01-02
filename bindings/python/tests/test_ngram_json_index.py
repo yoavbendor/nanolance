@@ -640,14 +640,31 @@ def _ids_of(ds, flt, **kw):
     return sorted(ds.to_table(filter=flt, columns=["id"], **kw)["id"].to_pylist())
 
 
+# pylance 15 plans a float comparison through its float rewrite (rewrite_float_comparisons: an ordered
+# comparison also bounds out the NaNs a total-order index places below -inf), and prints that rewrite.
+# nanolance's answers are the same (below, and test_float_btree_answers_equal_pylance_with_nans_and_zeros);
+# its plan prints the comparison as written.
+PYLANCE_15_PLAN = {
+    "json_get_float(j, 'f') < 2":
+        "ScalarIndexQuery: query=AND([Json(j < 2->f)]@j_idx(BTree),[Json(j >= -inf->f)]@j_idx(BTree))",
+}
+
+
+def _pylance_major(lance) -> int:
+    return int(lance.__version__.split(".")[0])
+
+
 @pytest.mark.parametrize("path,flt,expected", ROUTED, ids=[c[1] for c in ROUTED])
 def test_json_index_routes_each_operator_as_pylance(lance, tmp_path, path, flt, expected):
     paths = _build_json_pair(lance, tmp_path, ROUTE_ROWS, path)
     line = f"ScalarIndexQuery: query=[{expected}]@j_idx(BTree)"
     nano = nl.dataset(paths["nanolance"])
+    py = lance.dataset(paths["pylance"])
     assert _scalar_lines(nano, flt) == [line]
-    assert _scalar_lines(lance.dataset(paths["pylance"]), flt) == [line]
+    py_line = PYLANCE_15_PLAN.get(flt, line) if _pylance_major(lance) >= 15 else line
+    assert _scalar_lines(py, flt) == [py_line]
     assert _ids_of(nano, flt) == _ids_of(nano, flt, use_scalar_index=False)
+    assert _ids_of(nano, flt) == _ids_of(py, flt)
 
 
 @pytest.mark.parametrize("path,flt,expected", ROUTED_OTHER_PLAN, ids=[c[1] for c in ROUTED_OTHER_PLAN])
@@ -782,3 +799,28 @@ def test_json_index_non_exact_floats_ported_from_pylance(tmp_path):
     ]:
         assert "ScalarIndexQuery" in ds.scanner(filter=filter).explain_plan(), filter
         assert ds.to_table(filter=filter) == ds.to_table(filter=filter, use_scalar_index=False), filter
+
+
+FLOAT_FILTERS = ["d < 2", "d <= 2", "d > 1", "d >= 1", "d = 0.0", "d = -0.0", "d != 2", "d between 1 and 3",
+                 "d < -1", "d in (0.0, 2.0)"]
+
+
+@pytest.mark.parametrize("flt", FLOAT_FILTERS)
+def test_float_btree_answers_equal_pylance_with_nans_and_zeros(lance, tmp_path, flt):
+    """A BTREE on a float column, with NaNs of both signs, both zeros and both infinities: each engine's
+    indexed answer equals the other's and its own scan (pylance 15 rewrites these comparisons to keep IEEE
+    semantics on a total-order index; nanolance answers the same)."""
+    import struct
+
+    neg_nan = struct.unpack("<d", struct.pack("<Q", 0xFFF8000000000000))[0]
+    values = [0.0, -0.0, float("nan"), neg_nan, 1.5, 2.0, -2.0, float("inf"), float("-inf"), None, 2.5]
+    answers = {}
+    for name, module in (("nanolance", nl), ("pylance", lance)):
+        path = str(tmp_path / f"{name}.lance")
+        module.write_dataset(pa.table({"id": pa.array(range(len(values)), pa.int64()),
+                                       "d": pa.array(values, pa.float64())}), path)
+        module.dataset(path).create_scalar_index("d", "BTREE")
+        ds = module.dataset(path)
+        assert _ids_of(ds, flt) == _ids_of(ds, flt, use_scalar_index=False), name
+        answers[name] = _ids_of(ds, flt)
+    assert answers["nanolance"] == answers["pylance"]

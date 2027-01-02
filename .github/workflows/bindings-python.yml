@@ -86,12 +86,11 @@ jobs:
             tests/test_hnsw.py tests/test_float16_vectors.py tests/test_version_housekeeping.py \
             tests/test_small_apis.py tests/test_fragment_writes.py tests/test_sql_surface.py tests/test_progress.py \
             tests/test_mem_wal.py tests/test_multivector.py tests/test_covering_fields.py \
-            tests/test_index_preservation.py \
-            tests/test_ngram_json_index.py::test_lower_case_and_fold_match_pylance_over_the_bmp \
-            tests/test_ngram_json_index.py::test_lower_case_and_fold_match_pylance_in_the_math_and_latin_supplements \
+            tests/test_index_preservation.py tests/test_ngram_json_index.py \
             --deselect tests/test_multivector.py::test_nanolance_ivf_pq_recall_within_pylance
-          # Not caught up yet: under WARP nanolance's multivector IVF_PQ build recalls 0.03 below pylance 15's
-          # (the search is pylance 15's on either index; the PQ training differs). notes/LANCE_CATCHUP_PLAN.md.
+          # Not caught up yet: nanolance's multivector IVF_PQ build recalls about 0.01-0.03 below pylance 15's
+          # (the search is pylance 15's on either index, and so is the PQ: with pylance's IVF centroids the
+          # recalls agree; the IVF k-means on a multivector sample differs). notes/LANCE_CATCHUP_PLAN.md.
 
   # The same suite with every read cut into 1 KiB row ranges on 8 threads: every page of every
   # column split mid-page, the path a large read takes on a many-core machine (AGENTS.md 6a).

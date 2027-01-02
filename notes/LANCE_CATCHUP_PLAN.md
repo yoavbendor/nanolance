@@ -155,8 +155,10 @@ the first pass on a small prefilter, and full-text search (corpus statistics, th
 unindexed rows, ngram AND, the code tokenizer's document length, Jieba phrase positions): every FTS test
 passes under pylance 15 and runs in its CI step. Found while triaging, and left for their own changes:
 - **Lance 15's `numeric_coercion`** (lance-datafusion, ~1,400 lines): an integer or decimal column compared
-  with a float literal by exact value (`dec > 2.5` is refused by Lance 12 and answered by 15), with the
-  `AND(... >= -inf)` bounds it prints; 8 expression tests and the JSON float `<` plan.
+  with a float literal by exact value (`dec > 2.5` is refused by Lance 12 and answered by 15). Measured
+  2027-01-02 under lance15: nanolance's answers equal pylance 15's on 25 such filters (integer, unsigned and
+  decimal columns against float, out-of-range and fractional operands, IN and BETWEEN, explicit casts to
+  float); only the plan text differs (below).
 - **Flag 1<<13** (reader and writer, with 1<<7) makes `IndexMetadata.fields` and `covering_fields`
   independent: Lance 15 commits covering fields that Lance 12 refuses (`test_c12_*`). Reading: done under
   both profiles (`test_covering_fields.py`; corpus `pylance-15.0.0/covering_index*`). Open: writing. nanolance
@@ -185,8 +187,9 @@ need stable row ids, Bitmap's TypeError, and two tests that pinned pylance 12 bu
   Done under lance15: WARP search over cosine indexes with a FLAT sub-index (XTR stays for HNSW, as in
   Lance 15), and a uint8 multivector query cast to bytes. Open: on the same index nanolance's results equal
   pylance 15's, but nanolance's multivector IVF_PQ *build* recalls about 0.03 below pylance 15's under WARP
-  (8 seeds: 0.827 against 0.858; 0.004 apart under XTR), so the PQ training differs
-  (`test_nanolance_ivf_pq_recall_within_pylance`, left out of the pylance 15 CI step). A fractional value in
+  (8 seeds: 0.827 against 0.858; 0.004 apart under XTR). Measured since: the PQ is not it (given pylance's
+  IVF centroids the recalls agree), so it is the IVF k-means on a multivector sample (census 2027-01-02 above;
+  `test_nanolance_ivf_pq_recall_within_pylance`, left out of the pylance 15 CI step). A fractional value in
   a uint8 query is refused where pylance 15 truncates it.
 - **Vector build policy** (~6): a whole-table build trains at most `vectors / sample_rate` partitions (with
   a codebook) or `vectors` (without), warning instead of refusing (`supported_num_partitions`); a build
@@ -208,7 +211,10 @@ need stable row ids, Bitmap's TypeError, and two tests that pinned pylance 12 bu
 - Transactions' new fields, `merge` duplicate keys, `DataFile(file_metadata_size_bytes=)`: done (`test_small_apis.py`).
 - SQL projection errors (system columns in expressions), append progress events: done (`test_sql_surface.py`, `test_progress.py`).
 - NGRAM case fold: done under lance15 (seven characters of a later Unicode; `test_ngram_json_index.py`).
-- Open: the JSON float `<` plan (numeric_coercion above).
+- The JSON float `<` plan: pylance 15 prints its float rewrite (`AND(j < 2, j >= -inf)`, `IN [-0,0]`,
+  `NOT(d = 2)`); nanolance's answers are the same, with NaNs of both signs and both zeros
+  (`test_float_btree_answers_equal_pylance_with_nans_and_zeros`), and its plan prints the comparison as written.
+  The test pins each engine's plan text (`test_ngram_json_index.py`, now whole in the pylance 15 CI step).
 
 **Recommended core: phases 0 + 1 + 2 + 4**, about **6–8 weeks** of focused work. Phase 3 follows as soon as Lance 16's default file version is known; if 16 defaults to 2.3, phase 3 moves ahead of phase 2's blob work. Phases 5–7 can interleave, one per PR.
 
