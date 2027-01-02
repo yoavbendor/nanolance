@@ -159,7 +159,7 @@ passes under pylance 15 and runs in its CI step. Found while triaging, and left 
   `AND(... >= -inf)` bounds it prints; 8 expression tests and the JSON float `<` plan.
 - **Writer flag 1<<13** makes `IndexMetadata.fields` and `covering_fields` independent: Lance 15 commits
   covering fields that Lance 12 refuses (`test_c12_*`). It belongs with flags 9-17 in phase 2.
-- Smaller: NGram's case-fold tables (Unicode version), pylance 15's bf16 errors, decimal ZoneMap files.
+- Smaller: pylance 15's bf16 errors, decimal ZoneMap files (NGram's case-fold tables: done).
 
 **Census, 2027-01-01** (whole pytest suite under pylance 15, after the FTS work): 82 failures, from 297 at the
 start of phase 1. Fixed since, behind the profile: `fast_search` adds no `_rowid`, the row version columns
@@ -186,8 +186,8 @@ need stable row ids, Bitmap's TypeError, and two tests that pinned pylance 12 bu
 - Cleanup with `delete_unverified`: done under lance15 (Lance 15's verdicts and listing; `test_version_housekeeping.py`).
 - Transactions' new fields, `merge` duplicate keys, `DataFile(file_metadata_size_bytes=)`: done (`test_small_apis.py`).
 - SQL projection errors (system columns in expressions), append progress events: done (`test_sql_surface.py`, `test_progress.py`).
-- One each: ngram BMP case fold, the JSON float `<`
-  plan (numeric_coercion above).
+- NGRAM case fold: done under lance15 (seven characters of a later Unicode; `test_ngram_json_index.py`).
+- Open: the JSON float `<` plan (numeric_coercion above).
 
 **Recommended core: phases 0 + 1 + 2 + 4**, about **6–8 weeks** of focused work. Phase 3 follows as soon as Lance 16's default file version is known; if 16 defaults to 2.3, phase 3 moves ahead of phase 2's blob work. Phases 5–7 can interleave, one per PR.
 

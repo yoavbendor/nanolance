@@ -102,6 +102,16 @@ def test_lower_case_and_fold_match_pylance_over_the_bmp(lance, tmp_path):
     assert our_pairs == real_pairs
 
 
+def test_lower_case_and_fold_match_pylance_in_the_math_and_latin_supplements(lance, tmp_path):
+    # U+1D000-U+1E0FF (mathematical alphanumerics, Latin Extended-G): Lance 15 folds letters there that a
+    # later Unicode version added (U+1D6A6, U+1DF95 -> "ss", U+1DFD3 -> "d", U+1DFD5 -> "l"); Lance 12 does not.
+    chars = [chr(c) for c in range(0x1D000, 0x1E100)]
+    table = pa.table({"w": pa.array([f"ab{c}cd" for c in chars], pa.string()),
+                      "id": pa.array(range(len(chars)), pa.int64())})
+    paths = _build_both(lance, tmp_path, table)
+    assert _postings(paths["nanolance"])[1] == _postings(paths["pylance"])[1]
+
+
 def test_each_engine_searches_the_others_index(lance, tmp_path):
     paths = _build_both(lance, tmp_path, _table())
     scan_ds = _scan_copy(nl, tmp_path, "scan")
