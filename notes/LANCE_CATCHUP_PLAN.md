@@ -183,7 +183,8 @@ need stable row ids, Bitmap's TypeError, and two tests that pinned pylance 12 bu
   Open, under lance12: pylance 12's add_columns and fragment writes store a legacy blob at 2.2 where nanolance
   refuses it, and its refusal names a nested field's full path (`b.x`); reported there as expected failures.
   An append of a legacy blob to a 2.1 dataset is refused (nanolance writes 2.2 files; Lance keeps it legacy at 2.1).
-- One each: SQL projection errors, cleanup policy 3, transactions (a new field), `merge` duplicate keys,
+- Cleanup with `delete_unverified`: done under lance15 (Lance 15's verdicts and listing; `test_version_housekeeping.py`).
+- One each: SQL projection errors, transactions (a new field), `merge` duplicate keys,
   append progress events, `DataFile(file_metadata_size_bytes=)`, ngram BMP case fold, the JSON float `<`
   plan (numeric_coercion above).
 
