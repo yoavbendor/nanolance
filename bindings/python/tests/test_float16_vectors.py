@@ -57,7 +57,9 @@ def test_pylance_built_index(lance, tmp_path, kind, kw, metric):
         nearest = {"column": "vec", "q": q, "k": 10, "nprobes": 2}
         ref = lance.dataset(path).to_table(nearest=nearest, columns=["id"])
         got = nl.dataset(path).to_table(nearest=nearest, columns=["id"])
-        assert got["id"].to_pylist() == ref["id"].to_pylist(), (seed, got["id"].to_pylist(), ref["id"].to_pylist())
+        assert got["id"].to_pylist() == ref["id"].to_pylist(), (
+            seed, got["id"].to_pylist(), ref["id"].to_pylist(),
+            got["_distance"].to_numpy().tolist(), ref["_distance"].to_numpy().tolist())  # a near-tie shows here
         # PQ sums many table entries, so its float32 order leaves a little more (measured up to 1.2e-5)
         rtol = 5e-5 if kind.endswith("PQ") else 1e-5
         np.testing.assert_allclose(got["_distance"].to_numpy(), ref["_distance"].to_numpy(), rtol=rtol, atol=1e-6)

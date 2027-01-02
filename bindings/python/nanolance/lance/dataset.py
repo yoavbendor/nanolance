@@ -1373,6 +1373,8 @@ class LanceDataset(pa.dataset.Dataset):
             raise OSError("Invalid user input: HashJoiner: No data")
         if any(f["deleted_rows"] for f in self._info["fragments"]):
             raise unsupported("merge into a dataset with deleted rows")
+        if _nanolance.get_compat() == "lance15":
+            _refuse_duplicate_join_keys(right, right_on)
         keys = self.to_table(columns=[left_on]).column(0)
         index: Dict[Any, int] = {}
         for row, key in enumerate(right.column(right_on).to_pylist()):
@@ -2478,6 +2480,8 @@ class LanceDataset(pa.dataset.Dataset):
                                  "Set the message on the transaction properties instead.")
             read_version = operation.read_version
             properties = {str(k): str(v) for k, v in (operation.transaction_properties or {}).items()}
+            if getattr(operation, "tag", None) is not None:
+                raise unsupported("a transaction tag (Transaction.tag)")
             operation = operation.operation
         elif isinstance(operation, LanceOperation.BaseOperation):
             if commit_message is not None:
@@ -5714,6 +5718,19 @@ def _is_blob_field(field: pa.Field) -> bool:
 
 
 _BLOB_KIND_EXTERNAL = 3  # a blob description's kind: 0 inline, 1 packed, 2 dedicated, 3 external
+
+
+def _refuse_duplicate_join_keys(right: pa.Table, right_on: str) -> None:
+    """Lance 15's merge (HashJoiner::try_new): a right-side key seen twice, null included, is refused, naming
+    the batch and row of its second appearance."""
+    seen = set()
+    for batch_i, batch in enumerate(right.to_batches()):
+        for row_i, key in enumerate(batch.column(right_on).to_pylist()):
+            if key in seen:
+                shown = "NULL" if key is None else key
+                raise OSError(f"Invalid user input: Duplicate right-side join key in column '{right_on}': {shown} "
+                              f"(batch {batch_i}, row {row_i}). Right-side join keys must be unique.")
+            seen.add(key)
 
 
 def _is_legacy_blob(field: pa.Field) -> bool:

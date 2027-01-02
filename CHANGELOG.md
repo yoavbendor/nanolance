@@ -2,6 +2,26 @@
 
 Breaking changes to the public interface, newest first.
 
+## Lance 15's transaction and fragment fields; `merge` refuses duplicate keys under lance15
+
+- **New fields, with pylance 15's defaults.** nanolance now has the fields Lance 15 added to its Python
+  classes, whichever profile is set:
+  - `DataFile.file_metadata_size_bytes`;
+  - `FragmentMetadata.clustering_id` and `.metadata`, and the same two on `Index`;
+  - `Transaction.tag`;
+  - `Update.compacted_sstables`, `.mem_wal_dir_id` and `.inserted_rows_filter`;
+  - `Rewrite.frag_reuse_index` and `DataReplacement.data_change`.
+- **What this fixes.** pylance 15's fragment JSON now loads; before, `DataFile(file_metadata_size_bytes=)`
+  raised `TypeError`.
+- **JSON.** `FragmentMetadata.to_json` writes the three new keys only under lance15, so its output equals
+  the installed pylance's under each profile.
+- **Refused settings.** A commit that sets a tag, the MemWAL fields, a `frag_reuse_index` or
+  `data_change=False` is refused rather than dropped.
+- **`merge` under lance15.** A right-side key seen twice is refused, with Lance 15's message naming its
+  batch and row (`HashJoiner::try_new`). Under lance12 the last row still wins.
+- **Measured.** `test_small_apis.py` and `test_fragment_writes.py` pass in full under both pylance versions.
+  Under pylance 15, `test_transactions`, `test_merge` and `test_fragments_cross_libraries` failed before.
+
 ## Cleanup as Lance 15 decides it, under the lance15 profile
 
 - **Verdicts:** a file that a removed version names is reported as verified (`unverified: false`), however
