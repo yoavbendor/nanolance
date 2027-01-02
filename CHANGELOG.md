@@ -2,6 +2,16 @@
 
 Breaking changes to the public interface, newest first.
 
+## Float comparisons with a BTREE: pylance 15's answers, and its plan text pinned
+
+- pylance 15 rewrites an ordered float comparison on an indexed column, so that it keeps IEEE semantics on a
+  total-order index, and prints the rewrite: `d >= -inf && d < 2`, `IN [-0,0]`, `NOT(d = 2)`.
+- nanolance's answers are already the same, with NaNs of both signs, both zeros and both infinities in the
+  column. The new `test_float_btree_answers_equal_pylance_with_nans_and_zeros` checks that, against pylance 12
+  and 15.
+- nanolance's plan prints the comparison as written. `test_ngram_json_index.py` now pins each engine's plan
+  text under pylance 15, and the whole file runs in the pylance 15 CI step.
+
 ## WARP over IVF_RQ scores rows as Lance 15 does under a segment pre-filter
 
 - Lance 15's WARP scores a partition's IVF_RQ rows in two ways, depending on the segment's pre-filter:
