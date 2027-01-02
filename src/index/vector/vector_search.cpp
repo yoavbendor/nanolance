@@ -1350,6 +1350,9 @@ struct RowMask {
     std::map<std::uint32_t, std::vector<std::uint8_t>> rows;    // where not every row is allowed
     std::set<std::uint32_t> limit;                              // empty: any fragment
     bool has_count = false;  // an explicit prefilter: how many rows it allows
+    /// Only deletions remove rows: no prefilter, no caller mask, no fragment overlaid since the index was
+    /// built (Lance's DatasetPreFilter::only_deletions).
+    bool deletions_only = false;
     std::uint64_t count = 0;
     /// With stable row ids the index holds ids, not addresses: this finds the address of one.
     const RowIdToAddress* resolver = nullptr;
@@ -2312,6 +2315,76 @@ std::size_t default_hnsw_ef(const NearestQuery& q, std::size_t kk) {
     return q.compat == LanceCompat::Lance15 ? std::max(ef, kLance15MinEf) : ef;
 }
 
+/// Lance 15's search of a partition whose rows only deletions remove (HNSW::search_past_deletions): the
+/// share of deleted rows, sampled at 64 fixed rows, widens the beam and the rows fetched; the graph is
+/// searched without the mask, and the deleted rows are dropped after. Null when Lance falls back to the
+/// masked search: a distance range, over 75% deleted, a non-finite distance, or too few rows left.
+template <typename Dist>
+std::optional<std::vector<HnswNode>> hnsw_past_deletions(const Partition& part, const Dist& dist, const RowMask& mask,
+                                                         std::size_t kk, std::size_t ef) {
+    constexpr std::uint64_t kSamples = 64;
+    constexpr std::uint64_t kStride = 0x9E3779B97F4A7C15ULL;
+    constexpr std::size_t kMinOverfetch = 8;
+    const std::size_t n = part.ids.size();
+    const std::uint64_t samples = std::min<std::uint64_t>(kSamples, n);
+    std::uint64_t blocked = 0;
+    for (std::uint64_t s = 0; s < samples; ++s) {
+        blocked += mask.allows(part.ids[((s * kStride) >> 32U) % n]) ? 0U : 1U;
+    }
+    const double share = samples == 0U ? 0.0 : static_cast<double>(blocked) / static_cast<double>(samples);
+    if (share > 0.75) {
+        return std::nullopt;
+    }
+    const double widen = 1.0 / (1.0 - share);
+    const auto beam = std::min(static_cast<std::size_t>(std::ceil(static_cast<double>(ef) * widen)), n);
+    const std::size_t fetch = static_cast<std::size_t>(std::ceil(static_cast<double>(kk) * widen)) + kMinOverfetch;
+    std::vector<HnswNode> found = hnsw_search(part, dist, fetch, beam, nullptr);
+    const float top = std::numeric_limits<float>::max();
+    for (const auto& f : found) {
+        if (!(f.dist >= std::numeric_limits<float>::lowest() && f.dist < top)) {
+            return std::nullopt;
+        }
+    }
+    const bool examined_all = found.size() == n;
+    std::erase_if(found, [&](const HnswNode& f) { return !mask.allows(part.ids[f.id]); });
+    if (found.size() < kk && !examined_all) {
+        return std::nullopt;
+    }
+    if (found.size() > kk) {
+        found.resize(kk);
+    }
+    return found;
+}
+
+/// A partition's search under its mask (Lance's regular dispatch): every row passes -- a plain search; under
+/// 10% pass -- each passing row, exactly; otherwise the graph search, keeping only those.
+template <typename Dist>
+std::vector<HnswNode> hnsw_masked(const Partition& part, const Dist& dist, const NearestQuery& q,
+                                  const std::vector<std::uint32_t>& passing, std::size_t kk, std::size_t ef) {
+    const std::size_t n = part.ids.size();
+    const bool ranged = q.lower_bound || q.upper_bound;
+    if (passing.size() == n) {
+        if (!ranged) {
+            return hnsw_search(part, dist, kk, ef, nullptr);
+        }
+        const std::function<bool(std::uint32_t, float)> range = [&](std::uint32_t, float x) {
+            return in_range(x, q);
+        };
+        return hnsw_search(part, dist, kk, ef, &range);
+    }
+    if (passing.size() < n * 10U / 100U) {
+        return hnsw_flat(part, dist, kk, passing, q);
+    }
+    std::vector<std::uint8_t> ok(n, 0U);
+    for (const auto r : passing) {
+        ok[r] = 1U;
+    }
+    const std::function<bool(std::uint32_t, float)> allowed = [&](std::uint32_t id, float x) {
+        return ok[id] != 0U && in_range(x, q);
+    };
+    return hnsw_search(part, dist, kk, ef, &allowed);
+}
+
 template <typename Dist>
 bool hnsw_search_partition(const Partition& part, const Dist& dist, const NearestQuery& q, const RowMask& mask,
                            std::size_t kk, std::vector<Candidate>& local, std::string& why) {
@@ -2327,31 +2400,15 @@ bool hnsw_search_partition(const Partition& part, const Dist& dist, const Neares
         why = "ef must be greater than or equal to k";
         return false;
     }
-    std::vector<HnswNode> found;
-    const bool ranged = q.lower_bound || q.upper_bound;
-    if (passing.size() == n) {
-        if (ranged) {
-            const std::function<bool(std::uint32_t, float)> range = [&](std::uint32_t, float x) {
-                return in_range(x, q);
-            };
-            found = hnsw_search(part, dist, kk, ef, &range);
-        } else {
-            found = hnsw_search(part, dist, kk, ef, nullptr);
-        }
-    } else if (passing.size() < n * 10U / 100U) {
-        found = hnsw_flat(part, dist, kk, passing, q);
-    } else {
-        std::vector<std::uint8_t> ok(n, 0U);
-        for (const auto r : passing) {
-            ok[r] = 1U;
-        }
-        const std::function<bool(std::uint32_t, float)> allowed = [&](std::uint32_t id, float x) {
-            return ok[id] != 0U && in_range(x, q);
-        };
-        found = hnsw_search(part, dist, kk, ef, &allowed);
+    std::optional<std::vector<HnswNode>> found;
+    if (q.compat == LanceCompat::Lance15 && mask.deletions_only && !q.lower_bound && !q.upper_bound && n > 0U) {
+        found = hnsw_past_deletions(part, dist, mask, kk, ef);
+    }
+    if (!found) {
+        found = hnsw_masked(part, dist, q, passing, kk, ef);
     }
     std::set<std::uint64_t> seen;
-    for (const auto& f : found) {
+    for (const auto& f : *found) {
         const std::uint64_t id = part.ids[f.id];
         if (seen.insert(id).second) {
             local.push_back(Candidate{f.dist, id});
@@ -3584,8 +3641,9 @@ bool NearestSearch::build_mask(const pb::IndexMetadata& segment, RowMask& mask, 
         mask.physical[static_cast<std::uint32_t>(f.id)] = f.physical_rows;
     }
     mask.limit.insert(segment.fragment_ids.begin(), segment.fragment_ids.end());
+    bool overlaid = false;
     for (const auto stale : fragments_stale_for_index(manifest, segment.fields, segment.dataset_version)) {
-        mask.limit.erase(stale);  // overlaid since the index was built: searched exactly instead
+        overlaid = mask.limit.erase(stale) != 0U || overlaid;  // overlaid since the index was built: searched exactly
     }
     covered.insert(mask.limit.begin(), mask.limit.end());
     if (mask.limit.empty()) {
@@ -3600,6 +3658,7 @@ bool NearestSearch::build_mask(const pb::IndexMetadata& segment, RowMask& mask, 
         }
     }
     const bool explicit_filter = q.filter && q.prefilter;
+    mask.deletions_only = !explicit_filter && !overlaid && q.row_mask == nullptr;
     if ((explicit_filter || deletions) && !mask_rows(frags, explicit_filter, mask)) {
         return false;
     }

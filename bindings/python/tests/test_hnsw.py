@@ -350,3 +350,29 @@ def test_built_kinds_take_appended_rows_by_optimize(lance, tmp_path, kind, extra
         nearest = {"column": "vec", "q": q, "k": 10, "nprobes": PARTS, "ef": 1000}
         assert ours.to_table(nearest=nearest, columns=["id"]).column("id").to_pylist() == \
             theirs.to_table(nearest=nearest, columns=["id"]).column("id").to_pylist()
+
+
+@pytest.mark.parametrize("kind", ["IVF_HNSW_SQ", "IVF_HNSW_FLAT"])
+def test_heavy_deletions_match_pylance(lance, tmp_path, kind):
+    """A search whose rows only deletions remove, with 40% of them deleted: pylance 15 searches the graph
+    without the mask on a beam widened by the deleted share, then drops the deleted rows
+    (search_past_deletions); pylance 12 applies the mask during the search. Rows, order and distances
+    equal either way, with and without a filter applied after the search."""
+    v = _vectors(seed=9)
+    path = str(tmp_path / "d.lance")
+    vec = pa.FixedSizeListArray.from_arrays(pa.array(v.ravel()), DIM)
+    lance.write_dataset(pa.table({"id": np.arange(N), "vec": vec}), path, max_rows_per_file=1001)
+    lance.dataset(path).create_index("vec", kind, num_partitions=PARTS, metric="l2")
+    lance.dataset(path).delete("id % 5 = 1 OR id % 5 = 3")
+    theirs, ours = lance.dataset(path), nl.dataset(path)
+    rng = np.random.default_rng(3)
+    for _ in range(10):
+        q = v[rng.integers(0, N)] + rng.standard_normal(DIM).astype(np.float32) * 0.5
+        for o in [{"k": 10}, {"k": 1}, {"k": 40}, {"k": 10, "ef": 20}, {"k": 10, "nprobes": PARTS}]:
+            for flt in (None, "id % 2 = 0"):
+                nearest = {"column": "vec", "q": q, **o}
+                ref = theirs.to_table(nearest=nearest, columns=["id"], filter=flt, prefilter=False)
+                got = ours.to_table(nearest=nearest, columns=["id"], filter=flt, prefilter=False)
+                assert ref.column("id").to_pylist() == got.column("id").to_pylist(), (o, flt)
+                assert np.allclose(ref.column("_distance").to_numpy(), got.column("_distance").to_numpy(),
+                                   rtol=1e-5, atol=1e-6), (o, flt)
