@@ -167,8 +167,13 @@ need stable row ids, Bitmap's TypeError, and two tests that pinned pylance 12 bu
 - **MemWAL** (19): done under lance15 for the index the census tests: Lance 15's `maintain_all_indexes` and
   `dir_id` fields, maintain-all initialization, the refusal wording (`test_mem_wal.py`). Still not implemented
   under either profile: MemWAL's writers, memtables and LSM scans.
-- **Multivector** (28): Lance 15 replaced XTR with WARP (`io/exec/knn/warp.rs`, `refine.rs`, ~2,400 lines),
-  so distances differ from Lance 12's at every index kind.
+- **Multivector** (28): Lance 15 replaced XTR with WARP (`io/exec/knn/warp.rs`, `refine.rs`, ~2,400 lines).
+  Done under lance15: WARP search over cosine indexes with a FLAT sub-index (XTR stays for HNSW, as in
+  Lance 15), and a uint8 multivector query cast to bytes. Open: on the same index nanolance's results equal
+  pylance 15's, but nanolance's multivector IVF_PQ *build* recalls about 0.03 below pylance 15's under WARP
+  (8 seeds: 0.827 against 0.858; 0.004 apart under XTR), so the PQ training differs
+  (`test_nanolance_ivf_pq_recall_within_pylance`, left out of the pylance 15 CI step). A fractional value in
+  a uint8 query is refused where pylance 15 truncates it.
 - **Vector build policy** (~6): a whole-table build trains at most `vectors / sample_rate` partitions (with
   a codebook) or `vectors` (without), warning instead of refusing (`supported_num_partitions`); a build
   without enough rows for the PQ codebook, or with `train=False`, records an empty index that trains when

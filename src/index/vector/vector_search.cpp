@@ -2557,6 +2557,30 @@ public:
         return search_partitions();
     }
 
+    /// WARP's scoring (Lance 15's `score_prepared_partition_rows`): the query prepared as run() prepares
+    /// it, then each of partition `p`'s rows the mask allows with its distance, in the partition's order.
+    void prepare() {
+        prepare_query();
+        rank_partitions();
+        prepare_tables();
+    }
+
+    bool all_rows(std::size_t p, std::vector<Candidate>& rows, std::string& why) const {
+        std::shared_ptr<const Partition> part;
+        if (!index_.partition(p, part, why, count_)) {
+            return false;
+        }
+        std::vector<float> d;
+        partition_distances(p, *part, d);
+        rows.clear();
+        for (std::size_t r = 0; r < part->ids.size(); ++r) {
+            if (mask_.allows(part->ids[r])) {
+                rows.push_back(Candidate{d[r], part->ids[r]});
+            }
+        }
+        return true;
+    }
+
 private:
     /// The query as the index measures it: its bytes for Hamming, normalized for cosine.
     void prepare_query() {
@@ -3332,6 +3356,227 @@ bool xtr_search(const NearestQuery& q, const std::vector<std::shared_ptr<const I
     return true;
 }
 
+// ── WARP (Lance 15's multivector search: io/exec/knn/warp.rs, lance-index vector/warp.rs) ──────────────────
+// WARPselect ranks each query token's partitions by <c_k, q_i> and estimates the similarity `m_i` of the
+// tokens it never sees; every token of the probed partitions is then scored with the partition's own
+// quantizer, each row keeping its best similarity per query token, and a row's score sums, in query token
+// order, its similarity or m_i. Its distance is the query token count minus the score, as XTR's.
+
+namespace {
+
+/// Rust's f32::total_cmp(a, b) == Greater.
+bool total_greater(float a, float b) {
+    std::int32_t x = 0;
+    std::int32_t y = 0;
+    std::memcpy(&x, &a, 4);
+    std::memcpy(&y, &b, 4);
+    x ^= static_cast<std::int32_t>(static_cast<std::uint32_t>(x >> 31) >> 1U);
+    y ^= static_cast<std::int32_t>(static_cast<std::uint32_t>(y >> 31) >> 1U);
+    return x > y;
+}
+
+/// Partitions by similarity, highest first, ties to the lower partition (by_similarity_desc).
+std::vector<std::uint32_t> warp_order(const std::vector<float>& sim) {
+    std::vector<std::uint32_t> order(sim.size());
+    std::iota(order.begin(), order.end(), 0U);
+    std::sort(order.begin(), order.end(), [&](std::uint32_t a, std::uint32_t b) {
+        return total_greater(sim[a], sim[b]) || (!total_greater(sim[b], sim[a]) && a < b);
+    });
+    return order;
+}
+
+/// segment_nprobe at the default search effort: the query's maximum (else DEFAULT_WARP_NPROBE, 32)
+/// within [max(minimum, 1), min(maximum, partitions)].
+std::size_t warp_nprobe(const NearestQuery& q, std::size_t partitions) {
+    const std::size_t upper =
+        q.maximum_nprobes ? std::min<std::size_t>(*q.maximum_nprobes, partitions) : partitions;
+    if (upper == 0U) {
+        return 0U;
+    }
+    const std::size_t lower = std::clamp<std::size_t>(q.minimum_nprobes, 1U, upper);
+    return std::clamp<std::size_t>(q.maximum_nprobes ? *q.maximum_nprobes : 32U, lower, upper);
+}
+
+/// default_imputation_rank: t' grows with the square root of the indexed tokens up to 65,536 partitions.
+std::size_t warp_imputation_rank(std::uint64_t tokens, std::size_t partitions, std::uint64_t k) {
+    if (partitions <= (std::size_t{1} << 16U)) {
+        return static_cast<std::size_t>(std::sqrt(8.0 * static_cast<double>(tokens)) / 1000.0) * 1000U;
+    }
+    return k > 100U ? 100000U : 50000U;
+}
+
+/// missing_similarity: the similarity of the partition at which the partitions' sizes, walked from the
+/// most similar, first reach `rank` tokens (the least similar's when they never do; 0 when rank is 0).
+float warp_missing(const std::vector<float>& sim, const std::vector<std::uint64_t>& sizes, std::size_t rank) {
+    if (rank == 0U || sim.empty()) {
+        return 0.0F;
+    }
+    const auto order = warp_order(sim);
+    std::uint64_t population = 0;
+    for (const auto p : order) {
+        population += static_cast<std::uint32_t>(sizes[p]);
+        if (population >= rank) {
+            return sim[p];
+        }
+    }
+    return sim[order.back()];
+}
+
+/// The cosine similarity of a partition distance: FLAT reports 1 - <t, q>, PQ, SQ and RQ the squared L2
+/// distance of normalized vectors, 2 - 2<t, q> (cosine_similarity_conversion).
+float warp_similarity(const IvfIndex& index, float d) {
+    return index.storage == Storage::Flat ? 1.0F - d : 1.0F - d / 2.0F;
+}
+
+/// One query token's WARPselect and scores: its unit vector, m_i, and each row's best similarity.
+struct WarpToken {
+    std::vector<float> unit;
+    float missing = 0.0F;
+    std::vector<std::vector<std::uint32_t>> probed;  // by segment, best first
+    std::unordered_map<std::uint64_t, float> best;   // f_i
+};
+
+/// A token's unit vector (lance_linalg's dot for the norm; a zero token stays as it is).
+std::vector<float> warp_unit(const float* token, std::size_t dim) {
+    std::vector<float> unit(token, token + dim);
+    const float norm = std::sqrt(dot(token, token, dim));
+    if (norm > 0.0F) {
+        for (auto& x : unit) {
+            x /= norm;
+        }
+    }
+    return unit;
+}
+
+/// WARPselect for one token: its probed partitions per segment and m_i over every segment's partitions.
+void warp_select(const std::vector<std::shared_ptr<const IvfIndex>>& loaded, const NearestQuery& q,
+                 std::size_t rank, WarpToken& t) {
+    std::vector<float> all;
+    std::vector<std::uint64_t> sizes;
+    for (const auto& index : loaded) {
+        std::vector<float> sim(index->partitions);
+        for (std::size_t p = 0; p < index->partitions; ++p) {
+            sim[p] = dot(t.unit.data(), index->centroids.data() + p * index->dim, index->dim);
+            sizes.push_back(p < index->lengths.size() ? index->lengths[p] : 0U);
+        }
+        auto order = warp_order(sim);
+        order.resize(std::min(order.size(), warp_nprobe(q, index->partitions)));
+        t.probed.push_back(std::move(order));
+        all.insert(all.end(), sim.begin(), sim.end());
+    }
+    t.missing = warp_missing(all, sizes, rank);
+}
+
+}  // namespace
+
+/// Whether WARP searches every segment (Lance 15 keeps XTR for the rest): cosine, FLAT sub-index.
+bool warp_supports(const std::vector<std::shared_ptr<const IvfIndex>>& loaded) {
+    return !loaded.empty() && std::all_of(loaded.begin(), loaded.end(), [](const auto& index) {
+        return index->metric == VectorMetric::Cosine && index->sub == SubIndex::Flat;
+    });
+}
+
+namespace {
+
+/// One token's scores: each probed partition of each segment, scored with that partition's quantizer.
+bool warp_score(const NearestQuery& q, const std::vector<std::shared_ptr<const IvfIndex>>& loaded,
+                const std::vector<RowMask>& masks, bool f32_column, WarpToken& t, std::string& error,
+                CacheCount& counts) {
+    NearestQuery one = q;
+    one.key = t.unit;
+    one.key_vectors = 1;
+    for (std::size_t s = 0; s < loaded.size(); ++s) {
+        std::vector<Candidate> unused;
+        std::string plan;
+        SegmentSearch search(*loaded[s], one, f32_column, masks[s], 0U, unused, plan, error, counts);
+        search.prepare();
+        std::vector<Candidate> rows;
+        for (const auto p : t.probed[s]) {
+            if (!search.all_rows(p, rows, error)) {
+                return false;
+            }
+            for (const auto& r : rows) {
+                const float sim = warp_similarity(*loaded[s], r.d);
+                auto [it, fresh] = t.best.emplace(r.id, sim);
+                if (!fresh && total_greater(sim, it->second)) {
+                    it->second = sim;
+                }
+            }
+        }
+    }
+    return true;
+}
+
+/// top_k_documents: every row some token saw, scored in token order, the best `keep` (ties to the lower
+/// row id), as (query tokens - score, row).
+void warp_top_k(const std::vector<WarpToken>& tokens, std::size_t keep, std::vector<Candidate>& out) {
+    std::set<std::uint64_t> rows;
+    for (const auto& t : tokens) {
+        for (const auto& [id, sim] : t.best) {
+            rows.insert(id);
+        }
+    }
+    std::vector<std::pair<float, std::uint64_t>> scored;
+    for (const auto id : rows) {
+        float score = 0.0F;
+        for (const auto& t : tokens) {
+            const auto it = t.best.find(id);
+            score += it != t.best.end() ? it->second : t.missing;
+        }
+        scored.emplace_back(score, id);
+    }
+    std::sort(scored.begin(), scored.end(), [](const auto& a, const auto& b) {
+        return total_greater(a.first, b.first) || (!total_greater(b.first, a.first) && a.second < b.second);
+    });
+    scored.resize(std::min(scored.size(), keep));
+    out.clear();
+    const auto n = static_cast<float>(tokens.size());
+    for (const auto& [score, id] : scored) {
+        out.push_back(Candidate{n - score, id});
+    }
+}
+
+}  // namespace
+
+/// Lance 15's WARP search of a multivector query over cosine IVF segments with a FLAT sub-index.
+bool warp_search(const NearestQuery& q, const std::vector<std::shared_ptr<const IvfIndex>>& loaded,
+                 const std::vector<RowMask>& masks, RowIdToAddress& resolver, std::size_t dim, bool f32_column,
+                 std::size_t keep, std::vector<Candidate>& out, std::vector<std::string>& plan,
+                 std::string& error, CacheCount& counts) {
+    std::uint64_t indexed = 0;
+    std::size_t partitions = 0;
+    for (const auto& index : loaded) {
+        partitions += index->partitions;
+        for (const auto n : index->lengths) {
+            indexed += static_cast<std::uint32_t>(n);
+        }
+    }
+    const std::size_t rank = warp_imputation_rank(indexed, partitions, q.k);
+    std::vector<WarpToken> tokens(q.key_vectors);
+    std::vector<std::string> errors(tokens.size());
+    std::vector<std::uint8_t> ok(tokens.size(), 1);
+    parallel::for_each(tokens.size(), [&](std::size_t i) {
+        tokens[i].unit = warp_unit(q.key.data() + i * dim, dim);
+        warp_select(loaded, q, rank, tokens[i]);
+        ok[i] = warp_score(q, loaded, masks, f32_column, tokens[i], errors[i], counts) ? 1 : 0;
+    });
+    for (std::size_t i = 0; i < tokens.size(); ++i) {
+        if (ok[i] == 0U) {
+            error = errors[i];
+            return false;
+        }
+    }
+    warp_top_k(tokens, keep, out);
+    if (resolver.stable()) {  // as the other searches: the candidates are addresses from here on
+        for (auto& hit : out) {
+            resolver.find(hit.id, hit.id);
+        }
+    }
+    plan.push_back("  WARP: nprobes=" + std::to_string(loaded.empty() ? 0U : warp_nprobe(q, loaded[0]->partitions)) +
+                   " per query vector and segment, imputation rank " + std::to_string(rank));
+    return true;
+}
+
 namespace {
 
 // The schema child at a dotted path ("a.b.c"), or nullptr.
@@ -3711,10 +3956,14 @@ bool NearestSearch::search_multivector(const std::vector<RowMask>& masks, std::s
     }
     constexpr std::uint32_t kXtrOverfetch = 10;  // Lance's DEFAULT_XTR_OVERFETCH
     // Lance's multivec_ann keeps k * refine_factor rows (1 without a refine_factor).
-    if (!xtr_search(q, loaded, masks, resolver, dim, f32_column, kXtrOverfetch, kk, ann, out.plan, error, counts)) {
+    // Lance 15 searches cosine indexes with a FLAT sub-index by WARP, and keeps XTR for the rest.
+    const bool warp = q.compat == LanceCompat::Lance15 && warp_supports(loaded);
+    if (warp ? !warp_search(q, loaded, masks, resolver, dim, f32_column, kk, ann, out.plan, error, counts)
+             : !xtr_search(q, loaded, masks, resolver, dim, f32_column, kXtrOverfetch, kk, ann, out.plan, error,
+                           counts)) {
         return false;
     }
-    out.plan.push_back(std::string("KNNVectorDistance: metric=") + metric_name + " (multivector XTR, " +
+    out.plan.push_back(std::string("KNNVectorDistance: metric=") + metric_name + (warp ? " (multivector WARP, " : " (multivector XTR, ") +
                        std::to_string(q.key_vectors) + " query vectors)");
     if (q.refine_factor || has_unindexed) {
         // Lance's scanner: with a refine_factor, the candidates are re-scored exactly and the top k

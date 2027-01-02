@@ -2,6 +2,24 @@
 
 Breaking changes to the public interface, newest first.
 
+## Multivector search by WARP, under the lance15 profile
+
+- Under lance15, a multivector query over cosine IVF indexes with a FLAT sub-index (IVF_FLAT, IVF_PQ,
+  IVF_SQ, IVF_RQ) is searched by Lance 15's WARP instead of XTR. WARP probes each query vector's nearest
+  partitions (by default 32, or `maximum_nprobes`), scores every vector of them with the index's
+  quantizer, and gives a vector that never meets a row an estimated similarity from the partition sizes.
+  An HNSW sub-index keeps XTR, as in Lance 15. The plan names the search used.
+- Under lance15, a list of vectors over a uint8 multivector column is cast to bytes and searched by
+  Hamming distance, as pylance 15 does. pylance 12 refuses it, and so does the lance12 profile.
+- Lance 12's XTR, its distances and the refusal are unchanged under lance12.
+- Measured: under pylance 15, `test_multivector.py` had 29 failures before the change and has 37 with WARP
+  turned off, counting a new test of every quantizer at dimension 16. With WARP on it passes under pylance
+  12 (93 of 93) and under pylance 15. On six indexes, built three by each engine, nanolance's recall@10
+  equalled pylance 15's to the last digit.
+- Open: the build. Under WARP, nanolance's multivector IVF_PQ recalls about 0.03 below pylance 15's (over
+  8 seeds, 0.827 against 0.858). `test_nanolance_ivf_pq_recall_within_pylance` can pass or fail depending
+  on pylance's build, so it is not in the pylance 15 CI step yet.
+
 ## MemWAL's index as Lance 15 writes it, under the lance15 profile
 
 - The MemWAL index's details gain Lance 15's two fields: `maintain_all_indexes` (field 12) and `dir_id`
