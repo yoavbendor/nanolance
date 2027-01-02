@@ -2,6 +2,15 @@
 
 Breaking changes to the public interface, newest first.
 
+## An index is selected by its key, whatever it carries
+
+- A covering index in the suffix layout stores `fields = [key, carried...]`. nanolance used an index only
+  when its fields were exactly the filtered column, so it scanned where pylance 15 used the index. The rows
+  were right; the scan read every fragment. It now selects scalar, full-text and vector indices by their key
+  (Lance's `indexed_fields`), and lance-c's scalar-segment check does the same.
+- `test_covering_fields.py` checks that nanolance's plan uses the index wherever pylance 15's does, in both
+  corpus layouts.
+
 ## Writing datasets with Lance 15's covering fields (feature flag 13)
 
 - **Writes:** nanolance now writes datasets with independent covering fields (flag 13) under either profile:

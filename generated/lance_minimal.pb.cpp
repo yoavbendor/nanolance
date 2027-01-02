@@ -556,6 +556,14 @@ std::vector<std::int32_t> lance_fields(const IndexMetadata& index) {
     return fields;
 }
 
+std::optional<std::int32_t> single_key(const IndexMetadata& index) {
+    if (index.covering_fields.empty()) {  // the common case: no copy
+        return index.fields.size() == 1U ? std::optional<std::int32_t>(index.fields.front()) : std::nullopt;
+    }
+    const auto keys = keyed_fields(index);
+    return keys.size() == 1U ? std::optional<std::int32_t>(keys.front()) : std::nullopt;
+}
+
 std::vector<std::int32_t> keyed_fields(const IndexMetadata& index) {
     auto fields = lance_fields(index);
     if (const auto keys = suffix_layout_key_count(fields, index.covering_fields)) {

@@ -165,9 +165,9 @@ passes under pylance 15 and runs in its CI step. Found while triaging, and left 
   either profile, as Lance 15 writes it: flags 7 and 13 derived on each commit, each index in the layout they
   name, keyed and carried columns both dependencies, and under lance15 compaction and optimize leaving a
   covered index alone (`test_covering_fields.py`: 42 write cases on both layouts, 7 transitions, 5 lance12
-  commits, all equal to pylance's; `test_c12_*` pass under pylance 15). Open: nanolance uses an index for a
-  column only when the index has that one field, so an index in the suffix layout (`fields = [key,
-  carried...]`) is not used; the rows are right, the scan is slower.
+  commits, all equal to pylance's; `test_c12_*` pass under pylance 15). An index is selected by its key in
+  either layout, as pylance 15 selects it (2027-01-02). No carried values are served: no Lance builder
+  writes them yet.
 - Smaller: pylance 15's bf16 errors, decimal ZoneMap files (NGram's case-fold tables: done).
 
 **Census, 2027-01-02** (whole suite under pylance 15, after WARP): 6 failures of 5,887. Covering fields

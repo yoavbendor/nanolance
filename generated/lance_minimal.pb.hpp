@@ -115,6 +115,9 @@ std::optional<std::size_t> suffix_layout_key_count(const std::vector<std::int32_
 std::vector<std::int32_t> lance_fields(const IndexMetadata& index);
 /// The columns the index is keyed on (keyed_fields).
 std::vector<std::int32_t> keyed_fields(const IndexMetadata& index);
+/// The one column the index is keyed on, or nothing for an index with none or several keys. An index is
+/// selected for a column by this, whatever it carries (Lance's indexed_fields).
+std::optional<std::int32_t> single_key(const IndexMetadata& index);
 /// Every column the index depends on, keyed or carried: what a write that changes a column checks
 /// (Lance 15's indexed_field_ids), each id once.
 std::vector<std::int32_t> index_field_ids(const IndexMetadata& index);

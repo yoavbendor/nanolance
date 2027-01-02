@@ -3771,7 +3771,7 @@ bool NearestSearch::read_binary_key() {
 void NearestSearch::gather_segments() {
     fid = field_id(manifest, q.column);
     for (const auto& index : manifest.indices) {
-        if (index.fields.size() == 1U && index.fields[0] == fid && is_vector_index_url(index.details_type_url)) {
+        if (pb::single_key(index) == fid && is_vector_index_url(index.details_type_url)) {
             if (index_name.empty()) {
                 index_name = index.name;
             }

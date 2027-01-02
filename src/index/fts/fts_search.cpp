@@ -3008,10 +3008,10 @@ bool dataset_full_text_search(const std::filesystem::path& dataset_path, const F
     };
     std::map<std::string, Group> groups;  // by column_key
     for (const auto& index : s.manifest.indices) {
-        if (index.fields.size() != 1U || !is_inverted_index_url(index.details_type_url)) {
+        if (!pb::single_key(index) || !is_inverted_index_url(index.details_type_url)) {  // keyed on one column
             continue;
         }
-        const std::string column = field_path(s.manifest, index.fields[0]);
+        const std::string column = field_path(s.manifest, *pb::single_key(index));
         if (column.empty()) {
             continue;
         }
