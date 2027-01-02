@@ -66,7 +66,14 @@ def ds_path(indexed, tmp_path):
 
 
 def _coverage(lance, path):
-    return {i["name"]: sorted(i["fragment_ids"]) for i in lance.dataset(path).list_indices()}
+    """Each index's fragments: the union of its segments. pylance 12 lists an index once, with every segment's
+    fragments; pylance 15 lists each segment (a delta a reindex or an optimize added is one of its own)."""
+    coverage: dict = {}
+    for i in lance.dataset(path).list_indices():
+        seen = coverage.setdefault(i["name"], set())
+        assert not seen & set(i["fragment_ids"]), (i["name"], seen, i["fragment_ids"])  # segments never overlap
+        seen.update(i["fragment_ids"])
+    return {name: sorted(ids) for name, ids in coverage.items()}
 
 
 def _check_queries(lance, path):

@@ -519,3 +519,30 @@ def test_quantized_multivector_search_matches_pylance_at_dim_16(lance, tmp_path,
                     nearest["refine_factor"] = refine
                 _same(lance.dataset(path).to_table(columns=["id"], nearest=nearest),
                       nl.dataset(path).to_table(columns=["id"], nearest=nearest))
+
+
+@pytest.mark.parametrize("cause", ["covered", "appended", "deleted", "prefiltered"])
+def test_ivf_rq_multivector_scores_rows_as_pylance_under_a_segment_prefilter(lance, tmp_path, cause):
+    """Lance 15's WARP scores a partition's IVF_RQ rows in 32-row blocks from the u8 table when the segment's
+    pre-filter is empty, and row by row from the f32 table when it is not: rows the index does not cover, a
+    deletion, a prefilter. The two differ by up to about 0.005 per token, enough to move a row across the
+    k * refine_factor candidates WARP keeps, so many queries at a cut-off that bites show any mismatch."""
+    dim, n = 16, 240
+    rng = np.random.default_rng(11)
+    rows = [rng.standard_normal((int(rng.integers(1, 5)), dim)).astype(np.float32).tolist() for _ in range(n)]
+    vt = pa.list_(pa.list_(pa.float32(), dim))
+    def table(lo, hi):
+        return pa.table({"id": pa.array(np.arange(lo, hi), pa.int64()), "vec": pa.array(rows[lo:hi], type=vt)})
+    path = str(tmp_path / "rq.lance")
+    lance.write_dataset(table(0, 200 if cause == "appended" else n), path)
+    lance.dataset(path).create_index("vec", index_type="IVF_RQ", metric="cosine", num_partitions=4)
+    if cause == "appended":
+        lance.write_dataset(table(200, n), path, mode="append")
+    if cause == "deleted":
+        lance.dataset(path).delete("id % 17 = 3")
+    where = {"filter": "id % 5 != 1", "prefilter": True} if cause == "prefiltered" else {}
+    for _ in range(60):
+        nearest = {"column": "vec", "q": rng.standard_normal((3, dim)).astype(np.float32), "k": 40,
+                   "metric": "cosine", "nprobes": 2, "refine_factor": 3}
+        _same(lance.dataset(path).to_table(columns=["id"], nearest=nearest, **where),
+              nl.dataset(path).to_table(columns=["id"], nearest=nearest, **where))

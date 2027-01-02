@@ -47,9 +47,10 @@ bool load_manifest_file(const std::filesystem::path& manifest_path, pb::Manifest
 bool load_manifest_file_unchecked(const std::filesystem::path& manifest_path, pb::Manifest& out,
                                   std::string& error);
 
-/// Lance 12's feature-flag checks (lance-table feature_flags.rs). The paired bit 8 must be set in both
-/// words or neither (else the manifest is corrupt); a read refuses a reader word with a bit outside
-/// kSupportedFeatureFlags; a write refuses the same for the writer word. `error` is pylance's message.
+/// Lance's feature-flag checks (lance-table feature_flags.rs). The paired bit 8 must be set in both
+/// words or neither, and bit 13 needs bits 7 and 13 in both words (else the manifest is corrupt); a read
+/// refuses a reader word with a bit outside kSupportedReaderFeatureFlags; a write refuses a writer word
+/// with a bit outside kSupportedWriterFeatureFlags. `error` is pylance's message.
 enum class WriteKind {
     Insert,  // an append or overwrite through the writer (pylance's insert path wording)
     Commit,  // any other commit: delete, update, merge_insert, compaction, index builds, ...

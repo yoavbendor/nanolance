@@ -1,5 +1,23 @@
 {
  "datasets": {
+  "covering_index": {
+   "data_storage_version": "2.2",
+   "digest": "dbbc44942cc7d255b9f8ee0499532f1032c4d5331a3a48bbf72fb570a8ddf541",
+   "indices": [
+    "cat_idx"
+   ],
+   "rows": 600,
+   "stable_row_ids": false
+  },
+  "covering_index_suffix": {
+   "data_storage_version": "2.2",
+   "digest": "dbbc44942cc7d255b9f8ee0499532f1032c4d5331a3a48bbf72fb570a8ddf541",
+   "indices": [
+    "cat_idx"
+   ],
+   "rows": 600,
+   "stable_row_ids": false
+  },
   "deferred_compaction": {
    "data_storage_version": "2.2",
    "digest": "cae0fd2df0d0de19b4d520730799bd1260a1b145d513290ad221a797a6d6988c",

@@ -201,6 +201,16 @@ constexpr std::uint64_t kSupportedFeatureFlags = (1U << 9U) - 1U;
 constexpr std::uint64_t kFlagRowAddrIndices = std::uint64_t{1} << 18U;
 /// The writer word this build can write: the supported flags and ROW_ADDR_INDICES.
 constexpr std::uint64_t kSupportedWriterFeatureFlags = kSupportedFeatureFlags | kFlagRowAddrIndices;
+/// Flag 7 (FLAG_COVERED_INDEX_METADATA): some index declares covering fields, the columns it carries values for.
+constexpr std::uint64_t kFlagCoveredIndexMetadata = 1U << 7U;
+/// Flag 13 (Lance 15, FLAG_INDEPENDENT_COVERING_FIELDS): each index's `fields` holds only its key columns and
+/// `covering_fields` is a separate list, rather than the trailing entries of `fields`. nanolance selects an index
+/// for a column only when it has that one field, which is its key under either layout, so it reads these
+/// datasets; it cannot maintain covering fields, so it does not write them (the bit stays out of the writer
+/// word). Lance requires it with flag 7, in both words.
+constexpr std::uint64_t kFlagIndependentCoveringFields = std::uint64_t{1} << 13U;
+/// The reader word this build can read: the supported flags and INDEPENDENT_COVERING_FIELDS.
+constexpr std::uint64_t kSupportedReaderFeatureFlags = kSupportedFeatureFlags | kFlagIndependentCoveringFields;
 
 struct Metadata {
     std::uint64_t page_table_position = 0;
