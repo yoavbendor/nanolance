@@ -2,6 +2,19 @@
 
 Breaking changes to the public interface, newest first.
 
+## HNSW search past deletions, under the lance15 profile
+
+- Lance 15 searches an HNSW partition differently when deletions are the only thing removing rows: no
+  prefilter, no row mask, and no fragment overlaid since the index was built (`search_past_deletions`).
+  nanolance now does the same under lance15:
+  - it samples the deleted share at 64 fixed rows;
+  - it widens the beam and the rows fetched by 1 / (1 - share), plus 8 rows;
+  - it searches the graph without the mask and drops the deleted rows afterwards.
+- It falls back to the masked search as Lance does: with a distance range, over 75% deleted, a non-finite
+  distance, or too few rows left. lance12 still applies the mask during the search.
+- Measured: `test_hnsw.py` and `test_float16_vectors.py` pass in full under pylance 15 (70 tests; 4
+  failed before). The new 40%-deletion test fails for IVF_HNSW_SQ with the path turned off.
+
 ## Legacy blob columns stored as Blob v2, under the lance15 profile
 
 - **A legacy blob column** is a binary field marked `lance-encoding:blob`. Under lance15 it is now stored as

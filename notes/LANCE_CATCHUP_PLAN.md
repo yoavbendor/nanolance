@@ -175,7 +175,7 @@ need stable row ids, Bitmap's TypeError, and two tests that pinned pylance 12 bu
   `untrained_vector_index`), reads every vector index's details from the manifest, and under lance15 records
   the partition size a count gave. Writing untrained indexes and the partition cap under lance15: done (`test_vector_build_policy.py`).
 - **IVF_PQ L2** (2): done. Lance 15 sums 4-bit PQ rows exactly where Lance 12 used a u8-quantized table; nanolance does as the profile says (`test_vector_search.py`, now in the pylance 15 CI step).
-- **HNSW** (3): distance and recall differences, not yet traced.
+- **HNSW** (3): done under lance15: Lance 15's search past deletions (`search_past_deletions`: an unmasked search on a beam widened by the sampled deleted share); `test_hnsw.py` passes in full.
 - **delta** (1): done under lance15 (`test_delta_matrix.py`: 128 of 128 cases equal pylance 15's). Open, under
   lance12: 22 of the 128 cases differ from pylance 12 (`compared_against=0`, a version past the latest, a reversed
   range's deleted row ids); the test reports them as expected failures and fails once one is fixed.
