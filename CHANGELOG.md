@@ -2,6 +2,24 @@
 
 Breaking changes to the public interface, newest first.
 
+## WARP over IVF_RQ scores rows as Lance 15 does under a segment pre-filter
+
+- Lance 15's WARP scores a partition's IVF_RQ rows in two ways, depending on the segment's pre-filter:
+  - empty: in 32-row blocks from the u8 table;
+  - not empty (the index does not cover every fragment, a covered fragment has deletions, or the query has a
+    prefilter): row by row from the f32 table.
+- nanolance used the blocks in both cases. The two differ by up to about 0.005 per query token, which can move a
+  row in or out of the `k * refine_factor` candidates. So with rows appended after the index was built,
+  nanolance sometimes returned a different row from pylance 15. It now follows Lance's rule.
+- Measured: `test_quantized_multivector_search_matches_pylance_at_dim_16[True-IVF_RQ]` failed in 5 of 9 runs
+  under pylance 15 before the change and passed in 22 of 22 after.
+- The new `test_ivf_rq_multivector_scores_rows_as_pylance_under_a_segment_prefilter` has four cases: appended,
+  deleted, prefiltered, and a fully covered control. With the rule taken out, the first three fail in 4 of 4
+  runs.
+- `test_index_preservation.py` now counts an index's coverage as the union of its segments, and checks that no
+  two of its segments overlap. pylance 15 lists each segment on its own, where pylance 12 listed the index
+  once. The file runs in the pylance 15 CI step.
+
 ## Reading Lance 15's independent covering fields (feature flag 13)
 
 - nanolance opens and reads a dataset whose manifest has feature flag 13 (Lance 15's

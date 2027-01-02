@@ -167,8 +167,9 @@ passes under pylance 15 and runs in its CI step. Found while triaging, and left 
 - Smaller: pylance 15's bf16 errors, decimal ZoneMap files (NGram's case-fold tables: done).
 
 **Census, 2027-01-02** (whole suite under pylance 15, after WARP): 6 failures of 5,887. Covering fields
-`test_c12_*` (2, writing; above), `test_index_preservation.py` (2: what compaction reindexes), the JSON float
-`<` plan (numeric_coercion, above) and the multivector IVF_PQ build's recall. On that: the search gives the
+`test_c12_*` (2, writing; above), `test_index_preservation.py` (2: the test counted only pylance 15's last
+listed segment; fixed), the JSON float `<` plan (numeric_coercion, above) and the multivector IVF_PQ build's
+recall. WARP over IVF_RQ also picked different candidates under a non-empty segment pre-filter, about one run in three; fixed. On that: the search gives the
 same recall as pylance 15's on every index; on flattened single vectors nanolance's build equals pylance's
 (0.870 against 0.869); given pylance's own IVF centroids it scores 0.839 against that run's pylance 0.836. So
 what is left, about 0.01-0.03, is the IVF k-means on a multivector sample (pylance's 8-seed mean moves by
