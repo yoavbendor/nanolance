@@ -60,6 +60,8 @@ def _history(lib, path):
     {"versions": [2, 4, 5]},
     {"older_than": timedelta(0), "delete_unverified": True},
     {"retain_versions": 2, "older_than": timedelta(0)},
+    {"versions": [2, 4, 5], "delete_unverified": True},
+    {"retain_versions": 3, "delete_unverified": True},
 ])
 def test_cleanup_matches_pylance(tmp_path, writer, policy):
     lance = require_pylance()

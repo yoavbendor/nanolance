@@ -2,6 +2,18 @@
 
 Breaking changes to the public interface, newest first.
 
+## Cleanup as Lance 15 decides it, under the lance15 profile
+
+- **Verdicts:** a file that a removed version names is reported as verified (`unverified: false`), however
+  old it is (Lance 15 `Verdict::decide`). Lance 12 marks every file past the 7-day guard as unverified.
+- **`delete_unverified`:**
+  - every unreferenced file is listed, including files newer than the earliest kept version;
+  - a version removed by version number alone (`retain_versions`, `versions`, no age rule) vouches for
+    none of its files, because Lance 15 does not read its manifest.
+- lance12 is unchanged.
+- Measured: `test_version_housekeeping.py` passes in full under pylance 15 (25 tests, two new policies;
+  6 fail with the three rules turned off) and under pylance 12.
+
 ## HNSW search past deletions, under the lance15 profile
 
 - Lance 15 searches an HNSW partition differently when deletions are the only thing removing rows: no

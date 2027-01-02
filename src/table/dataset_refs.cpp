@@ -3,6 +3,7 @@
 
 #include "base/utf8_path.hpp"
 #include "base/uuid.hpp"
+#include "nanolance/compat.hpp"
 #include "nanolance/data_file_reader.hpp"
 #include "nanolance/work_stats.hpp"
 #include <nanolance/dataset_refs.hpp>
@@ -701,24 +702,32 @@ struct File {
     bool maybe_in_progress = false;
 };
 
+/// One file's verdict from whether a kept version uses it (`kept`) and a removed one names it (`known_old`):
+/// kept (empty), removed by age, or removed as an old version's.
+std::string file_verdict(const File& file, bool kept, bool known_old, const char* kind, bool& unverified) {
+    if (kept) {
+        return {};
+    }
+    if (!file.maybe_in_progress) {
+        // Lance 15 (cleanup/file_verdict.rs Verdict::decide): a file an old version names is verified,
+        // however old; Lance 12 calls every file past the age guard unverified.
+        unverified = !(known_old && lance_compat() == LanceCompat::Lance15);
+        return kind;
+    }
+    if (known_old) {
+        unverified = false;
+        return kind;
+    }
+    return {};
+}
+
 /// What Lance's cleanup_file_if_not_referenced decides for one file: its kind, or empty to keep it.
 std::string removable_kind(const File& file, const ReferencedFiles& referenced, const ReferencedFiles& verified,
                            bool& unverified) {
     const auto& p = file.relative;
     unverified = true;
-    // `verdict(in_working_set, in_old_version)`: kept, removed by age, or removed as an old version's.
-    const auto verdict = [&](bool kept, bool known_old, const char* kind) -> std::string {
-        if (kept) {
-            return {};
-        }
-        if (!file.maybe_in_progress) {
-            return kind;
-        }
-        if (known_old) {
-            unverified = false;
-            return kind;
-        }
-        return {};
+    const auto verdict = [&](bool kept, bool known_old, const char* kind) {
+        return file_verdict(file, kept, known_old, kind, unverified);
     };
     if (starts_with(p, "_versions/")) {
         // A temp manifest a failed commit left: Lance's `_versions/.tmp*`, or nanolance's `<name>.<id>.tmp`.
@@ -1720,6 +1729,13 @@ bool load_walked_manifest(const VersionFile& entry, bool may_be_gone, pb::Manife
     return true;
 }
 
+// Whether a removed version's manifest vouches for its files. Lance 15 does not read one that
+// delete_unverified removes by its version alone, with no age rule (cleanup.rs process_manifest_file).
+bool removed_manifest_vouches(const CleanupPolicy& policy) {
+    const bool by_version_only = !policy.before_timestamp_ns && (policy.before_version || policy.versions);
+    return !(lance_compat() == LanceCompat::Lance15 && policy.delete_unverified && by_version_only);
+}
+
 // An attached version: kept (its files are in use) or removed (it vouches for its files).
 void account_version(const pb::Manifest& manifest, const VersionFile& entry, std::uint64_t version,
                      std::uint64_t read_version, const CleanupPolicy& policy, const std::set<std::uint64_t>& tagged,
@@ -1733,7 +1749,9 @@ void account_version(const pb::Manifest& manifest, const VersionFile& entry, std
         walk.tagged_old.insert(version);
     }
     const bool keep = is_latest || !should_clean || is_tagged || is_forked;
-    reference(manifest, keep ? walk.referenced : walk.verified);
+    if (keep || removed_manifest_vouches(policy)) {
+        reference(manifest, keep ? walk.referenced : walk.verified);
+    }
     auto& bound = keep ? walk.earliest_kept_ns : walk.latest_removed_ns;
     if (!bound || (keep ? ts < *bound : ts > *bound)) {
         bound = ts;
@@ -1867,7 +1885,10 @@ bool removable_files(const fs::path& dataset_path, const CleanupPolicy& policy, 
                      bool object_store, std::vector<CleanupCandidate>& files, std::string& error) {
     // A flag and a value rather than a copied std::optional: GCC's -O3 flow analysis flags the copy as
     // maybe-uninitialized (-Werror in CI).
-    const bool has_cutoff = walk.earliest_kept_ns.has_value() &&
+    // Lance 15 lists everything when delete_unverified permits removing any unreferenced file
+    // (cleanup.rs: `unmodified_since` is None).
+    const bool lists_all = policy.delete_unverified && lance_compat() == LanceCompat::Lance15;
+    const bool has_cutoff = !lists_all && walk.earliest_kept_ns.has_value() &&
                             !(walk.latest_removed_ns.has_value() && *walk.latest_removed_ns > *walk.earliest_kept_ns);
     const std::int64_t cutoff_ns = has_cutoff ? *walk.earliest_kept_ns : 0;
     for (const char* dir : {"_versions", "_transactions", "data", "_indices", "_deletions"}) {
