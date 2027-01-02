@@ -2,6 +2,19 @@
 
 Breaking changes to the public interface, newest first.
 
+## NGRAM folds as Lance 15 under the lance15 profile
+
+- Lance 15 folds seven more characters to ASCII in the NGRAM index, both building the index and querying it:
+  U+209D-U+209F to w, y and z; U+1D6A6 and U+1DF95 to "ss"; U+1DFD3 to d; U+1DFD5 to l. They are letters
+  from a Unicode version later than Lance 12's, and Lance 12 leaves them alone.
+- nanolance folds them under lance15. Its tables stay at Lance 12's Unicode, so lance12 is unchanged.
+  Full-text search folds through its own path and is not affected.
+- Measured: every code point from U+0080 to U+31FFF, plus U+E0000-U+E01FF, was checked against pylance 15's
+  NGRAM tokens, and these seven are the only differences. Under pylance 12 none differ in the ranges
+  probed (U+0080-U+2FFF, U+10000-U+1FFFF).
+  `test_ngram_json_index.py` compares U+0080-U+2FFF and U+1D000-U+1E0FF token by token. Both fold tests
+  fail under pylance 15 with the change turned off, and both run in the pylance 15 CI step.
+
 ## System columns inside projection expressions, under the lance15 profile
 
 - Lance 15 lets a projection expression read a system column (`{"y": "_rowid + 1"}`, `_rowaddr`,

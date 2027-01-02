@@ -84,7 +84,9 @@ jobs:
             tests/test_vector_build_policy.py tests/test_vector_search.py tests/test_delta_matrix.py \
             tests/test_legacy_blob_promotion.py tests/test_blob_kinds.py \
             tests/test_hnsw.py tests/test_float16_vectors.py tests/test_version_housekeeping.py \
-            tests/test_small_apis.py tests/test_fragment_writes.py tests/test_sql_surface.py tests/test_progress.py
+            tests/test_small_apis.py tests/test_fragment_writes.py tests/test_sql_surface.py tests/test_progress.py \
+            tests/test_ngram_json_index.py::test_lower_case_and_fold_match_pylance_over_the_bmp \
+            tests/test_ngram_json_index.py::test_lower_case_and_fold_match_pylance_in_the_math_and_latin_supplements
 
   # The same suite with every read cut into 1 KiB row ranges on 8 threads: every page of every
   # column split mid-page, the path a large read takes on a many-core machine (AGENTS.md 6a).

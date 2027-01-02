@@ -504,9 +504,45 @@ std::string ascii_fold(std::string_view text) {
     return folded;
 }
 
+/// Characters Lance 15 folds to ASCII and Lance 12 does not: letters of a later Unicode version (Lance 15's
+/// toolchain) that nanolance's tables, at Lance 12's version, leave alone. Measured one by one against
+/// pylance 15's NGRAM tokens over every code point (test_ngram_json_index.py).
+const char* lance15_fold(std::uint32_t cp) {
+    switch (cp) {
+        case 0x209DU: return "w";
+        case 0x209EU: return "y";
+        case 0x209FU: return "z";
+        case 0x1D6A6U: case 0x1DF95U: return "ss";
+        case 0x1DFD3U: return "d";
+        case 0x1DFD5U: return "l";
+        default: return nullptr;
+    }
+}
+
+std::string with_lance15_folds(std::string_view word) {
+    std::string out;
+    out.reserve(word.size());
+    for (std::size_t i = 0; i < word.size();) {
+        std::size_t len = 0;
+        const auto cp = unicode::decode(word, i, len);
+        if (const char* folded = lance15_fold(cp)) {
+            out += folded;
+        } else {
+            out.append(word.substr(i, len));
+        }
+        i += len;
+    }
+    return out;
+}
+
 }  // namespace
 
-std::string lower_and_fold(std::string_view word) { return ascii_fold(lower_case(word)); }
+std::string lower_and_fold(std::string_view word) {
+    if (lance_compat() == LanceCompat::Lance15 && !is_ascii(word)) {
+        return ascii_fold(lower_case(with_lance15_folds(word)));
+    }
+    return ascii_fold(lower_case(word));
+}
 
 namespace {
 
