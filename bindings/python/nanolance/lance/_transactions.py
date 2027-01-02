@@ -47,6 +47,8 @@ class Index:
     files: Optional[List[IndexFile]] = None
     index_details: Optional[Tuple[str, bytes]] = None
     covering_fields: List[int] = dataclasses.field(default_factory=list)
+    clustering_id: Optional[int] = None  # Lance 15's fields; nanolance records neither
+    metadata: Dict[str, str] = dataclasses.field(default_factory=dict)
 
 
 def _validate_fragments(fragments) -> None:
@@ -105,6 +107,10 @@ class LanceOperation:
         fields_for_preserving_frag_bitmap: List[int] = dataclasses.field(default_factory=list)
         update_mode: str = ""
         updated_fragment_offsets: Optional[Dict[int, bytes]] = None
+        # Lance 15's MemWAL fields: accepted as pylance 15 builds them, refused at commit when set.
+        compacted_sstables: List[Any] = dataclasses.field(default_factory=list)
+        mem_wal_dir_id: Optional[str] = None
+        inserted_rows_filter: Optional[Any] = None
 
         def __post_init__(self):
             _validate_fragments(self.updated_fragments)
@@ -148,6 +154,7 @@ class LanceOperation:
     class Rewrite(BaseOperation):
         groups: List["LanceOperation.RewriteGroup"]
         rewritten_indices: List["LanceOperation.RewrittenIndex"]
+        frag_reuse_index: Optional[Index] = None  # Lance 15's field: refused at commit when set
 
         def __post_init__(self):
             frags = [f for g in self.groups for f in g.old_fragments] + [f for g in self.groups for f in g.new_fragments]
@@ -166,6 +173,7 @@ class LanceOperation:
     @dataclass
     class DataReplacement(BaseOperation):
         replacements: List["LanceOperation.DataReplacementGroup"]
+        data_change: bool = True  # Lance 15's field: False (a compaction's move) is refused at commit
 
     @dataclass
     class DataOverlayFile:
@@ -211,6 +219,7 @@ class Transaction:
     operation: LanceOperation.BaseOperation
     uuid: str = dataclasses.field(default_factory=lambda: str(_uuid.uuid4()))
     transaction_properties: Optional[Dict[str, str]] = dataclasses.field(default_factory=dict)
+    tag: Optional[str] = None  # Lance 15's label stored with the transaction: refused at commit when set
 
 
 # ── protobuf ─────────────────────────────────────────────────────────────────────────────────────
@@ -847,10 +856,24 @@ def operation_name(op: LanceOperation.BaseOperation) -> str:
     return type(op).__name__
 
 
+def _refuse_lance15_settings(op: LanceOperation.BaseOperation) -> None:
+    """Fields Lance 15 added that change what a commit means: refused when set, rather than dropped."""
+    from nanolance.lance._errors import unsupported
+
+    L = LanceOperation
+    if isinstance(op, L.Update) and (op.compacted_sstables or op.mem_wal_dir_id or op.inserted_rows_filter):
+        raise unsupported("Update with MemWAL fields (compacted_sstables, mem_wal_dir_id, inserted_rows_filter)")
+    if isinstance(op, L.Rewrite) and op.frag_reuse_index is not None:
+        raise unsupported("Rewrite with a frag_reuse_index")
+    if isinstance(op, L.DataReplacement) and not op.data_change:
+        raise unsupported("DataReplacement with data_change=False")
+
+
 def encode_operation(op: LanceOperation.BaseOperation) -> Tuple[int, bytes]:
     """The operation's field number in lance.table.Transaction and its message."""
     from nanolance.lance._errors import unsupported
 
+    _refuse_lance15_settings(op)
     out = bytearray()
     L = LanceOperation
     if isinstance(op, L.Append):

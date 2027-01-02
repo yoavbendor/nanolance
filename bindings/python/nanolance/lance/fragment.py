@@ -49,10 +49,11 @@ class DataFile:
     file_minor_version: int = 0
     file_size_bytes: Optional[int] = None
     base_id: Optional[int] = None
+    file_metadata_size_bytes: Optional[int] = None  # pylance 15's field; nanolance does not record it
 
     def __init__(self, path: str, fields: List[int], column_indices: Optional[List[int]] = None,
                  file_major_version: int = 0, file_minor_version: int = 0, file_size_bytes: Optional[int] = None,
-                 base_id: Optional[int] = None):
+                 base_id: Optional[int] = None, file_metadata_size_bytes: Optional[int] = None):
         self._path = path
         self.fields = fields
         self.column_indices = column_indices or []
@@ -60,6 +61,7 @@ class DataFile:
         self.file_minor_version = file_minor_version
         self.file_size_bytes = file_size_bytes
         self.base_id = base_id
+        self.file_metadata_size_bytes = file_metadata_size_bytes
 
     def __repr__(self) -> str:
         return (f"DataFile(path='{self._path}', fields={self.fields}, column_indices={self.column_indices}, "
@@ -313,6 +315,8 @@ class FragmentMetadata:
     created_at_version_meta: Optional[Any] = None
     last_updated_at_version_meta: Optional[Any] = None
     overlays: List[Any] = field(default_factory=list)
+    clustering_id: Optional[int] = None  # pylance 15's fields; nanolance records neither
+    metadata: Dict[str, str] = field(default_factory=dict)
 
     @property
     def num_deletions(self) -> int:
@@ -327,12 +331,18 @@ class FragmentMetadata:
         return self.files
 
     def to_json(self) -> dict:
+        from nanolance import _nanolance
+
+        lance15 = _nanolance.get_compat() == "lance15"  # Lance 15's JSON adds three keys
+
         def file_json(f: DataFile) -> dict:
             d = asdict(f)
             d["path"] = d.pop("_path")
+            if not lance15:
+                del d["file_metadata_size_bytes"]
             return d
 
-        return dict(
+        out = dict(
             id=self.id,
             files=[file_json(f) for f in self.files],
             overlays=[_overlay_json(o, file_json) for o in self.overlays],
@@ -344,6 +354,9 @@ class FragmentMetadata:
             last_updated_at_version_meta=None if self.last_updated_at_version_meta is None
             else {"inline": list(self.last_updated_at_version_meta._inline)},
         )
+        if lance15:
+            out.update(clustering_id=self.clustering_id, metadata=dict(self.metadata))
+        return out
 
     @staticmethod
     def from_json(json_data: str) -> "FragmentMetadata":
@@ -360,7 +373,8 @@ class FragmentMetadata:
             deletion_file=deletion, row_id_meta=None if row_ids is None else RowIdMeta.from_dict(row_ids),
             created_at_version_meta=None if created is None else RowDatasetVersionMeta.from_json(json.dumps(created)),
             last_updated_at_version_meta=None if updated is None
-            else RowDatasetVersionMeta.from_json(json.dumps(updated)), overlays=overlays)
+            else RowDatasetVersionMeta.from_json(json.dumps(updated)), overlays=overlays,
+            clustering_id=data.get("clustering_id"), metadata=dict(data.get("metadata") or {}))
 
 
 def _overlay_json(o, file_json) -> dict:

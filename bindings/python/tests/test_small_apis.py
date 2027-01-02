@@ -8,6 +8,7 @@ compares what they report.
 from __future__ import annotations
 
 import dataclasses
+import json
 import pickle
 
 import numpy as np
@@ -131,6 +132,17 @@ def test_update_field_metadata(tmp_path):
         nl.dataset(paths[0]).update_field_metadata({1: {"k": "v"}})
 
 
+# Fields Lance 15 added to its transaction and fragment classes: nanolance has them whichever pylance is installed.
+_LANCE15_FIELDS = {"file_metadata_size_bytes", "clustering_id", "metadata", "tag", "compacted_sstables",
+                   "mem_wal_dir_id", "inserted_rows_filter", "frag_reuse_index", "data_change"}
+
+
+def _compared(f) -> bool:
+    if f.name == "uuid":
+        return False
+    return f.name not in _LANCE15_FIELDS or int(require_pylance().__version__.split(".")[0]) >= 15
+
+
 def _norm(x):
     """A transaction as plain data, pylance's and nanolance's classes alike."""
     if type(x).__name__ == "DeletionFile":
@@ -139,7 +151,7 @@ def _norm(x):
         return [(f.name(), f.id()) for f in x.fields()]
     if dataclasses.is_dataclass(x) and not isinstance(x, type):
         return (type(x).__name__, {f.name.lstrip("_"): _norm(getattr(x, f.name))
-                                   for f in dataclasses.fields(x) if f.name != "uuid"})
+                                   for f in dataclasses.fields(x) if _compared(f)})
     if isinstance(x, (list, tuple)):
         return [_norm(v) for v in x]
     if isinstance(x, dict):
@@ -198,6 +210,18 @@ def test_transactions(tmp_path):
 def test_merge(tmp_path):
     lance = require_pylance()
     right = pa.table({"a2": [3, 1, 99, 1], "d": ["x", "y", "z", "w"], "e": [1.5, 2.5, 3.5, 4.5]})
+    if int(lance.__version__.split(".")[0]) >= 15:  # Lance 15 refuses a repeated right-side key
+        refused = []
+        for lib in (nl, lance):
+            path = str(tmp_path / ("dup_" + lib.__name__))
+            lib.write_dataset(pa.table({"a": range(10), "b": range(10)}), path, max_rows_per_file=4)
+            with pytest.raises(OSError) as exc:
+                lib.dataset(path).merge(right, left_on="a", right_on="a2")
+            refused.append(str(exc.value).split(", /")[0])
+            assert lib.dataset(path).version == 1
+        assert refused[0] == refused[1] == ("Invalid user input: Duplicate right-side join key in column 'a2': 1 "
+                                            "(batch 0, row 3). Right-side join keys must be unique.")
+        right = right.slice(0, 3)
     for lib in (nl, lance):
         path = str(tmp_path / lib.__name__)
         lib.write_dataset(pa.table({"a": range(10), "b": range(10)}), path, max_rows_per_file=4)
@@ -219,3 +243,27 @@ def test_validate(tmp_path):
     ds.validate()
     lance.dataset(ds.uri).validate()
     _indexed(nl, str(tmp_path / "i")).validate()
+
+
+def test_lance15_fields_json_and_refusals(tmp_path):
+    """The fields Lance 15 added: a fragment's JSON round-trips to exactly pylance's (three keys more under
+    pylance 15); pylance 15's JSON loads under either profile; a commit that sets a field nanolance cannot
+    honour is refused rather than dropped."""
+    lance = require_pylance()
+    path = str(tmp_path / "d")
+    lance.write_dataset(pa.table({"a": range(10)}), path)
+    theirs = lance.dataset(path).get_fragments()[0].metadata.to_json()
+    ours = nl.FragmentMetadata.from_json(json.dumps(theirs))
+    assert ours.to_json() == theirs
+    assert nl.dataset(path).get_fragments()[0].metadata.to_json() == theirs
+    later = dict(theirs, clustering_id=None, metadata={})
+    later["files"] = [dict(f, file_metadata_size_bytes=None) for f in theirs["files"]]
+    assert nl.FragmentMetadata.from_json(json.dumps(later)).files[0].file_metadata_size_bytes is None
+    frag = nl.dataset(path).get_fragments()[0].metadata
+    op = nl.LanceOperation.Overwrite(pa.schema([pa.field("a", pa.int64())]), [frag])
+    with pytest.raises(nl.NotSupportedError, match="transaction tag"):
+        nl.LanceDataset.commit(path, nl.Transaction(1, op, tag="t"))
+    group = nl.LanceOperation.DataReplacementGroup(0, frag.files[0])
+    with pytest.raises(nl.NotSupportedError, match="data_change=False"):
+        nl.LanceDataset.commit(path, nl.LanceOperation.DataReplacement([group], data_change=False), read_version=1)
+    assert nl.dataset(path).version == 1
