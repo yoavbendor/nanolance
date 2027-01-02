@@ -249,6 +249,14 @@ bool check_paired_flags(const pb::Manifest& manifest, std::string& error) {
                 "and writer feature bits set, so its semantics are undefined";
         return false;
     }
+    // Lance 15's validate_paired_feature_flags: independent covering fields need both covering bits in both words.
+    constexpr std::uint64_t covering = pb::kFlagCoveredIndexMetadata | pb::kFlagIndependentCoveringFields;
+    if (((manifest.reader_feature_flags | manifest.writer_feature_flags) & pb::kFlagIndependentCoveringFields) != 0U &&
+        ((manifest.reader_feature_flags & covering) != covering || (manifest.writer_feature_flags & covering) != covering)) {
+        error = "Encountered corrupt file manifest: Independent covering fields require their bit and the covered "
+                "index metadata bit in both reader and writer feature flags";
+        return false;
+    }
     return true;
 }
 
@@ -322,7 +330,7 @@ bool check_manifest_readable(const pb::Manifest& manifest, std::string& error) {
     if (!check_paired_flags(manifest, error)) {
         return false;
     }
-    if ((manifest.reader_feature_flags & ~pb::kSupportedFeatureFlags) != 0U) {
+    if ((manifest.reader_feature_flags & ~pb::kSupportedReaderFeatureFlags) != 0U) {
         error = "Not supported: This dataset cannot be read by this version of Lance. Please upgrade Lance to "
                 "read this dataset. Flags: " + std::to_string(manifest.reader_feature_flags);
         return false;

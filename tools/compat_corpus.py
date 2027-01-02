@@ -19,6 +19,7 @@ shapes added to SHAPES since, into the directory of the same writer and version.
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import hashlib
 import json
 import sys
@@ -77,7 +78,24 @@ SHAPES = [
     # nanolance refuse train=False, so their directories have no such dataset).
     ("untrained_vector_index", {}, [
         ("create_index", ("vec", "IVF_PQ"), {"num_partitions": 2, "num_sub_vectors": 2, "train": False})]),
+    # Lance 15 accepts a CreateIndex whose covering fields (the columns an index carries) are not a trailing
+    # slice of its fields, and records it under reader and writer flags 7 and 13 (independent covering
+    # fields: `fields` holds only the keys). pylance 12 and nanolance refuse such a commit.
+    ("covering_index", {}, [("declare_covering", ("cat", ["cat"], ["id"]))]),
+    # ... and one whose carried fields end its fields: the suffix layout, flag 7 only.
+    ("covering_index_suffix", {}, [("declare_covering", ("cat", ["cat", "id"], ["id"]))]),
 ]
+
+
+def declare_covering(lance, path: Path, column: str, fields: list, covering: list) -> None:
+    """A BTREE on `column`, committed again through CreateIndex with `fields` and `covering` (column names)."""
+    lance.dataset(str(path)).create_scalar_index(column, "BTREE", name=f"{column}_idx")
+    ds = lance.dataset(str(path))
+    ids = {f.name(): f.id() for f in ds.lance_schema.fields()}
+    built = ds.read_transaction(ds.version).operation.new_indices[0]  # its details and files, as built
+    index = dataclasses.replace(built, fields=[ids[c] for c in fields], covering_fields=[ids[c] for c in covering])
+    operation = lance.LanceOperation.CreateIndex(new_indices=[index], removed_indices=[])
+    lance.LanceDataset.commit(str(path), operation, read_version=ds.version)
 
 
 def write_shape(lance, path: Path, options: dict, steps: list) -> dict:
@@ -85,6 +103,9 @@ def write_shape(lance, path: Path, options: dict, steps: list) -> dict:
     lance.write_dataset(table(), str(path), max_rows_per_file=N // 3, **options)
     for step in steps:
         method, args, kwargs = (step + ({},))[:3]
+        if method == "declare_covering":
+            declare_covering(lance, path, *args)
+            continue
         target_object = lance.dataset(str(path))
         for part in method.split("."):
             target_object = getattr(target_object, part)

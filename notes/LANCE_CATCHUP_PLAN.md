@@ -157,9 +157,22 @@ passes under pylance 15 and runs in its CI step. Found while triaging, and left 
 - **Lance 15's `numeric_coercion`** (lance-datafusion, ~1,400 lines): an integer or decimal column compared
   with a float literal by exact value (`dec > 2.5` is refused by Lance 12 and answered by 15), with the
   `AND(... >= -inf)` bounds it prints; 8 expression tests and the JSON float `<` plan.
-- **Writer flag 1<<13** makes `IndexMetadata.fields` and `covering_fields` independent: Lance 15 commits
-  covering fields that Lance 12 refuses (`test_c12_*`). It belongs with flags 9-17 in phase 2.
+- **Flag 1<<13** (reader and writer, with 1<<7) makes `IndexMetadata.fields` and `covering_fields`
+  independent: Lance 15 commits covering fields that Lance 12 refuses (`test_c12_*`). Reading: done under
+  both profiles (`test_covering_fields.py`; corpus `pylance-15.0.0/covering_index*`). Open: writing. nanolance
+  refuses writes to such a dataset, and it does not carry a CreateIndex commit's covering fields, or keep
+  them when it rebuilds an index (under flag 7 alone too). nanolance also uses an index for a column only when
+  the index has that one field, so an index in the suffix layout (`fields = [key, carried...]`) is not used;
+  the rows are right, the scan is slower.
 - Smaller: pylance 15's bf16 errors, decimal ZoneMap files (NGram's case-fold tables: done).
+
+**Census, 2027-01-02** (whole suite under pylance 15, after WARP): 6 failures of 5,887. Covering fields
+`test_c12_*` (2, writing; above), `test_index_preservation.py` (2: what compaction reindexes), the JSON float
+`<` plan (numeric_coercion, above) and the multivector IVF_PQ build's recall. On that: the search gives the
+same recall as pylance 15's on every index; on flattened single vectors nanolance's build equals pylance's
+(0.870 against 0.869); given pylance's own IVF centroids it scores 0.839 against that run's pylance 0.836. So
+what is left, about 0.01-0.03, is the IVF k-means on a multivector sample (pylance's 8-seed mean moves by
+0.02 between runs).
 
 **Census, 2027-01-01** (whole pytest suite under pylance 15, after the FTS work): 82 failures, from 297 at the
 start of phase 1. Fixed since, behind the profile: `fast_search` adds no `_rowid`, the row version columns

@@ -2,6 +2,23 @@
 
 Breaking changes to the public interface, newest first.
 
+## Reading Lance 15's independent covering fields (feature flag 13)
+
+- nanolance opens and reads a dataset whose manifest has feature flag 13 (Lance 15's
+  FLAG_INDEPENDENT_COVERING_FIELDS, with flag 7). pylance 15 writes it when an index's covering fields, the
+  columns it carries, are not a trailing slice of its fields. This applies under either profile, since only a
+  Lance 15 writer sets the bit. Before, nanolance refused such a dataset ("cannot be read by this version",
+  Flags: 8320).
+- Its indexes are used as their keys say: an index's `fields` then holds only its keys.
+- nanolance can't maintain carried columns, so writes to such a dataset are refused with Lance's writer
+  message, as Lance asks of a writer without bit 13.
+- As in Lance 15, a manifest with bit 13 but without bits 7 and 13 in both words is refused as corrupt.
+- The compat corpus gains pylance 15's `covering_index` (independent) and `covering_index_suffix` (flag 7
+  only) datasets. nanolance reads both under pylance 12 and 15, and changes the suffix one, keeping its
+  covering fields.
+- Measured: `test_covering_fields.py`, and the corpus and flag tests, pass under pylance 12 and 15. Taking
+  bit 13 out of the reader mask fails 6 of them; dropping the pairing rule fails 4.
+
 ## Multivector search by WARP, under the lance15 profile
 
 - Under lance15, a multivector query over cosine IVF indexes with a FLAT sub-index (IVF_FLAT, IVF_PQ,
