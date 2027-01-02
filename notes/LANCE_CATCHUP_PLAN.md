@@ -179,7 +179,10 @@ need stable row ids, Bitmap's TypeError, and two tests that pinned pylance 12 bu
 - **delta** (1): done under lance15 (`test_delta_matrix.py`: 128 of 128 cases equal pylance 15's). Open, under
   lance12: 22 of the 128 cases differ from pylance 12 (`compared_against=0`, a version past the latest, a reversed
   range's deleted row ids); the test reports them as expected failures and fails once one is fixed.
-- **Legacy blob columns** (1): written as blob v2 at file version 2.2 and later instead of refused.
+- **Legacy blob columns** (1): done under lance15, stored as Blob v2 on every write path (`test_legacy_blob_promotion.py`).
+  Open, under lance12: pylance 12's add_columns and fragment writes store a legacy blob at 2.2 where nanolance
+  refuses it, and its refusal names a nested field's full path (`b.x`); reported there as expected failures.
+  An append of a legacy blob to a 2.1 dataset is refused (nanolance writes 2.2 files; Lance keeps it legacy at 2.1).
 - One each: SQL projection errors, cleanup policy 3, transactions (a new field), `merge` duplicate keys,
   append progress events, `DataFile(file_metadata_size_bytes=)`, ngram BMP case fold, the JSON float `<`
   plan (numeric_coercion above).

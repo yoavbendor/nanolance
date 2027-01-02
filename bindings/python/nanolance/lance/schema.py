@@ -153,6 +153,10 @@ class LanceSchema:
     def from_pyarrow(schema: pa.Schema) -> "LanceSchema":
         from nanolance.lance.dataset import _json_in_schema
 
+        if _nanolance.get_compat() == "lance15":  # a legacy blob column is a Blob v2 column, as Lance 15 stores it
+            from nanolance.lance.dataset import _promoted_field
+
+            schema = pa.schema([_promoted_field(f) for f in schema], metadata=schema.metadata)
         stored = _json_in_schema(schema)  # JSON columns (arrow.json) as Lance stores them (lance.json)
         fields = _nanolance._lance_fields_from_arrow(stored)
         metadata = {k.decode(): v.decode() for k, v in (schema.metadata or {}).items()}

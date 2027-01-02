@@ -1307,6 +1307,8 @@ class LanceDataset(pa.dataset.Dataset):
             return
         else:
             reader = _coerce_reader(transforms, reader_schema)
+            if _nanolance.get_compat() == "lance15":
+                reader = _promote_legacy_blobs(reader)  # stored as Blob v2, as Lance 15 adds it
             self._check_new_columns([(f.name, f.type) for f in reader.schema])
             _warn_mixed_format(self._info, self._uri)
             with native():
@@ -3677,6 +3679,8 @@ class MergeInsertBuilder:
         self._deadline = None if self._timeout is None else time.monotonic() + self._timeout
         self._attempts = 0
         reader = _coerce_reader(data_obj, schema)
+        if _nanolance.get_compat() == "lance15":
+            reader = _promote_legacy_blobs(reader)  # a legacy blob source matches a Blob v2 column
         target = self._ds._data_schema
         if not (self._update_all or self._insert_all or self._delete_by_source or self._when_matched):
             raise ValueError("Invalid user input: The merge insert job is not configured to change the data in any way")
@@ -5646,9 +5650,11 @@ def _stage_write(path: str, reader: pa.RecordBatchReader, *, mode: str, max_rows
     """Write `reader`'s rows as staged data files under `path` (none published): appended to the
     dataset's schema with mode "append" on a dataset that exists, a new schema otherwise. Returns the
     writer -- for its finish() to commit the files or take() to hand them over -- and the rows written."""
-    blob_columns = [i for i, f in enumerate(reader.schema) if _is_blob_v2(f)]
     exists = _exists(path)
     append = mode == "append" and exists
+    if _nanolance.get_compat() == "lance15" and not (append and LanceDataset(path).data_storage_version < "2.2"):
+        reader = _promote_legacy_blobs(reader)  # a 2.0 or 2.1 dataset keeps its legacy blob columns
+    blob_columns = [i for i, f in enumerate(reader.schema) if _is_blob_v2(f)]
     target = None
     if append:
         target = LanceDataset(path)._data_schema
@@ -5708,6 +5714,63 @@ def _is_blob_field(field: pa.Field) -> bool:
 
 
 _BLOB_KIND_EXTERNAL = 3  # a blob description's kind: 0 inline, 1 packed, 2 dedicated, 3 external
+
+
+def _is_legacy_blob(field: pa.Field) -> bool:
+    return (field.metadata or {}).get(b"lance-encoding:blob") == b"true" and not _is_blob_v2(field)
+
+
+def _promoted_field(field: pa.Field) -> pa.Field:
+    """`field` with every legacy blob column in it (at any depth) a Blob v2 column, as Lance 15's
+    promote_legacy_blob_schema makes it: the blob marker dropped, the field's other metadata kept."""
+    from nanolance.lance.blob import BlobType
+
+    if _is_legacy_blob(field):
+        metadata = {k: v for k, v in (field.metadata or {}).items() if k != b"lance-encoding:blob"}
+        return pa.field(field.name, BlobType(), nullable=field.nullable, metadata=metadata)
+    typ = field.type
+    if pa.types.is_struct(typ):
+        typ = pa.struct([_promoted_field(typ.field(i)) for i in range(typ.num_fields)])
+    elif pa.types.is_list(typ) or pa.types.is_large_list(typ):
+        item = _promoted_field(typ.value_field)
+        typ = pa.list_(item) if pa.types.is_list(typ) else pa.large_list(item)
+    return field if typ == field.type else pa.field(field.name, typ, nullable=field.nullable, metadata=field.metadata)
+
+
+def _promoted_array(array: pa.Array, old: pa.Field, new: pa.Field) -> pa.Array:
+    """`array` (of field `old`) as field `new` holds it: each legacy blob's bytes inline in a Blob v2 array."""
+    if old.type == new.type and not _is_legacy_blob(old):
+        return array
+    mask = array.is_null() if array.null_count else None
+    if _is_legacy_blob(old):
+        storage_type = new.type.storage_type
+        data = array.cast(pa.large_binary())
+        children = [data] + [pa.nulls(len(array), storage_type.field(i).type) for i in range(1, storage_type.num_fields)]
+        struct = pa.StructArray.from_arrays(children, fields=list(storage_type), mask=mask)
+        return pa.ExtensionArray.from_storage(new.type, struct)
+    if pa.types.is_struct(old.type):
+        children = [_promoted_array(array.field(i), old.type.field(i), new.type.field(i))
+                    for i in range(old.type.num_fields)]
+        return pa.StructArray.from_arrays(children, fields=list(new.type), mask=mask)
+    values = _promoted_array(array.values, old.type.value_field, new.type.value_field)
+    kind = pa.ListArray if pa.types.is_list(old.type) else pa.LargeListArray
+    return kind.from_arrays(array.offsets, values, type=new.type, mask=mask)
+
+
+def _promote_legacy_blobs(reader: pa.RecordBatchReader) -> pa.RecordBatchReader:
+    """Lance 15's write of a legacy blob input at file version 2.2: stored as Blob v2, bytes inline, with
+    the default thresholds (lance-table-runtime write/schema.rs promote_legacy_blob_schema)."""
+    old = reader.schema
+    new = pa.schema([_promoted_field(f) for f in old], metadata=old.metadata)
+    if new.equals(old, check_metadata=True):
+        return reader
+
+    def batches():
+        for batch in reader:
+            columns = [_promoted_array(batch.column(i), old.field(i), new.field(i)) for i in range(len(old))]
+            yield pa.record_batch(columns, schema=new)
+
+    return pa.RecordBatchReader.from_batches(new, batches())
 
 
 def _is_blob_v2(field: pa.Field) -> bool:

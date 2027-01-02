@@ -2,6 +2,18 @@
 
 Breaking changes to the public interface, newest first.
 
+## Legacy blob columns stored as Blob v2, under the lance15 profile
+
+- **A legacy blob column** is a binary field marked `lance-encoding:blob`. Under lance15 it is now stored as
+  Blob v2 instead of refused, as Lance 15 stores it (`promote_legacy_blob_schema`):
+  - the bytes are kept inline, with the default thresholds;
+  - the marker is dropped, and the field's other metadata is kept;
+  - this happens at any depth (top level, in a struct, in a list).
+- **Write paths covered:** create, insert, merge_insert, add_columns, and a schema given to a commit.
+- lance12 still refuses legacy blob columns. An append to a 2.0 or 2.1 dataset keeps its legacy blob columns.
+- Measured: for four shapes and four more write paths, the stored type, metadata, rows and blob bytes equal
+  pylance 15's (`test_legacy_blob_promotion.py`). Before this change, every one of them raised.
+
 ## `delta()` as Lance 15 resolves it, under the lance15 profile
 
 - **Arguments:** every argument that is not `None` counts, so version 0 is a valid begin or end (the empty

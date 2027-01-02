@@ -368,6 +368,10 @@ def test_legacy_blob_write_refused_as_pylance_refuses(tmp_path):
     lance = require_pylance()
     schema = pa.schema([pa.field("b", pa.large_binary(), metadata={"lance-encoding:blob": "true"})])
     for lib in (nl, lance):
+        if int(lance.__version__.split(".")[0]) >= 15:  # stored as Blob v2 (test_legacy_blob_promotion.py)
+            lib.write_dataset(pa.table({"b": [b"x"]}, schema=schema), str(tmp_path / lib.__name__))
+            assert lance.dataset(str(tmp_path / lib.__name__)).schema.field("b").type.extension_name == "lance.blob.v2"
+            continue
         with pytest.raises(OSError, match="Legacy blob columns .* are not supported for file version >= 2.2"):
             lib.write_dataset(pa.table({"b": [b"x"]}, schema=schema), str(tmp_path / lib.__name__))
 
