@@ -3319,8 +3319,9 @@ def _nearest_query(ds, nearest, limit=None) -> dict:
         # A multivector column: a list of vectors is one query (its vectors are summed, as Lance does).
         multi = True
         dim = storage.value_type.list_size
-        if batch and pa.types.is_uint8(storage.value_type.value_type):
+        if batch and pa.types.is_uint8(storage.value_type.value_type) and _nanolance.get_compat() != "lance15":
             # pylance 12 turns a list of vectors into a float32 query, which a uint8 column refuses
+            # (pylance 15 casts it to the column's bytes and searches by Hamming distance)
             raise ValueError(f"Invalid user input: Column {column} has element type UInt8 and the query vector "
                              "is Float32")
     else:

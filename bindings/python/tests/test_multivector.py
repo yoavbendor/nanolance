@@ -16,6 +16,7 @@ import numpy as np
 import pyarrow as pa
 import pytest
 
+import nanolance
 import nanolance.lance as nl
 from tests.support import require_pylance
 
@@ -187,8 +188,17 @@ def test_metric_must_fit_the_element_type(lance, tmp_path):
 
 
 def test_multivector_uint8_query_is_refused_as_pylance_refuses_it(lance, tmp_path):
+    """pylance 12 refuses a list of vectors over a uint8 column (it becomes a float32 query); pylance 15 casts
+    it to bytes and searches by Hamming distance: nanolance's rows and distances are pylance 15's."""
     upath = _dataset(lance, tmp_path, "uint8")
     nearest = {"column": "vec", "q": _query("uint8", vectors=2), "k": 3, "metric": "hamming", "use_index": False}
+    if nanolance.get_compat() == "lance15":
+        for vectors in (2, 3):
+            for k in (1, 3, 10):
+                nearest.update(q=_query("uint8", vectors=vectors), k=k)
+                ref = lance.dataset(upath).to_table(columns=["id"], nearest=nearest)
+                assert nl.dataset(upath).to_table(columns=["id"], nearest=nearest).to_pydict() == ref.to_pydict()
+        return
     with pytest.raises(ValueError, match="UInt8 and the query vector is Float32"):
         lance.dataset(upath).to_table(columns=["id"], nearest=nearest)
     with pytest.raises(ValueError, match="UInt8 and the query vector is Float32"):
@@ -478,3 +488,34 @@ def test_nanolance_ivf_pq_recall_within_pylance(lance, tmp_path):
         means[name] = float(np.mean(scores))
         assert means[name] > 0.2  # the test measures something: random answers would score about 0.005
     assert abs(means["nanolance"] - means["pylance"]) <= 0.03, means
+
+
+@pytest.mark.parametrize("kind, kw", [("IVF_FLAT", {}), ("IVF_SQ", {}), ("IVF_PQ", {"num_sub_vectors": 4}),
+                                      ("IVF_RQ", {})])
+@pytest.mark.parametrize("mixed", [False, True])
+def test_quantized_multivector_search_matches_pylance_at_dim_16(lance, tmp_path, kind, kw, mixed):
+    """Every quantizer over 16-dimension vectors (IVF_RQ needs a dimension divisible by 8), with and without
+    appended rows, nprobes 1 to all, with and without a refine factor: pylance's rows, order and distances
+    (WARP under pylance 15, XTR under pylance 12)."""
+    dim = 16
+    rng = np.random.default_rng(5)
+    rows = [rng.standard_normal((int(rng.integers(1, 5)), dim)).astype(np.float32).tolist() for _ in range(300)]
+    vt = pa.list_(pa.list_(pa.float32(), dim))
+
+    def table(lo, hi):
+        return pa.table({"id": pa.array(np.arange(lo, hi), pa.int64()), "vec": pa.array(rows[lo:hi], type=vt)})
+
+    path = str(tmp_path / "q16.lance")
+    lance.write_dataset(table(0, 220 if mixed else 300), path)
+    lance.dataset(path).create_index("vec", index_type=kind, metric="cosine", num_partitions=4, **kw)
+    if mixed:
+        lance.write_dataset(table(220, 300), path, mode="append")
+    for nprobes in (1, 2, 4):
+        for k in (5, 50):
+            for refine in (None, 3):
+                nearest = {"column": "vec", "q": rng.standard_normal((3, dim)).astype(np.float32), "k": k,
+                           "metric": "cosine", "nprobes": nprobes}
+                if refine:
+                    nearest["refine_factor"] = refine
+                _same(lance.dataset(path).to_table(columns=["id"], nearest=nearest),
+                      nl.dataset(path).to_table(columns=["id"], nearest=nearest))
