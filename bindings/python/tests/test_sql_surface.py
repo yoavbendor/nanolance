@@ -116,7 +116,10 @@ print(json.dumps(out, default=str))
 def _run(engine: str, setup: str, cases: list) -> list:
     env = {"PATH": os.environ.get("PATH", "")}
     if engine == "nanolance":
+        import nanolance
+
         env["PYTHONPATH"] = str(NANOLANCE_PATH)
+        env["NANOLANCE_COMPAT"] = nanolance.get_compat()  # the profile conftest set for this pylance
     code = PRELUDE[engine] + RUNNER
     result = subprocess.run([sys.executable, "-c", code], input=json.dumps({"setup": setup, "cases": cases}),
                             capture_output=True, text=True, env=env, timeout=600)

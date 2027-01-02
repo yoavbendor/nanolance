@@ -213,8 +213,10 @@ def _has_expressions(columns) -> bool:
 
 def _expression_inputs(columns: dict) -> List[str]:
     """The columns a projection {alias: column | SQL expression} reads, in the order named. A system
-    column is not in an expression's scope (as in pylance), so naming one there is an error."""
+    column is in an expression's scope from Lance 15 (`_rowid + 1`); in Lance 12 naming one there is an
+    error."""
     names: List[str] = []
+    system_in_scope = _nanolance.get_compat() == "lance15"
     for expr in columns.values():
         if _plain_column(expr):
             reads = [expr]
@@ -222,7 +224,7 @@ def _expression_inputs(columns: dict) -> List[str]:
             # A struct field (`s.x`) reads its top-level column.
             reads = [_path_parts(name)[0] for name in _nanolance._expr_columns(expr)]
             for name in reads:
-                if name in _SYSTEM_COLUMNS:
+                if name in _SYSTEM_COLUMNS and not system_in_scope:
                     raise ValueError(f"Invalid user input: Schema error: No field named {name}.")
         names += [n for n in reads if n not in names]
     if not names:
@@ -234,11 +236,14 @@ def _expression_inputs(columns: dict) -> List[str]:
 _SCORE_COLUMNS = ("_distance", "_score")
 
 
-def _evaluate_projection(table: pa.Table, columns: dict) -> pa.Table:
+def _evaluate_projection(table: pa.Table, columns: dict, flagged=()) -> pa.Table:
     """The projection {alias: column | SQL expression} of ``table``, in dict order: plain columns as
-    they are, each expression evaluated batch by batch by the native engine, typed by its result type."""
+    they are, each expression evaluated batch by batch by the native engine, typed by its result type.
+    ``flagged``: the system columns asked for by flag (with_row_id, with_row_address)."""
     exprs = [(alias, expr) for alias, expr in columns.items() if not _plain_column(expr)]
     plain_sources = {expr for expr in columns.values() if _plain_column(expr)}
+    # A system column only an expression reads (Lance 15's `_rowid + 1`) is not returned unless flagged.
+    read_only = {n for _, e in exprs for n in _nanolance._expr_columns(e) if n in _SYSTEM_COLUMNS} - set(flagged)
     batches = table.to_batches() or [pa.RecordBatch.from_pylist([], schema=table.schema)]
     out = []
     for batch in batches:
@@ -256,8 +261,8 @@ def _evaluate_projection(table: pa.Table, columns: dict) -> pa.Table:
         # The scores the scan returns without being named (`_distance`, `_score`), after the named ones,
         # as pylance does; a row id is returned only when named (or asked for by flag), not for being read.
         for name in batch.schema.names:
-            if name not in columns and (name in _SCORE_COLUMNS or (name in _SYSTEM_COLUMNS
-                                                                    and name not in plain_sources)):
+            if name not in columns and name not in read_only and (
+                    name in _SCORE_COLUMNS or (name in _SYSTEM_COLUMNS and name not in plain_sources)):
                 fields.append(batch.schema.field(name))
                 arrays.append(batch.column(name))
         out.append(pa.RecordBatch.from_arrays(arrays, schema=pa.schema(fields)))
@@ -4741,7 +4746,9 @@ class LanceScanner(pa.dataset.Scanner):
     def _scan_table(self) -> pa.Table:
         table = self._to_table()
         if self._expressions is not None:
-            table = _evaluate_projection(table, self._expressions)
+            flagged = [n for option, n in (("with_row_id", "_rowid"), ("with_row_address", "_rowaddr"))
+                       if self._args.get(option)]
+            table = _evaluate_projection(table, self._expressions, flagged)
         return _json_out(table)
 
     def to_pandas(self, *, blob_mode: str = "lazy", **kwargs):

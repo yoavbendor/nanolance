@@ -2,6 +2,19 @@
 
 Breaking changes to the public interface, newest first.
 
+## System columns inside projection expressions, under the lance15 profile
+
+- Lance 15 lets a projection expression read a system column (`{"y": "_rowid + 1"}`, `_rowaddr`,
+  `_rowoffset`, `_row_created_at_version`, ...). Lance 12 says "No field named _rowid". nanolance now does
+  the same under lance15.
+- A column only an expression reads is not returned, unless a flag asks for it (`with_row_id`,
+  `with_row_address`), as in pylance 15.
+- `test_sql_surface.py` now runs nanolance's subprocess under the profile conftest chose for the installed
+  pylance. It ran under lance12 before, whichever pylance was installed.
+- `test_progress.py`: pylance 15 also reports `complete` for an append, and nanolance's equals it.
+- Measured: both files pass in full under pylance 12 and 15. Nine projection shapes, with and without
+  flags and filters, equal pylance 15's. The SQL test fails under pylance 15 with the change turned off.
+
 ## Lance 15's transaction and fragment fields; `merge` refuses duplicate keys under lance15
 
 - **New fields, with pylance 15's defaults.** nanolance now has the fields Lance 15 added to its Python

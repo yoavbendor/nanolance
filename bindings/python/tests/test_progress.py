@@ -92,9 +92,14 @@ def test_write_dataset_append_progress_begins_as_pylance(tmp_path):
         recorder = _recorder_class()()
         engine.write_dataset(_rows(3, 3), tmp_path / name, mode="append", progress=recorder)
         seen[name] = recorder.calls
-    # pylance calls begin for an append and no complete; nanolance's complete follows the file's write.
+    # pylance 12 calls begin for an append and no complete; pylance 15 calls complete as well, as nanolance
+    # does once the file is written.
     assert [c[:2] for c in seen["nanolance"] if c[0] == "begin"] == [c[:2] for c in seen["pylance"] if c[0] == "begin"]
-    assert [c for c in seen["pylance"] if c[0] == "complete"] == []
+    complete = [c for c in seen["pylance"] if c[0] == "complete"]
+    if int(lance.__version__.split(".")[0]) >= 15:
+        assert complete == [c for c in seen["nanolance"] if c[0] == "complete"] == [("complete", 0, 1, 3)]
+    else:
+        assert complete == []
 
 
 def test_fragment_create_failing_write_has_begun(tmp_path):
