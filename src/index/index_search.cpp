@@ -1655,7 +1655,7 @@ struct Search {
         // In the manifest's order, as Lance picks among a column's indices: the oldest first.
         std::vector<std::pair<std::string, std::vector<const pb::IndexMetadata*>>> by_name;
         for (const auto& index : manifest.indices) {
-            if (index.fields.size() == 1U && index.fields.front() == field->id && index.has_fragment_bitmap) {
+            if (pb::single_key(index) == field->id && index.has_fragment_bitmap) {
                 auto it = std::find_if(by_name.begin(), by_name.end(),
                                        [&](const auto& entry) { return entry.first == index.name; });
                 if (it == by_name.end()) {

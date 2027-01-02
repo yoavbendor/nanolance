@@ -67,7 +67,8 @@ def _ids(ds, where: str, **kw) -> list:
 @pytest.mark.parametrize("name", ["covering_index.lance", "covering_index_suffix.lance"])
 def test_nanolance_reads_pylance_15s_covering_index(lance, tmp_path, name):
     """Both layouts: every row, and each filter's rows with the index and without it. The index keyed on cat
-    answers a cat filter; it does not answer one on id, which it only carries."""
+    answers a cat filter in either layout, as pylance 15's does; it does not answer one on id, which it only
+    carries."""
     path = _copy(name, tmp_path)
     ds = nl.dataset(path)
     assert ds.count_rows() == 600
@@ -76,15 +77,17 @@ def test_nanolance_reads_pylance_15s_covering_index(lance, tmp_path, name):
         assert _ids(ds, where) == _ids(ds, where, use_scalar_index=False), where
     key_plan = ds.scanner(filter="cat = 'c3'", columns=["id"]).explain_plan()
     carried_plan = ds.scanner(filter="id = 5", columns=["id"]).explain_plan()
-    independent = name == "covering_index.lance"
-    # Independent: fields = [cat], so the index is cat's. Suffix: fields = [cat, id], keyed on cat; nanolance
-    # uses an index only for a one-field key, so it scans (correct rows, no index), where pylance 15 uses it.
-    assert ("cat_idx" in key_plan) == independent, key_plan
-    assert "cat_idx" not in carried_plan, carried_plan
+    # Independent: fields = [cat]. Suffix: fields = [cat, id] with id carried. Keyed on cat either way, so the
+    # index is selected by its key (Lance's indexed_fields), not by its stored fields.
+    assert "ScalarIndexQuery" in key_plan and "cat_idx" in key_plan, key_plan
+    assert "ScalarIndexQuery" not in carried_plan, carried_plan
     if lance_major() >= 15:
         py = lance.dataset(path)
         for where in ("cat = 'c3'", "id = 5"):
             assert _ids(ds, where) == _ids(py, where), where
+            py_plan = py.scanner(filter=where, columns=["id"]).explain_plan()
+            nl_plan = ds.scanner(filter=where, columns=["id"]).explain_plan()
+            assert ("ScalarIndexQuery" in nl_plan) == ("ScalarIndexQuery" in py_plan), (where, nl_plan, py_plan)
 
 
 def _stored(path: str) -> tuple:

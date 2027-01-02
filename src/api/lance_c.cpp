@@ -967,11 +967,10 @@ bool open_scan(const LanceScanner& scanner, ArrowArrayStream& out) {
             return invalid("scalar index segment " + nano_lance::pb::uuid_string(*search.scalar_segment) +
                            " is absent from the dataset snapshot");
         }
-        if (index->fields.size() != 1U) {
+        if (const auto key = nano_lance::pb::single_key(*index); !key) {  // its key, whatever it carries
             return invalid("scalar segment must index a single key field");
-        }
-        if (std::none_of(manifest.fields.begin(), manifest.fields.end(),
-                         [&](const auto& f) { return f.id == index->fields.front(); })) {
+        } else if (std::none_of(manifest.fields.begin(), manifest.fields.end(),
+                                [&](const auto& f) { return f.id == *key; })) {
             return invalid("scalar segment key field is absent from the dataset schema");
         }
         use_scalar_index = false;
