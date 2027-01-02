@@ -1353,6 +1353,10 @@ struct RowMask {
     /// Only deletions remove rows: no prefilter, no caller mask, no fragment overlaid since the index was
     /// built (Lance's DatasetPreFilter::only_deletions).
     bool deletions_only = false;
+    /// Lance's pre-filter of this segment is not empty (DatasetPreFilter::is_empty, or a SegmentPreFilter):
+    /// a prefilter, a caller mask, deletions or an overlaid fragment, or a segment that does not own every
+    /// fragment of the version (create_restricted_deletion_mask). WARP then scores rows one at a time.
+    bool lance_row_by_row = false;
     std::uint64_t count = 0;
     /// With stable row ids the index holds ids, not addresses: this finds the address of one.
     const RowIdToAddress* resolver = nullptr;
@@ -2565,6 +2569,10 @@ public:
         prepare_tables();
     }
 
+    /// Lance's row-by-row distance (`dist_calc.distance(offset)`, used when the segment's pre-filter is not
+    /// empty): IVF_RQ's binary inner products from the f32 table, not the u8 one of the 32-row blocks.
+    void score_rows_exactly() { rq_.exact_only = true; }
+
     bool all_rows(std::size_t p, std::vector<Candidate>& rows, std::string& why) const {
         std::shared_ptr<const Partition> part;
         if (!index_.partition(p, part, why, count_)) {
@@ -3490,6 +3498,9 @@ bool warp_score(const NearestQuery& q, const std::vector<std::shared_ptr<const I
         std::string plan;
         SegmentSearch search(*loaded[s], one, f32_column, masks[s], 0U, unused, plan, error, counts);
         search.prepare();
+        if (masks[s].lance_row_by_row) {  // score_prepared_partition_rows: row by row under a pre-filter
+            search.score_rows_exactly();
+        }
         std::vector<Candidate> rows;
         for (const auto p : t.probed[s]) {
             if (!search.all_rows(p, rows, error)) {
@@ -3660,6 +3671,8 @@ struct NearestSearch {
     bool load_segments();
     bool exact_search();
     bool build_mask(const pb::IndexMetadata& segment, RowMask& mask, std::set<std::uint32_t>& covered);
+    bool restricted_by_ownership(const pb::IndexMetadata& segment) const;
+    bool lance_row_by_row(const pb::IndexMetadata& segment, const RowMask& mask, bool deletions) const;
     bool mask_rows(const std::vector<std::uint64_t>& frags, bool explicit_filter, RowMask& mask);
     std::vector<std::uint64_t> unindexed_fragments(const std::set<std::uint32_t>& covered) const;
     bool search_multivector(const std::vector<RowMask>& masks, std::size_t kk, bool has_unindexed,
@@ -3879,6 +3892,30 @@ bool NearestSearch::exact_search() {
 }
 
 // A segment's row mask: the fragments it covers, deletions, the prefilter.
+/// Lance's segment_ownership_mask is some: the segment has a fragment bitmap, and a fragment it covers is
+/// gone, or the version has one it does not cover, or fragment ids were retired (max_fragment_id + 1 is not
+/// the fragment count).
+bool NearestSearch::restricted_by_ownership(const pb::IndexMetadata& segment) const {
+    if (!segment.has_fragment_bitmap) {
+        return false;
+    }
+    const std::set<std::uint32_t> owned(segment.fragment_ids.begin(), segment.fragment_ids.end());
+    std::set<std::uint32_t> present;
+    for (const auto& f : manifest.fragments) {
+        present.insert(static_cast<std::uint32_t>(f.id));
+    }
+    const bool retired = !manifest.has_max_fragment_id ||
+                         std::uint64_t{manifest.max_fragment_id} + 1U != manifest.fragments.size();
+    const bool uncovered = std::any_of(present.begin(), present.end(), [&](auto f) { return owned.count(f) == 0U; });
+    const bool missing = std::any_of(owned.begin(), owned.end(), [&](auto f) { return present.count(f) == 0U; });
+    return retired || uncovered || missing;
+}
+
+/// RowMask::lance_row_by_row: anything but deletions, deletions in the segment's fragments, or ownership.
+bool NearestSearch::lance_row_by_row(const pb::IndexMetadata& segment, const RowMask& mask, bool deletions) const {
+    return !mask.deletions_only || deletions || restricted_by_ownership(segment);
+}
+
 bool NearestSearch::build_mask(const pb::IndexMetadata& segment, RowMask& mask, std::set<std::uint32_t>& covered) {
     mask.resolver = &resolver;
     mask.caller = q.row_mask;
@@ -3904,6 +3941,7 @@ bool NearestSearch::build_mask(const pb::IndexMetadata& segment, RowMask& mask, 
     }
     const bool explicit_filter = q.filter && q.prefilter;
     mask.deletions_only = !explicit_filter && !overlaid && q.row_mask == nullptr;
+    mask.lance_row_by_row = lance_row_by_row(segment, mask, deletions);
     if ((explicit_filter || deletions) && !mask_rows(frags, explicit_filter, mask)) {
         return false;
     }
