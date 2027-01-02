@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Dict, Iterator, List, Optional, Set, Tuple
 
+from nanolance.lance.fragment import _profile_repr
 from nanolance.lance.fragment import (DataFile, DeletionFile, FragmentMetadata, RowDatasetVersionMeta,
                                       RowIdMeta)
 
@@ -49,6 +50,9 @@ class Index:
     covering_fields: List[int] = dataclasses.field(default_factory=list)
     clustering_id: Optional[int] = None  # Lance 15's fields; nanolance records neither
     metadata: Dict[str, str] = dataclasses.field(default_factory=dict)
+
+    def __repr__(self) -> str:
+        return _profile_repr(self, ("clustering_id", "metadata"))
 
 
 def _validate_fragments(fragments) -> None:
@@ -112,6 +116,9 @@ class LanceOperation:
         mem_wal_dir_id: Optional[str] = None
         inserted_rows_filter: Optional[Any] = None
 
+        def __repr__(self) -> str:
+            return _profile_repr(self, ("compacted_sstables", "mem_wal_dir_id", "inserted_rows_filter"))
+
         def __post_init__(self):
             _validate_fragments(self.updated_fragments)
             _validate_fragments(self.new_fragments)
@@ -156,6 +163,9 @@ class LanceOperation:
         rewritten_indices: List["LanceOperation.RewrittenIndex"]
         frag_reuse_index: Optional[Index] = None  # Lance 15's field: refused at commit when set
 
+        def __repr__(self) -> str:
+            return _profile_repr(self, ("frag_reuse_index",))
+
         def __post_init__(self):
             frags = [f for g in self.groups for f in g.old_fragments] + [f for g in self.groups for f in g.new_fragments]
             _validate_fragments(frags)
@@ -174,6 +184,9 @@ class LanceOperation:
     class DataReplacement(BaseOperation):
         replacements: List["LanceOperation.DataReplacementGroup"]
         data_change: bool = True  # Lance 15's field: False (a compaction's move) is refused at commit
+
+        def __repr__(self) -> str:
+            return _profile_repr(self, ("data_change",))
 
     @dataclass
     class DataOverlayFile:
@@ -220,6 +233,9 @@ class Transaction:
     uuid: str = dataclasses.field(default_factory=lambda: str(_uuid.uuid4()))
     transaction_properties: Optional[Dict[str, str]] = dataclasses.field(default_factory=dict)
     tag: Optional[str] = None  # Lance 15's label stored with the transaction: refused at commit when set
+
+    def __repr__(self) -> str:
+        return _profile_repr(self, ("tag",))
 
 
 # ── protobuf ─────────────────────────────────────────────────────────────────────────────────────

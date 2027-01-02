@@ -267,3 +267,31 @@ def test_lance15_fields_json_and_refusals(tmp_path):
     with pytest.raises(nl.NotSupportedError, match="data_change=False"):
         nl.LanceDataset.commit(path, nl.LanceOperation.DataReplacement([group], data_change=False), read_version=1)
     assert nl.dataset(path).version == 1
+
+
+def test_reprs_match_installed_pylance():
+    """The classes that gained Lance 15 fields print as the installed pylance prints them: under pylance
+    12 (lance12 profile) without those fields, under pylance 15 with them. pylance's own suite compares a
+    FragmentMetadata repr character for character (test_fragment.py::test_fragment_meta)."""
+    import re
+
+    import pyarrow  # noqa: F401  (pylance's import order)
+
+    lance = require_pylance()
+    import nanolance.lance as nl
+    from lance.fragment import DataFile as PD
+    from lance.fragment import FragmentMetadata as PF
+
+    from nanolance.lance.fragment import DataFile as ND
+    from nanolance.lance.fragment import FragmentMetadata as NF
+
+    def objects(lib, frag_cls, file_cls):
+        op = lib.LanceOperation
+        frag = frag_cls.from_json(json.dumps({"id": 0, "files": [{"path": "0.lance", "fields": [0],
+                                                                  "file_size_bytes": 100}],
+                                              "deletion_file": None, "physical_rows": 100}))
+        return [frag, file_cls("a.lance", [0]), op.Update(), op.DataReplacement([]), op.Rewrite([], []),
+                op.Append([frag]), op.Delete([], [], "x"), lib.Transaction(1, op.Delete([], [], "x"), uuid="u")]
+
+    for theirs, ours in zip(objects(lance, PF, PD), objects(nl, NF, ND)):
+        assert re.sub(r"uuid='[^']*'", "", repr(ours)) == re.sub(r"uuid='[^']*'", "", repr(theirs))

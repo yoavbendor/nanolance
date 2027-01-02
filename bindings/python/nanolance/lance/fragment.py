@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import warnings
+import dataclasses
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Dict, Iterable, Iterator, List, Optional, Tuple, Union
@@ -303,6 +304,15 @@ class RowIdSequence:
         return (RowIdSequence, (list(self._values),))
 
 
+def _profile_repr(obj, lance15_fields: Tuple[str, ...]) -> str:
+    """A dataclass's repr as the installed pylance prints it: the fields Lance 15 added are shown only
+    under the lance15 profile (pylance 12's repr, which tests compare against, has none of them)."""
+    hidden = () if _nanolance.get_compat() == "lance15" else lance15_fields
+    shown = ", ".join(f"{f.name}={getattr(obj, f.name)!r}" for f in dataclasses.fields(obj)
+                      if f.repr and f.name not in hidden)
+    return f"{type(obj).__qualname__}({shown})"
+
+
 @dataclass
 class FragmentMetadata:
     """A fragment as a manifest records it: its id, data files, row count and deletion file."""
@@ -317,6 +327,9 @@ class FragmentMetadata:
     overlays: List[Any] = field(default_factory=list)
     clustering_id: Optional[int] = None  # pylance 15's fields; nanolance records neither
     metadata: Dict[str, str] = field(default_factory=dict)
+
+    def __repr__(self) -> str:
+        return _profile_repr(self, ("clustering_id", "metadata"))
 
     @property
     def num_deletions(self) -> int:
